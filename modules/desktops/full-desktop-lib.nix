@@ -10,6 +10,9 @@
 #                   key = "gtk-theme"; value = "Menta"; }
 #   full.xfconf   { channel = "xsettings"; property = "/Net/ThemeName"; value = "Adwaita"; }
 #
+# A relocatable schema (terminal profiles) adds `relocatable = true`; its
+# settings live at `path` and are addressed as SCHEMA:PATH.
+#
 # A gsettings `value` is a Nix value that `lib.gvariant.mkValue` accepts
 # (string, bool, list, or an explicit `lib.gvariant` value). `value = null`
 # means "the upstream default": the schema default including the vendor and
@@ -93,10 +96,11 @@ let
       path,
       key,
       value,
+      relocatable ? false,
     }:
     if !(matches "[A-Za-z][A-Za-z0-9.-]*" schema) then
       fail "invalid GSettings schema id ${builtins.toJSON schema}"
-    else if !(matches "/([A-Za-z0-9.-]+/)+" path) then
+    else if !(matches "/([A-Za-z0-9.:-]+/)+" path) then
       fail "invalid dconf path ${builtins.toJSON path} for ${schema} (must start and end with /)"
     else if !(matches "[a-z0-9-]+" key) then
       fail "invalid GSettings key ${builtins.toJSON key} in ${schema}"
@@ -105,8 +109,8 @@ let
     else
       {
         kind = "gsettings";
+        schema = if relocatable then "${schema}:${path}" else schema;
         inherit
-          schema
           path
           key
           value

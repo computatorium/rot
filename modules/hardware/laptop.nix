@@ -8,6 +8,9 @@
 #     `services.power-profiles-daemon.enable = false` to use one of those.
 #   - UPower: battery state for status bars, desktops and low-battery
 #     handling.
+#   - iio-sensor-proxy: ambient light and orientation sensors of
+#     convertibles and tablets for automatic brightness and screen
+#     rotation in full desktops; udev starts it only when a sensor exists.
 #   - logind lid handling: suspend on lid close, also on external power,
 #     and do nothing while docked (an external display is in use). These are
 #     systemd's own defaults, stated explicitly so desktops and users see
@@ -24,6 +27,7 @@
   config = lib.mkIf config.rot.hardware.laptop {
     services.power-profiles-daemon.enable = lib.mkDefault true;
     services.upower.enable = lib.mkDefault true;
+    hardware.sensor.iio.enable = lib.mkDefault true;
 
     services.logind.settings.Login = {
       HandleLidSwitch = lib.mkDefault "suspend";

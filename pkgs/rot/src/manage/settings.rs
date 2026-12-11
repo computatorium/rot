@@ -1,19 +1,5 @@
-//! `rot.json`, the structured host settings, and the commands built on it:
-//! `rot set|unset|get`, `rot group`, `rot list` and `rot option`.
-//!
-//! rot.json lives in the host flake (normally /etc/nixos/rot.json). Its JSON
-//! tree mirrors the `rot` option tree for a fixed set of options (desktop,
-//! appearance, splash, hardware choices, groups and foreign packages) and
-//! holds only explicit choices; modules/base/settings.nix turns each key
-//! into an ordinary option definition. Rot keeps no other configuration
-//! database: the file is source of the host flake like any .nix file.
-//!
-//! Every edit runs under the Rot lock: load, change, validate against
-//! /etc/rot/catalog.json and the running system, write (atomically, through
-//! `sudo install` when the directory is root-owned), then build and stage
-//! the result like `rot apply`. A failed or interrupted build puts the
-//! previous file back. Information commands read local state only, and
-//! `rot option` runs one offline evaluation without root.
+//! rot.json and the commands built on it: `rot set|unset|get`, `rot group`,
+//! `rot list` and `rot option`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -36,6 +22,7 @@ use crate::install::catalog::{Catalog, Desktop, Group};
 use crate::install::config::nix_str;
 
 use super::Ctx;
+use super::autoupdate;
 use super::build::{self, Mode, Proposed, StageArgs};
 use super::packages;
 use super::palettes::{Appearance, Palettes};
@@ -104,6 +91,18 @@ pub enum Key {
     Accent,
     /// Default dark or light mode for new sessions, login and splash (rot.appearance.mode)
     Mode,
+    /// Interface font, an id from `rot theme fonts ui` (rot.appearance.fonts.ui)
+    Font,
+    /// Monospace font (rot.appearance.fonts.monospace)
+    MonoFont,
+    /// Serif font (rot.appearance.fonts.serif)
+    SerifFont,
+    /// Emoji font (rot.appearance.fonts.emoji)
+    EmojiFont,
+    /// Interface and monospace font size in points (rot.appearance.fonts.size)
+    FontSize,
+    /// Fallback fonts for other scripts: auto, basic or full (rot.appearance.fonts.coverage)
+    FontCoverage,
     /// Boot splash, on or off (rot.boot.splash)
     Splash,
     /// Known machine profile (rot.hardware.machine)
@@ -112,19 +111,31 @@ pub enum Key {
     Nvidia,
     /// Laptop power management, on or off (rot.hardware.laptop)
     Laptop,
+    /// Automatic updates for the next boot, on or off (rot.updates.automatic)
+    Updates,
+    /// How often automatic updates check: daily or weekly (rot.updates.schedule)
+    UpdateSchedule,
 }
 
 impl Key {
-    pub const ALL: [Key; 9] = [
+    pub const ALL: [Key; 17] = [
         Key::Desktop,
         Key::Theme,
         Key::Palette,
         Key::Accent,
         Key::Mode,
+        Key::Font,
+        Key::MonoFont,
+        Key::SerifFont,
+        Key::EmojiFont,
+        Key::FontSize,
+        Key::FontCoverage,
         Key::Splash,
         Key::Machine,
         Key::Nvidia,
         Key::Laptop,
+        Key::Updates,
+        Key::UpdateSchedule,
     ];
 
     pub fn name(self) -> &'static str {
@@ -134,10 +145,18 @@ impl Key {
             Key::Palette => "palette",
             Key::Accent => "accent",
             Key::Mode => "mode",
+            Key::Font => "font",
+            Key::MonoFont => "mono-font",
+            Key::SerifFont => "serif-font",
+            Key::EmojiFont => "emoji-font",
+            Key::FontSize => "font-size",
+            Key::FontCoverage => "font-coverage",
             Key::Splash => "splash",
             Key::Machine => "machine",
             Key::Nvidia => "nvidia",
             Key::Laptop => "laptop",
+            Key::Updates => "updates",
+            Key::UpdateSchedule => "update-schedule",
         }
     }
 
@@ -149,10 +168,18 @@ impl Key {
             Key::Palette => &["appearance", "palette"],
             Key::Accent => &["appearance", "accent"],
             Key::Mode => &["appearance", "mode"],
+            Key::Font => &["appearance", "fonts", "ui"],
+            Key::MonoFont => &["appearance", "fonts", "monospace"],
+            Key::SerifFont => &["appearance", "fonts", "serif"],
+            Key::EmojiFont => &["appearance", "fonts", "emoji"],
+            Key::FontSize => &["appearance", "fonts", "size"],
+            Key::FontCoverage => &["appearance", "fonts", "coverage"],
             Key::Splash => &["boot", "splash"],
             Key::Machine => &["hardware", "machine"],
             Key::Nvidia => &["hardware", "nvidia"],
             Key::Laptop => &["hardware", "laptop"],
+            Key::Updates => &["updates", "automatic"],
+            Key::UpdateSchedule => &["updates", "schedule"],
         }
     }
 
@@ -161,7 +188,18 @@ impl Key {
     }
 
     fn is_bool(self) -> bool {
-        matches!(self, Key::Splash | Key::Laptop)
+        matches!(self, Key::Splash | Key::Laptop | Key::Updates)
+    }
+
+    /// The `rot.appearance.fonts` role of a font key.
+    pub fn font_role(self) -> Option<&'static str> {
+        match self {
+            Key::Font => Some("ui"),
+            Key::MonoFont => Some("monospace"),
+            Key::SerifFont => Some("serif"),
+            Key::EmojiFont => Some("emoji"),
+            _ => None,
+        }
     }
 
     /// The option's default, in words.
@@ -172,10 +210,17 @@ impl Key {
             Key::Palette => "rot-minimal",
             Key::Accent => "palette (the palette's own accent)",
             Key::Mode => "dark",
+            Key::Font | Key::MonoFont | Key::SerifFont | Key::EmojiFont => {
+                "the desktop's own font, else Rot's (`rot theme fonts`)"
+            }
+            Key::FontSize => "the desktop's native size (11 for GNOME, 10 elsewhere)",
+            Key::FontCoverage => "auto (the scripts of the configured languages)",
             Key::Splash => "on",
             Key::Machine => "none",
             Key::Nvidia => "none",
             Key::Laptop => "off, or the machine profile's value",
+            Key::Updates => "on",
+            Key::UpdateSchedule => "daily",
         }
     }
 
@@ -192,6 +237,19 @@ impl Key {
                     a.accent
                 }))
             }
+            Key::Font
+            | Key::MonoFont
+            | Key::SerifFont
+            | Key::EmojiFont
+            | Key::FontSize
+            | Key::FontCoverage => {
+                let f = Appearance::of_generation(root?).ok()?.fonts?;
+                Some(match self.font_role() {
+                    Some(role) => Value::String(f.id(role)?.to_string()),
+                    None if self == Key::FontSize => Value::from(f.size),
+                    None => Value::String(f.coverage),
+                })
+            }
             Key::Desktop => Some(Value::String(r.desktop.clone())),
             Key::Theme => Some(Value::String(r.theme.clone())),
             Key::Mode => Some(Value::String(r.mode.clone())),
@@ -201,6 +259,14 @@ impl Key {
                 .then(|| r.machine.clone().map_or(Value::Null, Value::String)),
             Key::Nvidia => r.nvidia.clone().map(Value::String),
             Key::Laptop => r.laptop.map(Value::Bool),
+            Key::Updates | Key::UpdateSchedule => {
+                let c = autoupdate::Config::of_generation(root?)?;
+                Some(if self == Key::Updates {
+                    Value::Bool(c.automatic)
+                } else {
+                    Value::String(c.schedule)
+                })
+            }
         }
     }
 
@@ -215,6 +281,13 @@ impl Key {
                     self.name()
                 ))),
             };
+        }
+        if self == Key::FontSize {
+            return arg.parse::<u64>().map(Value::from).map_err(|_| {
+                usage(format!(
+                    "font-size is a whole number of points, not `{arg}`"
+                ))
+            });
         }
         if arg.is_empty() || arg.chars().any(char::is_control) {
             return Err(usage(format!("invalid value {arg:?} for {}", self.name())));
@@ -819,6 +892,25 @@ impl Target {
                 Some("dark" | "light") => None,
                 _ => Some(format!("expected dark or light, not {}", show(v))),
             },
+            Key::Font | Key::MonoFont | Key::SerifFont | Key::EmojiFont => {
+                let role = key.font_role()?;
+                let Some(id) = v.as_str() else {
+                    return Some(format!("expected a font id, not {v}"));
+                };
+                self.palettes
+                    .as_ref()?
+                    .fonts
+                    .as_ref()?
+                    .font_problem(role, id)
+            }
+            Key::FontSize => match v.as_u64() {
+                Some(n) => self.palettes.as_ref()?.fonts.as_ref()?.size_problem(n),
+                None => Some(format!("expected a whole number of points, not {v}")),
+            },
+            Key::FontCoverage => match v.as_str() {
+                Some("auto" | "basic" | "full") => None,
+                _ => Some(format!("expected auto, basic or full, not {}", show(v))),
+            },
             Key::Machine => {
                 let here = || {
                     join_ids(
@@ -862,7 +954,11 @@ impl Target {
                     show(v)
                 )),
             },
-            Key::Splash | Key::Laptop => None,
+            Key::UpdateSchedule => match v.as_str() {
+                Some("daily" | "weekly") => None,
+                _ => Some(format!("expected daily or weekly, not {}", show(v))),
+            },
+            Key::Splash | Key::Laptop | Key::Updates => None,
         }
     }
 
@@ -872,12 +968,16 @@ impl Target {
         let groups: BTreeSet<&str> = self.catalog.groups.iter().map(|g| g.id.as_str()).collect();
         for (k, v) in &doc.root {
             match (k.as_str(), v) {
-                ("desktop", _) => {}
-                ("appearance" | "boot" | "hardware" | "groups" | "foreign", Value::Object(m)) => {
+                ("desktop", _) | ("$schema", Value::String(_)) => {}
+                (
+                    "appearance" | "boot" | "hardware" | "updates" | "groups" | "foreign",
+                    Value::Object(m),
+                ) => {
                     let allowed: &[&str] = match k.as_str() {
-                        "appearance" => &["theme", "palette", "accent", "mode"],
+                        "appearance" => &["theme", "palette", "accent", "mode", "fonts"],
                         "boot" => &["splash"],
                         "hardware" => &["machine", "nvidia", "laptop"],
+                        "updates" => &["automatic", "schedule"],
                         "foreign" => &["packages", "repos"],
                         _ => &[],
                     };
@@ -905,10 +1005,26 @@ impl Target {
                                 "{k}.{sub}: not a Rot setting; {k} holds {}",
                                 allowed.join(", ")
                             ));
+                        } else if (k.as_str(), sub.as_str()) == ("appearance", "fonts") {
+                            let keys = ["ui", "monospace", "serif", "emoji", "size", "coverage"];
+                            match sv {
+                                Value::Object(f) => {
+                                    for extra in f.keys().filter(|x| !keys.contains(&x.as_str())) {
+                                        out.push(format!(
+                                            "appearance.fonts.{extra}: not a Rot setting; \
+                                             appearance.fonts holds {}",
+                                            keys.join(", ")
+                                        ));
+                                    }
+                                }
+                                _ => {
+                                    out.push("appearance.fonts: must be a JSON object".to_string())
+                                }
+                            }
                         }
                     }
                 }
-                ("appearance" | "boot" | "hardware" | "groups" | "foreign", _) => {
+                ("appearance" | "boot" | "hardware" | "updates" | "groups" | "foreign", _) => {
                     out.push(format!("{k}: must be a JSON object"));
                 }
                 ("packages", _) => {
@@ -918,7 +1034,7 @@ impl Target {
                 }
                 _ => out.push(format!(
                     "{k}: not a Rot setting; rot.json holds desktop, appearance, boot, \
-                     hardware, groups, foreign and packages"
+                     hardware, updates, groups, foreign and packages"
                 )),
             }
         }
@@ -1765,7 +1881,7 @@ pub fn list(ctx: &Ctx, what: ListWhat) -> Result<()> {
             out.push(String::new());
             out.push(
                 "Change with `rot set machine <id>`; `rot unset machine` uses no profile. \
-                 Detection alone is not proof of support: see docs/hardware.md."
+                 Detection alone is not proof of support: see /run/current-system/sw/share/doc/rot/hardware.md."
                     .to_string(),
             );
         }

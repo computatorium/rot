@@ -251,59 +251,16 @@ let
         echo "file json $out/installer_data.json" >> $out/nix-support/hydra-build-products
       '';
 
-  firstboot = pkgs.writeShellApplication {
-    name = "rot-firstboot";
-    runtimeInputs = [
-      pkgs.coreutils
-      config.systemd.package
-    ];
-    text = ''
-      marker=/var/lib/rot/firstboot-complete
-
-      start_session() {
-        systemctl start --no-block graphical.target
-      }
-
-      if [ -e "$marker" ]; then
-        start_session
-        exit 0
-      fi
-
-      while true; do
-        status=0
-        ${lib.getExe config.rot.packages.rot-install} --firstboot || status=$?
-        if [ "$status" -eq 0 ]; then
-          mkdir -p "$(dirname "$marker")"
-          touch "$marker"
-          start_session
-          exit 0
-        fi
-        echo
-        echo "Rot setup did not finish (status $status)."
-        echo
-        echo "  Enter  try again"
-        echo "  s      open a root shell; setup starts again when it exits"
-        echo "  p      power off; setup starts again at the next start"
-        echo
-        choice=p
-        read -r -p "> " choice || true
-        case "$choice" in
-          s | S) bash -l || true ;;
-          p | P)
-            systemctl poweroff
-            exit 0
-            ;;
-        esac
-      done
-    '';
-  };
 in
 {
   imports = [
     ./configuration.nix
     ./hardware-configuration.nix
     ../../templates/host/rot.nix
+    ../firstboot.nix
   ];
+
+  rot.installer.firstBoot = true;
 
   nixpkgs.hostPlatform = "aarch64-linux";
   rot.platform = "apple-silicon";
@@ -311,13 +268,6 @@ in
   # Set explicitly: the default reads rot.json from rot.host.source, which
   # here is a build output.
   rot.settingsFile = ../../templates/host/rot.json;
-
-  # This generation starts without the graphical session; rot-firstboot
-  # starts it once Rot is configured.
-  boot.kernelParams = [ "systemd.unit=multi-user.target" ];
-
-  # rot-install's text sizes on the console (setfont ter-v16n ... ter-v32n).
-  console.packages = [ pkgs.terminus_font ];
 
   system.build.asahiPackage = asahiPackage;
 
@@ -381,35 +331,5 @@ in
     '';
   };
 
-  # Type simple and no Before= dependencies: rot-install activates the new
-  # generation while this runs, and switch-to-configuration waits for the
-  # jobs it starts, so nothing it starts may wait for this unit. The unit
-  # is not part of the new generation and must keep running through the
-  # switch (X-StopOnRemoval).
-  systemd.services.rot-firstboot = {
-    description = "Set up Rot on its first start";
-    wantedBy = [ "multi-user.target" ];
-    after = [
-      "rot-register-store.service"
-      "systemd-user-sessions.service"
-      "plymouth-quit-wait.service"
-    ];
-    path = [
-      "/run/wrappers"
-      "/run/current-system/sw"
-    ];
-    environment.TERM = "linux";
-    restartIfChanged = false;
-    unitConfig."X-StopOnRemoval" = false;
-    serviceConfig = {
-      ExecStart = lib.getExe firstboot;
-      StandardInput = "tty";
-      StandardOutput = "tty";
-      StandardError = "tty";
-      TTYPath = "/dev/tty1";
-      TTYReset = true;
-      TTYVHangup = true;
-      TTYVTDisallocate = true;
-    };
-  };
+  systemd.services.rot-firstboot.after = [ "rot-register-store.service" ];
 }

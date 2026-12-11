@@ -1,14 +1,7 @@
 # Rot catalog: desktop profiles, application groups, appearance presets and
-# known machine profiles, with the metadata the installer shows.
-#
-# This file is plain data. Each entry names the module that implements it;
-# `lib/catalog.nix` projects only the serializable fields into the installer
-# JSON, so module paths and package references never reach the installer
-# image closure.
-#
-# The catalog is a convenience, not an allowlist: anything in Nixpkgs can be
-# added with ordinary NixOS options (environment.systemPackages, programs.*,
-# services.*).
+# known machine profiles. Plain data; lib.catalogJson serializes it for the
+# installer and `rot` (/etc/rot/catalog.json). Anything in Nixpkgs can still
+# be added with ordinary NixOS options.
 let
   allSystems = [
     "x86_64-linux"
@@ -66,7 +59,6 @@ in
     sway = {
       name = "Sway";
       description = "Tiling Wayland compositor with a complete, lean Rot session: swaybar, foot, fuzzel, mako, swaylock and swayidle.";
-      module = ./modules/desktops/sway.nix;
       preset = "lean";
       display = "wayland";
       session = "sway";
@@ -92,7 +84,6 @@ in
     console = {
       name = "Console only";
       description = "No graphical session. Networking, Nix tools, an editor, diagnostics and local help.";
-      module = ./modules/desktops/console.nix;
       preset = "console";
       display = "none";
       session = null;
@@ -113,7 +104,6 @@ in
     plasma = {
       name = "KDE Plasma";
       description = "Full KDE Plasma 6 desktop on Wayland with native KDE applications.";
-      module = ./modules/desktops/plasma.nix;
       preset = "full";
       display = "wayland";
       session = "plasma";
@@ -142,7 +132,6 @@ in
     gnome = {
       name = "GNOME";
       description = "Full GNOME desktop on Wayland with native GNOME applications.";
-      module = ./modules/desktops/gnome.nix;
       preset = "full";
       display = "wayland";
       session = "gnome";
@@ -169,7 +158,6 @@ in
     xfce = {
       name = "Xfce";
       description = "Full Xfce desktop on X11 with native Xfce applications.";
-      module = ./modules/desktops/xfce.nix;
       preset = "full";
       display = "x11";
       session = "xfce";
@@ -196,7 +184,6 @@ in
     lxqt = {
       name = "LXQt";
       description = "Lightweight Qt desktop on X11 with native LXQt applications.";
-      module = ./modules/desktops/lxqt.nix;
       preset = "full";
       display = "x11";
       session = "lxqt";
@@ -222,7 +209,6 @@ in
     mate = {
       name = "MATE";
       description = "Traditional MATE desktop on X11 with native MATE applications.";
-      module = ./modules/desktops/mate.nix;
       preset = "full";
       display = "x11";
       session = "mate";
@@ -248,7 +234,6 @@ in
     cinnamon = {
       name = "Cinnamon";
       description = "Cinnamon desktop on X11 with native applications.";
-      module = ./modules/desktops/cinnamon.nix;
       preset = "full";
       display = "x11";
       session = "cinnamon";
@@ -275,7 +260,6 @@ in
     i3 = {
       name = "i3";
       description = "Tiling X11 window manager with a lean Rot session: i3bar, Alacritty, rofi, dunst and i3lock.";
-      module = ./modules/desktops/i3.nix;
       preset = "lean";
       display = "x11";
       session = "none+i3";
@@ -297,7 +281,6 @@ in
     hyprland = {
       name = "Hyprland";
       description = "Dynamic tiling Wayland compositor with a lean Rot session.";
-      module = ./modules/desktops/hyprland.nix;
       preset = "lean";
       display = "wayland";
       session = "hyprland";
@@ -319,7 +302,6 @@ in
     niri = {
       name = "niri";
       description = "Scrollable tiling Wayland compositor with a lean Rot session.";
-      module = ./modules/desktops/niri.nix;
       preset = "lean";
       display = "wayland";
       session = "niri";
@@ -341,7 +323,6 @@ in
     awesome = {
       name = "awesome";
       description = "Programmable X11 window manager with a lean Rot session.";
-      module = ./modules/desktops/awesome.nix;
       preset = "lean";
       display = "x11";
       session = "none+awesome";
@@ -363,7 +344,6 @@ in
     bspwm = {
       name = "bspwm";
       description = "Binary space partitioning X11 window manager with sxhkd and a lean Rot session.";
-      module = ./modules/desktops/bspwm.nix;
       preset = "lean";
       display = "x11";
       session = "none+bspwm";
@@ -385,7 +365,6 @@ in
     openbox = {
       name = "Openbox";
       description = "Stacking X11 window manager with a panel and a lean Rot session.";
-      module = ./modules/desktops/openbox.nix;
       preset = "lean";
       display = "x11";
       session = "none+openbox";
@@ -417,7 +396,6 @@ in
       name = "Web browser";
       description = "Firefox with URL and HTML associations.";
       category = "essentials";
-      module = ./modules/groups/web.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {
@@ -433,7 +411,6 @@ in
       name = "Files";
       description = "File manager, archive handling, trash and removable-media integration.";
       category = "essentials";
-      module = ./modules/groups/files.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {
@@ -449,7 +426,6 @@ in
       name = "Document and image viewers";
       description = "PDF/document and image viewing with file associations.";
       category = "essentials";
-      module = ./modules/groups/viewers.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {
@@ -465,7 +441,6 @@ in
       name = "Audio and video playback";
       description = "Basic audio and video playback with file associations.";
       category = "essentials";
-      module = ./modules/groups/media.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {
@@ -481,7 +456,6 @@ in
       name = "Office suite";
       description = "Word processing, spreadsheets and presentations (LibreOffice).";
       category = "office";
-      module = ./modules/groups/office.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {
@@ -497,7 +471,6 @@ in
       name = "Desktop tools";
       description = "Additional graphical settings, disk, Bluetooth and device utilities.";
       category = "system";
-      module = ./modules/groups/desktop-tools.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {
@@ -513,7 +486,6 @@ in
       name = "Printing and scanning";
       description = "CUPS printing with network discovery and SANE scanning.";
       category = "system";
-      module = ./modules/groups/print-scan.nix;
       graphical = false;
       platforms = allSystems;
       defaults = {
@@ -532,7 +504,36 @@ in
       name = "Development";
       description = "Git, direnv with nix-direnv, editor tooling and project-shell templates. Language toolchains stay in project shells.";
       category = "development";
-      module = ./modules/groups/development.nix;
+      graphical = false;
+      platforms = allSystems;
+      defaults = {
+        lean = false;
+        full = false;
+        console = false;
+      };
+      hardware = [ ];
+      notes = { };
+    };
+
+    editors = {
+      name = "Code editors";
+      description = "Neovim, Helix, VSCodium, VS Code or Zed with the nixd language server set up for this system's options and packages, and rot.json validation.";
+      category = "development";
+      graphical = false;
+      platforms = allSystems;
+      defaults = {
+        lean = false;
+        full = false;
+        console = false;
+      };
+      hardware = [ ];
+      notes = { };
+    };
+
+    ai-tools = {
+      name = "AI coding agents";
+      description = "Claude Code, Codex, opencode, pi, oh-my-pi, Cursor, Crush, Amp and more, connected to this system through Rot's MCP server and skill.";
+      category = "development";
       graphical = false;
       platforms = allSystems;
       defaults = {
@@ -548,7 +549,6 @@ in
       name = "Containers";
       description = "Rootless Podman with Docker-compatible CLI and Distrobox.";
       category = "development";
-      module = ./modules/groups/containers.nix;
       graphical = false;
       platforms = allSystems;
       defaults = {
@@ -566,7 +566,6 @@ in
       name = "Packages from other distributions";
       description = "Declarative Arch (with AUR), Debian, Ubuntu, Fedora, openSUSE, Alpine and Void packages in managed Distrobox containers, exported to your launcher and PATH.";
       category = "software";
-      module = ./modules/groups/foreign-packages.nix;
       graphical = false;
       platforms = allSystems;
       defaults = {
@@ -584,7 +583,6 @@ in
       name = "Virtual machines";
       description = "libvirt with QEMU/KVM and virt-manager on graphical desktops.";
       category = "development";
-      module = ./modules/groups/virtual-machines.nix;
       graphical = false;
       platforms = allSystems;
       defaults = {
@@ -602,7 +600,6 @@ in
       name = "Gaming";
       description = "Steam with Proton, GameMode and MangoHud on x86-64; native Vulkan tooling and GameMode on ARM64.";
       category = "leisure";
-      module = ./modules/groups/gaming.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {
@@ -620,7 +617,6 @@ in
       name = "x86-64 translation";
       description = "FEX and muvm for running selected x86-64 programs on Apple Silicon.";
       category = "leisure";
-      module = ./modules/groups/x86-translation.nix;
       graphical = false;
       platforms = [ "aarch64-linux" ];
       defaults = {
@@ -638,7 +634,6 @@ in
       name = "Flatpak";
       description = "Flatpak with the Flathub remote. Flatpak applications keep their own updates and data.";
       category = "software";
-      module = ./modules/groups/flatpak.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {
@@ -656,7 +651,6 @@ in
       name = "AppImage";
       description = "Run AppImage files directly through appimage-run and binfmt registration.";
       category = "software";
-      module = ./modules/groups/appimage.nix;
       graphical = false;
       platforms = allSystems;
       defaults = {
@@ -674,7 +668,6 @@ in
       name = "Creative applications";
       description = "GIMP, Inkscape and Audacity.";
       category = "leisure";
-      module = ./modules/groups/creative.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {
@@ -690,7 +683,6 @@ in
       name = "Communication";
       description = "Thunderbird for mail and calendars.";
       category = "leisure";
-      module = ./modules/groups/communications.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {
@@ -706,7 +698,6 @@ in
       name = "Appearance extras";
       description = "Additional icon themes, cursor themes and font families.";
       category = "appearance";
-      module = ./modules/groups/appearance-extras.nix;
       graphical = true;
       platforms = allSystems;
       defaults = {

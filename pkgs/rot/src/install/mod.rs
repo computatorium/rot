@@ -21,7 +21,6 @@ pub mod settings;
 pub mod state;
 pub mod storage;
 pub mod ui;
-pub mod units;
 
 use std::io::{IsTerminal, Write, stdout};
 use std::path::PathBuf;

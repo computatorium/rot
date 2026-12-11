@@ -12,7 +12,7 @@ use crate::install::event::AppEvent;
 use crate::install::log::Log;
 use crate::install::network::{self, NetStatus};
 use crate::install::preflight::{
-    self, NIX_FEATURES, Preflight, PreflightInput, mapper_open, mounts_under,
+    self, Preflight, PreflightInput, check_flake, mapper_open, mounts_under,
 };
 use crate::install::probe::{Probe, RunMode};
 use crate::install::state::InstallState;
@@ -565,6 +565,9 @@ fn run_step(step: Step, job: &InstallJob, ctx: &Ctx<'_>, state: &mut InstallStat
             if !did {
                 ctx.say("The target is already mounted.");
             }
+            if let Some(cmd) = storage::alongside_record_cmd(plan)? {
+                ctx.run(cmd, "recording the partitions for uninstalling")?;
+            }
             Ok(did)
         }
         Step::Boot => {
@@ -603,39 +606,8 @@ fn run_step(step: Step, job: &InstallJob, ctx: &Ctx<'_>, state: &mut InstallStat
             } else {
                 flake.to_string()
             };
-            let eval = Cmd::tool("nix")?
-                .args(NIX_FEATURES)
-                .args(["eval", "--raw"])
-                .arg(format!(
-                    "{local}#nixosConfigurations.\"{attr}\".config.system.build.toplevel.drvPath"
-                ));
-            ctx.run(eval, "evaluating the host flake")?;
-            let fs_eval = Cmd::tool("nix")?
-                .args(NIX_FEATURES)
-                .args(["eval", "--json"])
-                .arg(format!(
-                    "{local}#nixosConfigurations.\"{attr}\".config.fileSystems"
-                ))
-                .args([
-                    "--apply",
-                    r#"fs: { root = fs."/".device or null; boot = fs."/boot".device or null; }"#,
-                ]);
-            let out = ctx.run(fs_eval, "reading the host flake's file systems")?;
-            let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-            let (root_ok, boot_ok) = plan.accepted_devices();
-            let root = v.get("root").and_then(|x| x.as_str()).unwrap_or("(none)");
-            let boot = v.get("boot").and_then(|x| x.as_str()).unwrap_or("(none)");
-            if !root_ok.iter().any(|d| d == root) {
-                ctx.say(format!(
-                    "warning: the flake mounts / from {root}; the mounted root is {}.",
-                    root_ok.join(" or ")
-                ));
-            }
-            if !boot_ok.iter().any(|d| d == boot) {
-                ctx.say(format!(
-                    "warning: the flake mounts /boot from {boot}; the mounted EFI system partition is {}.",
-                    boot_ok.join(" or ")
-                ));
+            for problem in check_flake(&local, attr, plan, &mut |cmd, what| ctx.run(cmd, what))? {
+                ctx.say(format!("warning: {problem}"));
             }
             Ok(true)
         }

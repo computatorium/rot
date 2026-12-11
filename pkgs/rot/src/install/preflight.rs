@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 
 use crate::common::cancel::CancelToken;
-use crate::common::process::{Cmd, Stream};
+use crate::common::process::{Cmd, Finished, Stream};
 use crate::common::tools;
 use crate::install::catalog::Catalog;
 use crate::install::config::{self, GeneratedHost, HostInputs};
@@ -128,13 +128,66 @@ fn installable(flake: &str, attr: &str, tail: &str) -> String {
     format!("{flake}#nixosConfigurations.\"{attr}\".{tail}")
 }
 
+/// Evaluate the host's system, then compare the devices it mounts at / and /boot with the
+/// plan's; one message for each mismatch.
+pub fn check_flake(
+    flake: &str,
+    attr: &str,
+    plan: &Plan,
+    run: &mut dyn FnMut(Cmd, &str) -> Result<Finished>,
+) -> Result<Vec<String>> {
+    let eval = Cmd::tool("nix")?
+        .args(NIX_FEATURES)
+        .args(["eval", "--raw"])
+        .arg(installable(
+            flake,
+            attr,
+            "config.system.build.toplevel.drvPath",
+        ));
+    run(eval, "evaluating the host flake")?;
+    let fs_eval = Cmd::tool("nix")?
+        .args(NIX_FEATURES)
+        .args(["eval", "--json"])
+        .arg(installable(flake, attr, "config.fileSystems"))
+        .args([
+            "--apply",
+            r#"fs: { root = fs."/".device or null; boot = fs."/boot".device or null; }"#,
+        ]);
+    let out = run(fs_eval, "reading the host flake's file systems")?;
+    let v: serde_json::Value =
+        serde_json::from_slice(&out.stdout).context("parsing the host flake's file systems")?;
+    let device = |k: &str| {
+        v.get(k)
+            .and_then(|x| x.as_str())
+            .unwrap_or("(none)")
+            .to_string()
+    };
+    let (root_ok, boot_ok) = plan.accepted_devices();
+    let mut problems = Vec::new();
+    let root = device("root");
+    if !root_ok.contains(&root) {
+        problems.push(format!(
+            "Your flake mounts / from {root}, but this plan's root is {}. The installed system may not boot unless your flake matches.",
+            root_ok.join(" or ")
+        ));
+    }
+    let boot = device("boot");
+    if !boot_ok.contains(&boot) {
+        problems.push(format!(
+            "Your flake mounts /boot from {boot}, but this plan's EFI system partition is {}.",
+            boot_ok.join(" or ")
+        ));
+    }
+    Ok(problems)
+}
+
 fn run_logged(
     cmd: Cmd,
     what: &str,
     log: &Log,
     cancel: &CancelToken,
     progress: &mut dyn FnMut(String),
-) -> Result<crate::common::process::Finished> {
+) -> Result<Finished> {
     log.cmd(&cmd);
     let f = cmd.own_process_group().stream(cancel, |stream, line| {
         log.output(line);
@@ -355,54 +408,9 @@ pub fn run(
                     "Checking {src}#nixosConfigurations.\"{}\"",
                     deploy.attr
                 ));
-                let eval = Cmd::tool("nix")?
-                    .args(NIX_FEATURES)
-                    .args(["eval", "--raw"])
-                    .arg(installable(
-                        &src,
-                        &deploy.attr,
-                        "config.system.build.toplevel.drvPath",
-                    ));
-                run_logged(eval, "evaluating the host flake", log, cancel, progress)?;
-                let fs_eval = Cmd::tool("nix")?
-                    .args(NIX_FEATURES)
-                    .args(["eval", "--json"])
-                    .arg(installable(&src, &deploy.attr, "config.fileSystems"))
-                    .args([
-                        "--apply",
-                        r#"fs: { root = fs."/".device or null; boot = fs."/boot".device or null; }"#,
-                    ]);
-                let out = run_logged(
-                    fs_eval,
-                    "reading the host flake's file systems",
-                    log,
-                    cancel,
-                    progress,
-                )?;
-                let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-                let (root_ok, boot_ok) = plan.accepted_devices();
-                let root = v
-                    .get("root")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("(none)")
-                    .to_string();
-                let boot = v
-                    .get("boot")
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("(none)")
-                    .to_string();
-                if !root_ok.contains(&root) {
-                    acks.push(format!(
-                        "Your flake mounts / from {root}, but this plan's root is {}. The installed system may not boot unless your flake matches.",
-                        root_ok.join(" or ")
-                    ));
-                }
-                if !boot_ok.contains(&boot) {
-                    acks.push(format!(
-                        "Your flake mounts /boot from {boot}, but this plan's EFI system partition is {}.",
-                        boot_ok.join(" or ")
-                    ));
-                }
+                acks.extend(check_flake(&src, &deploy.attr, plan, &mut |cmd, what| {
+                    run_logged(cmd, what, log, cancel, progress)
+                })?);
             }
             (None, deploy)
         }

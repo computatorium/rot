@@ -157,7 +157,7 @@ in
       };
     })
 
-    (lib.mkIf (!cfg.installer.enable) {
+    (lib.mkIf (!cfg.installer.enable && !cfg.installer.firstBoot) {
       warnings = lib.optional (!hasAdministrator) ''
         No normal user is a member of `wheel`. Rot expects at least one
         administrator who can use sudo to change the configuration; add

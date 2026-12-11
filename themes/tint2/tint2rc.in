@@ -88,7 +88,7 @@ border_color_pressed = @selection@ 100
 
 #-------------------------------------
 # Panel
-panel_size = 100% 26
+panel_size = 100% @barHeightPx@
 panel_margin = 0 0
 panel_padding = 2 0 4
 panel_background_id = 1

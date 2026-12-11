@@ -18,6 +18,16 @@
 # build (taken from `config.boot.kernelPackages.nvidiaPackages`, so it
 # matches the kernel).
 #
+# Laptops with an integrated GPU (PRIME): when hardware-configuration.nix
+# or rot.nix names the bus IDs (`hardware.nvidia.prime.nvidiaBusId` and
+# `intelBusId` or `amdgpuBusId`; rot-install writes them for laptops whose
+# integrated GPU drives the panel), render offload is turned on: the
+# integrated GPU drives the displays, `nvidia-offload <program>` runs a
+# program on the NVIDIA GPU, and with the open modules (Turing and newer)
+# the NVIDIA GPU powers down when idle (fine-grained power management).
+# `hardware.nvidia.prime.sync.enable` or `reverseSync.enable` choose the
+# other PRIME modes instead.
+#
 # The driver is unfree. Choosing it is the explicit consent to exactly the
 # unfree packages it needs, which are allowed by name through the additive
 # `nixpkgs.config.allowUnfreePackages`; nothing else becomes unfree-allowed.
@@ -28,6 +38,8 @@
 }:
 let
   choice = config.rot.hardware.nvidia;
+  prime = config.hardware.nvidia.prime;
+  primeBusIds = prime.nvidiaBusId != "" && (prime.intelBusId != "" || prime.amdgpuBusId != "");
 in
 {
   config = lib.mkIf (choice != "none") {
@@ -48,6 +60,14 @@ in
       # branch it installs NVIDIA's nvidia-suspend/resume/hibernate units,
       # as other distributions' NVIDIA packages do by default.
       powerManagement.enable = lib.mkDefault true;
+      powerManagement.finegrained = lib.mkDefault (choice == "open" && prime.offload.enable);
+
+      # Above upstream's own `offload.enable = mkDefault reverseSync.enable`,
+      # which agrees whenever both apply.
+      prime.offload = lib.mkIf (primeBusIds && !prime.sync.enable) {
+        enable = lib.mkOverride 900 true;
+        enableOffloadCmd = lib.mkDefault true;
+      };
     };
 
     # Names as `lib.getName` reports them: the driver and its userspace

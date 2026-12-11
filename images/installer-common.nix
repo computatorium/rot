@@ -187,13 +187,8 @@ in
 
     environment.systemPackages = [ config.rot.packages.rot-install ];
 
-    environment.etc = {
-      # Serializable catalog projection with the release lock data that
-      # rot-install uses to seed the host flake.lock.
-      "rot/catalog.json".source = pkgs.writeText "rot-catalog.json" rotFlake.lib.catalogJson;
-      # Read-only Rot source of this release, for reference and recovery.
-      "rot/source".source = rotFlake.outPath;
-    };
+    # Read-only Rot source of this release, for reference and recovery.
+    environment.etc."rot/source".source = rotFlake.outPath;
 
     isoImage.storeContents =
       seed.flakeSources

@@ -78,22 +78,23 @@ removes the download later.
 
 ## Updating
 
+Rot updates itself: once a day it downloads and builds the newest release
+in the background, at the lowest priority, and tells you when it is ready
+for the next restart. It never switches the running system, and a new
+system that does not finish booting falls back to the previous one.
+
 ```console
-$ rot update --dry-run    # the new revision, and what would be downloaded or built
-$ rot update              # build, then use it from the next boot
-$ rot update --now        # build, then switch now as well
+$ rot update --dry-run    # what an update brings: versions, changelog, downloads
+$ rot update              # update now; the next boot uses it
+$ rot update --now        # ... and switch to it right away
+$ rot set updates off     # update only by hand (`rot set update-schedule weekly`)
 ```
 
-`rot update` changes only the Rot input (the one named in
-`/etc/rot/release.json`, normally `rot`); Nixpkgs follows it. Other inputs
-and your edits are left alone, and the edits are built together with the
-update. Before changing `flake.lock`, Rot copies it to
-`/var/lib/rot/lock-backups/` (the newest 10 are kept). If the build fails,
-the previous `flake.lock` is restored and the system is unchanged.
-
-Updating the lockfile and writing the boot entries are separate steps. If
-staging fails after a successful build, `flake.lock` keeps the new revision
-and `rot apply` retries; Rot reports which state it left.
+`rot update` shows the new Rot version and Nixpkgs date, the changelog
+since your version and the package changes. It changes only the Rot input
+of `flake.lock` (Nixpkgs follows it), keeps a backup of the lockfile, and
+restores it if the build fails. [updating.md](updating.md) has the details:
+when automatic updates wait, their settings, and how to see what they did.
 
 ## Rolling back
 
@@ -158,12 +159,15 @@ $ rot apply                     # build edits, then prepare the next boot
 $ rot apply --now               # build, then switch now as well
 ```
 
-A build never changes the running system. If it fails, nothing was changed;
-fix the file and run the command again.
+A build never changes the running system. If it fails, nothing was changed:
+fix the file the error points to and run the command again, or, when the
+error comes from a new release after `rot update`, keep the current system
+and update again later.
 
 `--dry-run` works for every command that changes the system: `apply`,
 `update`, `rollback`, `set`, `unset`, `group enable|disable|reset`,
-`install`, `remove`, `pkg add|remove` and `clean`. It shows the change to
+`install`, `remove`, `theme set|font`, `pkg add|remove`, `pkg repo
+add|remove` and `clean`. It shows the change to
 `rot.json` as a diff, evaluates the result, and lists what would be built or
 downloaded, or the package changes against the running system when the
 result is already built. It changes nothing and needs no root.
@@ -189,11 +193,18 @@ one. The commands edit the file for you:
 |---|---|---|
 | `desktop` | `rot list desktops` | `sway` |
 | `theme` | `rot list themes` (those the desktop offers) | the desktop's default |
+| `palette` | `rot theme list` | `rot-minimal` |
+| `accent` | `palette`, a named accent (`rot theme list`) or `#rrggbb` | `palette` |
 | `mode` | `dark`, `light` | `dark` |
+| `font`, `mono-font`, `serif-font`, `emoji-font` | `rot theme fonts` | the desktop's own fonts |
+| `font-size` | points, 6 to 24 | the desktop's native size |
+| `font-coverage` | `auto`, `basic`, `full` | `auto` |
 | `splash` | `on`, `off` | `on` |
 | `machine` | `rot list machines` | none |
 | `nvidia` | `none`, `open`, `proprietary` (x86-64 only) | `none` |
 | `laptop` | `on`, `off` | the machine profile's, else `off` |
+| `updates` | `on`, `off` | `on` |
+| `update-schedule` | `daily`, `weekly` | `daily` |
 
 `packages` (`rot install`, see above) and `foreign` (`rot pkg add`, see
 below) hold the programs you added.
@@ -339,9 +350,14 @@ need root (the Apple Silicon boot files) are skipped with a hint; run
 Two commands, for two different things:
 
 ```console
-$ rot theme toggle          # your own session, now
-$ rot set mode light        # the system default
-$ rot set theme rot-contrast
+$ rot theme toggle                    # your own session, now
+$ rot set mode light                  # the system default
+$ rot set theme native                # the desktop's own look
+$ rot theme list --mode light         # palettes and named accents
+$ rot theme set gruvbox-hard --accent teal
+$ rot theme fonts monospace           # the fonts of each role
+$ rot theme font monospace fira-code
+$ rot theme font size 11
 ```
 
 `rot theme light|dark|toggle` switches only your session. The choice is
@@ -356,43 +372,58 @@ switch). `rot set theme` changes the appearance preset the same way;
 `rot list themes` shows what the desktop offers. The console profile has no
 switchable appearance.
 
+`rot theme set` chooses the palette, and with `--accent` and `--mode` the
+accent and system mode, in one build; a palette with only one variant also
+sets the mode. `rot theme font ROLE ID` (`ui`, `monospace`, `serif`,
+`emoji`) and `rot theme font size POINTS` choose fonts from Rot's catalog;
+`rot unset font` (or `mono-font`, `serif-font`, `emoji-font`, `font-size`)
+returns to the desktop's default. `rot theme show` prints what is in effect.
+[theming.md](theming.md) and [fonts.md](fonts.md) have the details.
+
 ## Command reference
 
 | Command | What it does |
 |---|---|
 | `rot` | A status line and the most common commands. |
-| `rot status` | Release, host, booted/active/next-boot systems, lockfile age, and whether `/etc/nixos` differs from the source of the next-boot generation. Reads local files only. |
+| `rot status` | Release, host, booted/active/next-boot systems, lockfile age, automatic updates (ready, last check, waiting, failed), and whether `/etc/nixos` differs from the source of the next-boot generation. Reads local files only. |
 | `rot search TERM...` | Searches your system's Nixpkgs: attribute name, version, description. |
 | `rot install NAME...` / `rot remove NAME...` | Adds Nixpkgs packages to `rot.json` or removes them, checks the names, builds and prepares the next boot. |
 | `rot list packages\|desktops\|themes\|machines` | What `rot install` added, or the choices for `rot set`, marking the configured one. |
 | `rot get [SETTING]` | Shows each setting in `rot.json` next to its value in the active (and, if different, next-boot) system, and whether `rot.json` has changes that are not built yet. |
-| `rot set SETTING VALUE` / `rot unset SETTING` | Changes `desktop`, `theme`, `mode`, `splash`, `machine`, `nvidia` or `laptop` in `rot.json` (or returns it to the default), checks the value, builds and prepares the next boot. |
+| `rot set SETTING VALUE` / `rot unset SETTING` | Changes `desktop`, `theme`, `palette`, `accent`, `mode`, `splash`, `machine`, `nvidia`, `laptop`, `updates` or `update-schedule` in `rot.json` (or returns it to the default), checks the value, builds and prepares the next boot. |
 | `rot group list\|enable\|disable\|reset` | Lists the application groups with their state and its origin, or turns groups on, off, or back to the desktop's default; builds and prepares the next boot. |
 | `rot option NAME` | Explains any NixOS option of this host: type, current value, default, example, where it is declared and where it is set. Offline. |
 | `rot edit [FILE]` | Opens `configuration.nix` (or `rot` for `rot.json`, `rot.nix`, `hardware`, `flake`, or any path inside the host flake) in `$VISUAL`/`$EDITOR` (default `nano`). Root-owned files are edited with `sudo -e`, so the editor itself never runs as root. A saved `rot.json` is checked at once. |
 | `rot build [--diff]` | Builds the host system from the locked flake without activating it. Prints the result path; `--diff` lists package changes against the active system. |
-| `rot apply` | Builds your changes and makes them the next-boot default. |
-| `rot update` | Updates only the Rot input in `flake.lock`, shows the old and new revision, builds, and prepares the result for the next boot. |
+| `rot apply` | Builds your edits of `/etc/nixos` and makes them the next-boot default. |
+| `rot update [--verbose]` | Updates only the Rot input in `flake.lock`, shows the versions, the changelog and the package changes, builds, and prepares the result for the next boot. Automatic updates do the same in the background ([updating.md](updating.md)). |
 | `rot generations` | Lists retained system generations and marks the booted, active and next-boot ones. |
 | `rot rollback [N]` | Makes generation N (default: the one before the next-boot default) the next-boot default. |
 | `rot clean [--older-than Nd] [--keep N]` | Deletes old generations and unused store paths and reports the space freed. |
 | `rot theme light\|dark\|toggle` | Switches your session between light and dark. No root, no rebuild. |
-| `rot pkg add\|remove\|list\|search\|sync\|upgrade` | Packages from other distributions in managed containers. |
+| `rot theme show\|list\|search` | Shows the appearance in effect, or lists and searches the palettes and named accents. |
+| `rot theme set PALETTE [--accent A] [--mode M]` | Chooses the system palette, accent and mode; builds and prepares the next boot. |
+| `rot theme fonts [ROLE]` / `rot theme font ROLE ID\|size N` | Lists the catalog's fonts, or chooses one; builds and prepares the next boot. |
+| `rot pkg add\|remove\|list\|search\|sync\|upgrade\|review\|clean\|repo` | Packages from other distributions in managed containers ([foreign-packages.md](foreign-packages.md)). |
 | `rot doctor [--quick] [--json]` | Checks the configuration and the running system and says how to fix what it finds. |
+| `rot mcp` | Serves the Model Context Protocol on standard input and output for AI agents ([agents.md](agents.md)). |
+| `rot agents list\|setup [ID...]` | Shows, or sets up for your account, the AI agents and editors of the `ai-tools` and `editors` groups. |
+| `rot uninstall` | Explains how to remove Rot: from the other system or a live USB ([uninstall.md](uninstall.md)). |
 | `rot completions bash\|zsh\|fish` | Prints a completion script (already installed system-wide). |
 
 Commands that build take `--now` (switch at once as well) and `--dry-run`
-(show, change nothing); `set`, `unset`, `group` and `install`/`remove` also
-take `--no-apply` (edit `rot.json` only). `--flake DIR` and `--host NAME`
-select another host flake or attribute, for maintenance. Exit status: 0
-success, 1 failure, 2 invalid usage, 130 interrupted. Progress goes to
-standard error, prefixed with `rot:`.
+(show, change nothing); `set`, `unset`, `group`, `install`/`remove` and
+`theme set|font` also take `--no-apply` (edit `rot.json` only). `--flake
+DIR` and `--host NAME` select another host flake or attribute, for
+maintenance. Exit status: 0 success, 1 failure, 2 invalid usage, 130
+interrupted. Progress goes to standard error, prefixed with `rot:`.
 
 Commands that change the system (`apply`, `update`, `rollback`, `set`,
-`unset`, `group enable|disable|reset`, `install`, `remove`, `pkg add`,
-`pkg remove`, `clean`) hold `/run/lock/rot.lock`, so only one runs at a
-time; a `--dry-run` takes no lock. They ask for your password through
-`sudo` only for the steps that need root. Ctrl-C stops the running step.
+`unset`, `group enable|disable|reset`, `install`, `remove`, `theme
+set|font`, `pkg add|remove`, `pkg repo add|remove`, `clean`) hold
+`/run/lock/rot.lock`, so only one runs at a time; a `--dry-run` takes no
+lock. They ask for your password through `sudo` only for the steps that
+need root. Ctrl-C stops the running step.
 
 ## Without Rot
 

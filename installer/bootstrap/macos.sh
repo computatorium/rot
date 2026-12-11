@@ -32,17 +32,18 @@ mac_check_machine() {
   need_cmd curl diskutil tar plutil caffeinate sudo
 }
 
-# One record per line, '|'-separated:
-#   D|disk|bytes            the internal disk
-#   M|store|bytes|free|name the APFS container of the running macOS
-#   O|text                  another system on the disk, left untouched
-#   F|bytes                 a free area
-mac_layout() {
-  booted=$(diskutil info / 2>/dev/null | awk -F': *' '/APFS Physical Store/ { print $2; exit }')
+mac_booted_store() { diskutil info / 2>/dev/null | awk -F': *' '/APFS Physical Store/ { print $2; exit }'; }
+
+# The APFS containers, then the internal disk's partitions in disk order:
+#   C|store|bytes|free|name|container   (name: of its System volume)
+#   D|disk|bytes
+#   P|partition|type|name|bytes
+#   F|bytes                              a free area
+mac_records() {
   {
     diskutil apfs list 2>/dev/null | awk '
       function flush() {
-        if (ref != "") printf "C|%s|%.0f|%.0f|%s\n", store, ceil, free, (sys != "" ? sys : first)
+        if (ref != "") printf "C|%s|%.0f|%.0f|%s|%s\n", store, ceil, free, (sys != "" ? sys : first), ref
         ref = ""; store = ""; sys = ""; first = ""; ceil = 0; free = 0
       }
       /APFS Container Reference:/ { flush(); ref = $NF }
@@ -75,7 +76,16 @@ mac_layout() {
         else printf "P|%s|%s|%s|%.0f\n", id, type, name, bytes
       }
     '
-  } | awk -F'|' -v booted="$booted" '
+  }
+}
+
+# One record per line, '|'-separated:
+#   D|disk|bytes            the internal disk
+#   M|store|bytes|free|name the APFS container of the running macOS
+#   O|text                  another system on the disk, left untouched
+#   F|bytes                 a free area
+mac_layout() {
+  mac_records | awk -F'|' -v booted="$(mac_booted_store)" '
     $1 == "C" { cceil[$2] = $3; cfree[$2] = $4; cname[$2] = $5; next }
     $1 == "D" || $1 == "F" { print; next }
     $1 == "P" {
@@ -255,12 +265,12 @@ mac_run_installer() {
   need_space "$ROT_WORK" "$MAC_DOWNLOADS"
   tarball=$ROT_WORK/asahi-installer-$ASAHI_INSTALLER_VERSION.tar.gz
   fetch_verified "$ASAHI_INSTALLER_URL" "$ASAHI_INSTALLER_SHA256" "$tarball"
-  fetch_verified "$ROT_SITE/$ROT_APPLE_DATA" "$ROT_APPLE_DATA_SHA256" "$ROT_WORK/installer_data.json" "$ROT_APPLE_DATA_SIZE"
+  fetch_verified "$ROT_APPLE_DATA_URL" "$ROT_APPLE_DATA_SHA256" "$ROT_WORK/$ROT_APPLE_DATA" "$ROT_APPLE_DATA_SIZE"
   if [ "$1" = 1 ]; then
     mkdir -p "$ROT_WORK/os"
-    fetch_verified "$ROT_SITE/$ROT_APPLE_ZIP" "$ROT_APPLE_ZIP_SHA256" "$ROT_WORK/os/$ROT_APPLE_ZIP" "$ROT_APPLE_ZIP_SIZE"
+    fetch_verified "$ROT_APPLE_ZIP_URL" "$ROT_APPLE_ZIP_SHA256" "$ROT_WORK/os/$ROT_APPLE_ZIP" "$ROT_APPLE_ZIP_SIZE"
   fi
-  mac_check_data "$ROT_WORK/installer_data.json"
+  mac_check_data "$ROT_WORK/$ROT_APPLE_DATA"
 
   inst=$ROT_WORK/asahi-installer
   rm -rf "$inst" 2>/dev/null || sudo rm -rf "$inst"
@@ -268,15 +278,15 @@ mac_run_installer() {
     die "Could not unpack the Asahi Linux installer."
   fi
   [ -f "$inst/install.sh" ] || die "The Asahi Linux installer package has no install.sh."
-  cp "$ROT_WORK/installer_data.json" "$inst/installer_data.json"
+  cp "$ROT_WORK/$ROT_APPLE_DATA" "$inst/installer_data.json"
 
   step "Starting the Asahi Linux installer (it asks for your macOS password)"
   ROT_CHANGED=1
   (cd "$inst" && caffeinate -dis sudo env DISTRO=Rot DISTRO_DOCS="$ROT_SITE" REPO_BASE="$ROT_WORK" /bin/sh ./install.sh)
   status=$?
-  rm -f "$ROT_WORK/os/$ROT_APPLE_ZIP" "$tarball"
   [ "$status" -eq 0 ] ||
     die "The Asahi Linux installer stopped (status $status); its messages above say how far it got. Its log is $inst/installer.log."
+  rm -f "$ROT_WORK/os/$ROT_APPLE_ZIP" "$tarball"
   ROT_WORK_DONE=1
   done_ "The Asahi Linux installer has finished."
 }
@@ -300,10 +310,254 @@ mac_maintain() {
   mac_run_installer 0
 }
 
+# Removing Rot from a Mac. Rot is what the Asahi Linux installer made from
+# Rot's package: an APFS boot stub container, the EFI partition right after
+# it and one Linux partition after that. The EFI partition names its stub
+# (asahi/stub_info.json holds the stub's volume group ID) and holds Rot's
+# boot entries, titled Rot. Anything else is left alone.
+
+# The partitions in disk order with the systems they belong to:
+#   S|kind|partition|bytes|name|container
+# kind: macos (the running one), apfs (another APFS container: a macOS or
+# a boot stub), efi, linux, free, other.
+mac_un_seq() {
+  mac_records | awk -F'|' -v booted="$(mac_booted_store)" '
+    $1 == "C" { cname[$2] = $5; cref[$2] = $6; next }
+    $1 == "F" { printf "S|free||%s||\n", $2; next }
+    $1 != "P" { next }
+    {
+      id = $2; type = $3; kind = "other"
+      if (type == "Apple_APFS") kind = (id == booted ? "macos" : "apfs")
+      else if (type == "EFI") kind = "efi"
+      else if (type == "Linux Filesystem") kind = "linux"
+      printf "S|%s|%s|%s|%s|%s\n", kind, id, $5, cname[id], cref[id]
+    }
+  '
+}
+
+mac_uuid() { diskutil info "$1" 2>/dev/null | awk -F': *' '/Disk \/ Partition UUID:/ { print $2; exit }'; }
+
+# mac_un_check CONTAINER NAME EFI LINUX...: "rot", "other", or "odd <reason>"
+# for something that may be Rot but is not laid out as Rot is.
+mac_un_check() {
+  ck_ref=$1 ck_name=$2 ck_esp=$3
+  shift 3
+  ck_why=
+  if [ -z "$ck_esp" ]; then
+    ck_why="no EFI partition follows its boot stub"
+  elif [ $# -ne 1 ]; then
+    ck_why="$# Linux partitions follow its EFI partition; Rot has one"
+  fi
+  ck_rot=0 ck_vg='' ck_svg=''
+  if [ -z "$ck_why" ]; then
+    ck_vgs=$(diskutil apfs listVolumeGroups "$ck_ref" -plist 2>/dev/null)
+    ck_vg=$(printf '%s' "$ck_vgs" | plutil -extract Containers.0.VolumeGroups.0.APFSVolumeGroupUUID raw -o - - 2>/dev/null)
+    ! printf '%s' "$ck_vgs" | plutil -extract Containers.0.VolumeGroups.1 xml1 -o /dev/null - 2>/dev/null ||
+      ck_why="its boot stub holds more than one system"
+    ck_mnt=$(diskutil info "$ck_esp" 2>/dev/null | awk -F': *' '/Mount Point:/ { print $2; exit }')
+    ck_ours=
+    if [ -z "$ck_mnt" ] || [ "$ck_mnt" = "Not Mounted" ]; then
+      ck_mnt=$(mktemp -d "${TMPDIR:-/tmp}/rot-uninstall.XXXXXX") || die "Could not create a temporary folder."
+      if diskutil mount readOnly -mountPoint "$ck_mnt" "$ck_esp" >/dev/null 2>&1; then
+        ck_ours=1
+      else
+        rmdir "$ck_mnt"
+        ck_mnt=
+        ck_why="its EFI partition $ck_esp could not be read"
+      fi
+    fi
+    if [ -n "$ck_mnt" ]; then
+      ck_svg=$(plutil -extract vgid raw -o - "$ck_mnt/asahi/stub_info.json" 2>/dev/null)
+      for e in "$ck_mnt"/loader/entries/*.conf; do
+        [ -f "$e" ] || continue
+        t=$(sed -n 's/^title[[:space:]]*//p' "$e" | head -n 1)
+        case ${e##*/}/$t in
+          nixos-*/Rot | nixos-*/"Rot "*) ck_rot=1 ;;
+          *) [ -n "$ck_why" ] || ck_why="its EFI partition holds another system's boot entry, ${e##*/}" ;;
+        esac
+      done
+      if [ -n "$ck_ours" ]; then
+        diskutil unmount "$ck_mnt" >/dev/null 2>&1 && rmdir "$ck_mnt" 2>/dev/null
+      fi
+    fi
+  fi
+  ck_vg=$(printf '%s' "$ck_vg" | tr '[:lower:]' '[:upper:]')
+  ck_svg=$(printf '%s' "$ck_svg" | tr '[:lower:]' '[:upper:]')
+  if [ -z "$ck_why" ] && [ -n "$ck_vg" ] && [ "$ck_vg" = "$ck_svg" ]; then
+    if [ "$ck_rot" = 1 ]; then echo rot; else echo other; fi
+    return 0
+  fi
+  [ -n "$ck_why" ] || ck_why="its EFI partition does not name its boot stub (asahi/stub_info.json)"
+  case $(printf '%s' "$ck_name" | tr '[:upper:]' '[:lower:]') in
+    rot | "rot "*) echo "odd $ck_why" ;;
+    *) if [ "$ck_rot" = 1 ]; then echo "odd $ck_why"; else echo other; fi ;;
+  esac
+}
+
+# Finds Rot: MAC_ROT holds one line per installation,
+# "stub|esp|root|name|bytes|stub UUID|esp UUID|root UUID"; MAC_OTHERS the
+# other systems; MAC_ODD what may be Rot but is not laid out as Rot is;
+# MAC_BACK how much of the freed space directly follows macOS.
+mac_un_find() {
+  MAC_SEQ=$(mac_un_seq)
+  MAC_ROT='' MAC_OTHERS='' MAC_ODD='' MAC_STORE='' MAC_NAME='' MAC_CEIL=0
+  g_stub='' rot_ids=' '
+  # A sentinel record closes the last group.
+  while IFS='|' read -r _ kind id bytes name ref; do
+    if [ -n "$g_stub" ] && { [ "$kind" != efi ] || [ -n "$g_esp" ]; } && [ "$kind" != linux ]; then
+      # shellcheck disable=SC2086
+      res=$(mac_un_check "$g_ref" "$g_name" "$g_esp" $g_linux)
+      case $res in
+        rot)
+          g_root=${g_linux# }
+          u="$(mac_uuid "$g_stub")|$(mac_uuid "$g_esp")|$(mac_uuid "$g_root")"
+          case "|$u|" in
+            *"||"*) MAC_ODD="$MAC_ODD\"$g_name\" ($g_stub): diskutil shows no partition UUID for one of its partitions$ROT_NL" ;;
+            *)
+              MAC_ROT="$MAC_ROT$g_stub|$g_esp|$g_root|$g_name|$g_bytes|$u$ROT_NL"
+              rot_ids="$rot_ids$g_stub $g_esp $g_root "
+              ;;
+          esac
+          ;;
+        other)
+          if [ -n "$g_esp" ]; then
+            MAC_OTHERS="$MAC_OTHERS\"$g_name\" (another system, $g_stub)$ROT_NL"
+          else
+            MAC_OTHERS="${MAC_OTHERS}macOS volume \"$g_name\" ($g_stub)$ROT_NL"
+          fi
+          ;;
+        *) MAC_ODD="$MAC_ODD\"$g_name\" ($g_stub): ${res#odd }$ROT_NL" ;;
+      esac
+      g_stub=
+    fi
+    case $kind in
+      macos) MAC_STORE=$id MAC_NAME=$name MAC_CEIL=$bytes ;;
+      apfs) g_stub=$id g_ref=$ref g_name=$name g_esp='' g_linux='' g_bytes=$bytes ;;
+      efi) [ -z "$g_stub" ] || { g_esp=$id g_bytes=$((g_bytes + bytes)); } ;;
+      linux) [ -z "$g_stub" ] || [ -z "$g_esp" ] || { g_linux="$g_linux $id" g_bytes=$((g_bytes + bytes)); } ;;
+    esac
+  done <<EOF
+$MAC_SEQ
+S|end||0||
+EOF
+  [ -n "$MAC_STORE" ] || die "Could not find the APFS container of the running macOS."
+  MAC_BACK=$(printf '%s\n' "$MAC_SEQ" | awk -F'|' -v store="$MAC_STORE" -v rot="$rot_ids" '
+    $3 == store { on = 1; next }
+    on && ($2 == "free" || index(rot, " " $3 " ")) { sum += $4; next }
+    on { exit }
+    END { printf "%.0f", sum }
+  ')
+  MAC_FREED=$(printf '%s' "$MAC_ROT" | awk -F'|' '{ sum += $5 } END { printf "%.0f", sum }')
+}
+
+mac_un_space_row() {
+  if [ "$UN_GROW" = 1 ]; then
+    plan_row Space "macOS grows by $(human "$MAC_BACK") into the freed space" "$1" \
+      "Type k at the question to leave the space unused."
+  elif [ "$UN_CAN_GROW" = 1 ]; then
+    plan_row Space "$(human "$MAC_FREED") becomes free space" "$1" \
+      "Rot's installer can use it again. Type g at the question to grow macOS into it."
+  else
+    plan_row Space "$(human "$MAC_FREED") becomes free space" detected \
+      "Another system sits between it and macOS, so macOS cannot grow into it."
+  fi
+  if [ "$UN_GROW" = 1 ] && [ "$MAC_BACK" -lt "$MAC_FREED" ]; then
+    plan_note "$(human $((MAC_FREED - MAC_BACK))) stays free space: another system sits between it and macOS."
+  fi
+}
+
+mac_un_plan() {
+  plan_title "Remove Rot from this Mac"
+  plan_row Mac "${MAC_MODEL:-Mac}${MAC_CHIP:+, $MAC_CHIP}, macOS $MAC_VERSION" detected
+  plan_row macOS "\"$MAC_NAME\" ($MAC_STORE), $(human "$MAC_CEIL"), left untouched" detected
+  while IFS='|' read -r stub esp root name bytes _; do
+    [ -n "$stub" ] || continue
+    plan_row Rot "\"$name\": boot stub $stub, EFI $esp, Linux $root, $(human "$bytes")" detected \
+      "Found by its boot stub and the EFI partition that names it and holds Rot's boot entries."
+  done <<EOF
+$MAC_ROT
+EOF
+  plan_row Erase "these partitions, with everything on them" "" \
+    "Rot leaves the startup options (hold the power button at startup) with its boot stub."
+  while IFS= read -r o; do
+    [ -z "$o" ] || plan_row Also "$o, left untouched" detected
+  done <<EOF
+$MAC_OTHERS
+EOF
+  mac_un_space_row default
+  plan_end
+}
+
+# Runs a diskutil step on a partition once it still has the UUID it had
+# when the plan was made: identifiers can change while partitions change.
+mac_un_step() {
+  [ "$(mac_uuid "$2")" = "$3" ] ||
+    die "$2 is no longer the partition shown in the plan, so nothing more is changed. In Terminal, \`diskutil list\` shows what is left; Rot's guide docs/uninstall.md explains how to finish by hand."
+  say "  $1"
+  shift 3
+  sudo diskutil "$@" >/dev/null || die "diskutil $* failed. Rot's guide docs/uninstall.md explains how to finish by hand."
+}
+
+mac_un_act() {
+  check_power
+  ROT_CHANGED=1
+  while IFS='|' read -r stub esp root name _ ustub uesp uroot; do
+    [ -n "$stub" ] || continue
+    step "Removing \"$name\""
+    mac_un_step "boot stub $stub" "$stub" "$ustub" apfs deleteContainer "$stub"
+    mac_un_step "EFI partition $esp" "$esp" "$uesp" eraseVolume free free "$esp"
+    mac_un_step "Linux partition $root" "$root" "$uroot" eraseVolume free free "$root"
+  done <<EOF
+$MAC_ROT
+EOF
+  done_ "Rot is removed."
+  [ "$UN_GROW" = 1 ] || return 0
+  step "Growing macOS into the freed space (Terminal may seem frozen for a few minutes)"
+  caffeinate -dis sudo diskutil apfs resizeContainer "$MAC_STORE" 0 >/dev/null ||
+    die "Rot is removed, but macOS could not grow into the freed space, which stays free. Asahi Linux's partitioning cheatsheet explains this error (a repair from recoveryOS with diskutil repairVolume $MAC_STORE); afterwards run: diskutil apfs resizeContainer $MAC_STORE 0"
+  done_ "macOS has the space back."
+}
+
+mac_uninstall() {
+  step "Looking for Rot on this Mac (read only)"
+  MAC_MODEL=$(system_profiler SPHardwareDataType 2>/dev/null | awk -F': ' '/Model Name/ { print $2; exit }')
+  MAC_CHIP=$(sysctl -n machdep.cpu.brand_string 2>/dev/null)
+  mac_un_find
+  if [ -n "$MAC_ODD" ]; then
+    blank
+    say "Something here may be Rot but is not laid out the way Rot's installer lays it"
+    say "out, so nothing is removed automatically:"
+    printf '%s' "$MAC_ODD" | while IFS= read -r line; do say "  $line"; done
+    blank
+    die "If it is Rot, remove it by hand as Rot's guide docs/uninstall.md explains. Never delete the first (Apple_APFS_ISC) or the last (Apple_APFS_Recovery) partition."
+  fi
+  if [ -z "$MAC_ROT" ]; then
+    say "No Rot installation was found on this Mac. Nothing was changed."
+    exit 0
+  fi
+  UN_TO=macOS UN_CAN_GROW=0
+  [ "$MAC_BACK" -eq 0 ] || UN_CAN_GROW=1
+  UN_GROW=$UN_CAN_GROW
+  mac_un_plan
+  [ "$ROT_DRY_RUN" = 0 ] || exit 0
+  tty_ready
+  un_confirm mac_un_space_row
+  mac_un_act
+  blank
+  say "If the Mac started Rot by default, it now asks which system to start. Choose"
+  say "\"$MAC_NAME\" in System Settings > General > Startup Disk so it starts macOS by"
+  say "itself."
+}
+
 mac_main() {
   ROT_POWER=mac_power_source
   [ "$ROT_FORCE_USB" = 0 ] || die "--usb is for PCs. On a Mac, Rot installs beside macOS."
   mac_check_machine
+  if [ "$ROT_UNINSTALL" = 1 ]; then
+    [ "$ROT_MAINTAIN" = 0 ] || die "--maintain and --uninstall do not go together."
+    mac_uninstall
+    return
+  fi
   if [ "$ROT_MAINTAIN" = 1 ]; then
     mac_maintain
     return

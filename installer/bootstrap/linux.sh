@@ -11,8 +11,7 @@ LX_KEEP=$((20 * GIB))
 LX_ESP=c12a7328-f81f-11d2-ba4b-00a0c93ec93b
 LX_HIDDEN_TYPES=' e3c9e316-0b5c-4db8-817d-f92df00215ae de94bba4-06d1-4d40-a16a-bfd50179d6ac '
 LX_SYSTEM_MOUNTS=' / /boot /boot/efi /efi /usr /var /home /nix /nix/store [SWAP] /iso /cdrom /run/initramfs/live /run/archiso/bootmnt /run/live/medium /lib/live/mount/medium /run/rootfsbase '
-LX_NL='
-'
+LX_NL=$ROT_NL
 
 linux_power_source() {
   ac='' bat=''
@@ -56,10 +55,10 @@ lx_root() {
 
 # Records ('|'-separated), one per line:
 #   D|disk|bytes|removable|readonly|transport|hotplug|model|serial|table
-#   P|disk|part|bytes|parttype|fstype|label|partlabel|mountpoint
+#   P|disk|part|bytes|parttype|fstype|label|partlabel|mountpoint|partuuid
 #   U|disk|system or data|mountpoint   (anything on the disk that is in use)
 lx_lsblk() {
-  as_root lsblk -P -b -o NAME,PKNAME,TYPE,SIZE,RM,RO,TRAN,HOTPLUG,MODEL,SERIAL,PTTYPE,PARTTYPE,FSTYPE,LABEL,PARTLABEL,MOUNTPOINT |
+  as_root lsblk -P -b -o NAME,PKNAME,TYPE,SIZE,RM,RO,TRAN,HOTPLUG,MODEL,SERIAL,PTTYPE,PARTTYPE,PARTUUID,FSTYPE,LABEL,PARTLABEL,MOUNTPOINT |
     awk -v sys="$LX_SYSTEM_MOUNTS" '
       function v(k,   s) {
         if (!match($0, "(^| )" k "=\"[^\"]*\"")) return ""
@@ -76,7 +75,7 @@ lx_lsblk() {
         if (type == "disk")
           printf "D|%s|%s|%s|%s|%s|%s|%s|%s|%s\n", name, v("SIZE"), v("RM"), v("RO"), v("TRAN"), v("HOTPLUG"), v("MODEL"), v("SERIAL"), v("PTTYPE")
         else if (type == "part" && pk == d)
-          printf "P|%s|%s|%s|%s|%s|%s|%s|%s\n", d, name, v("SIZE"), tolower(v("PARTTYPE")), v("FSTYPE"), v("LABEL"), v("PARTLABEL"), mp
+          printf "P|%s|%s|%s|%s|%s|%s|%s|%s|%s\n", d, name, v("SIZE"), tolower(v("PARTTYPE")), v("FSTYPE"), v("LABEL"), v("PARTLABEL"), mp, tolower(v("PARTUUID"))
         if (mp != "") printf "U|%s|%s|%s\n", d, (index(sys, " " mp " ") ? "system" : "data"), mp
       }
     '
@@ -370,19 +369,18 @@ lx_pick_stick() {
   while :; do
     if [ -z "$LX_STICKS" ]; then
       ask "Plug in a USB stick and press Enter, or type q to quit:"
-      [ "$ROT_ANSWER" != q ] || die "Quit."
+      case $ROT_ANSWER in q | Q) say "Quit. Nothing was changed."; exit 0 ;; esac
       lx_detect
       lx_plan_usb chosen
       continue
     fi
     ask "Type the name of the stick to erase and write Rot to (such as $(printf '%s' "$LX_STICKS" | head -n 1)), or q to quit:"
     pick=${ROT_ANSWER#/dev/}
-    [ "$pick" != q ] || die "Quit."
-    if [ -n "$pick" ] && printf '%s' "$LX_STICKS" | grep -qx "$pick"; then
-      size=$(lx_field "$(lx_recs D | grep "^D|$pick|")" 3)
-      if [ "$size" -ge "$ROT_PC_ISO_SIZE" ]; then
+    case $pick in q | Q) say "Quit. Nothing was changed."; exit 0 ;; esac
+    if [ -n "$pick" ] && printf '%s' "$LX_STICKS" | grep -qxF "$pick"; then
+      LX_STICK_ID=$(lx_recs D | awk -F'|' -v n="$pick" '$2 == n')
+      if [ "$(lx_field "$LX_STICK_ID" 3)" -ge "$ROT_PC_ISO_SIZE" ]; then
         LX_STICK=$pick
-        LX_STICK_ID=$(lx_recs D | grep "^D|$pick|")
         return 0
       fi
       warn "$pick is smaller than the image ($(human "$ROT_PC_ISO_SIZE"))."
@@ -397,7 +395,7 @@ lx_download() {
   base=${ROT_DOWNLOAD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}}
   work_dir "${base%/}/rot-install-$ROT_VERSION"
   [ -f "$ROT_WORK/$ROT_PC_ISO" ] || need_space "$ROT_WORK" $((ROT_PC_ISO_SIZE + 100 * MIB))
-  fetch_verified "$ROT_SITE/$ROT_PC_ISO" "$ROT_PC_ISO_SHA256" "$ROT_WORK/$ROT_PC_ISO" "$ROT_PC_ISO_SIZE"
+  fetch_verified "$ROT_PC_ISO_URL" "$ROT_PC_ISO_SHA256" "$ROT_WORK/$ROT_PC_ISO" "$ROT_PC_ISO_SIZE"
   LX_ISO=$ROT_WORK/$ROT_PC_ISO
 }
 
@@ -528,20 +526,621 @@ lx_run_inplace() {
   esac
 }
 
+# Removing Rot from a PC, from the other system or a live USB. Rot is found
+# by what rot-install gives it beside another system: a FAT XBOOTLDR
+# partition named rot-boot and labelled ROTBOOT, directly followed by the
+# x86-64 root partition named rot (ext4 labelled rot, or LUKS), whose boot
+# entries are titled Rot. On the shared EFI system partition only what Rot
+# put there is removed, and only the firmware entries that start Rot.
+
+LX_XBOOT=bc13c2ff-59e6-4262-a352-b275fd6f7172
+LX_ROOT86=4f68bce3-e8cd-4db1-96e7-fbcaf984b709
+LX_SDBOOT=/efi/systemd/systemd-bootx64.efi
+LX_FALLBACK=/efi/boot/bootx64.efi
+LX_MOUNTS=
+
+# The sectors of a disk's partitions:  S|part|start|size|sector size
+lx_sectors() {
+  as_root sfdisk -d "/dev/$1" 2>/dev/null | awk '
+    /^sector-size:/ { ss = $2 }
+    /^\/dev\// {
+      n++; dev[n] = $1; sub(/.*\//, "", dev[n])
+      s = $0; sub(/.*start= */, "", s); sub(/[ ,].*/, "", s); st[n] = s
+      z = $0; sub(/.*size= */, "", z); sub(/[ ,].*/, "", z); sz[n] = z
+    }
+    END { for (i = 1; i <= n; i++) printf "S|%s|%s|%s|%s\n", dev[i], st[i], sz[i], (ss ? ss : 512) }
+  '
+}
+
+lx_part() { lx_recs P | grep "^P|[^|]*|$1|"; }
+lx_sect() { printf '%s\n' "$LX_SECT" | grep "^S|$1|"; }
+lx_partnum() { printf '%s\n' "${1##*[!0-9]}"; }
+lx_has_word() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
+lx_cap() { printf '%s' "$1" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }'; }
+lx_list() { printf '%s' "$1" | paste -sd, - | sed 's/,/, /g'; }
+
+# Why a partition must not be changed now; nothing when it may be.
+lx_in_use() {
+  iu_mp=$(lx_field "$(lx_part "$1")" 9)
+  if [ -n "$iu_mp" ]; then
+    echo "it is mounted at $iu_mp"
+  elif findmnt -rn -S "/dev/$1" >/dev/null 2>&1; then
+    echo "it is mounted"
+  elif [ -n "$(ls -A "$ROT_ROOT/sys/class/block/$1/holders" 2>/dev/null)" ]; then
+    echo "it is open (an unlocked encrypted volume or a volume group)"
+  fi
+}
+
+lx_unmount_all() {
+  while IFS= read -r um; do
+    [ -z "$um" ] || { as_root umount "$um" && as_root rmdir "$um"; } 2>/dev/null
+  done <<EOF
+$LX_MOUNTS
+EOF
+  LX_MOUNTS=
+}
+
+# lx_mount PART OPTIONS: mounts a FAT partition on a new private folder, LX_M.
+lx_mount() {
+  LX_M=$(as_root mktemp -d "${TMPDIR:-/tmp}/rot-uninstall.XXXXXX") || die "Could not create a temporary folder."
+  if ! as_root mount -t vfat -o "$2,nodev,nosuid,noexec" "/dev/$1" "$LX_M"; then
+    as_root rmdir "$LX_M"
+    return 1
+  fi
+  LX_MOUNTS="$LX_M$LX_NL$LX_MOUNTS"
+}
+
+# The path below DIR that matches PATH, ignoring case as FAT does.
+lx_ci() {
+  ci_p=$1 ci_rest=${2#/}
+  while [ -n "$ci_p" ] && [ -n "$ci_rest" ]; do
+    ci_n=${ci_rest%%/*}
+    case $ci_rest in */*) ci_rest=${ci_rest#*/} ;; *) ci_rest= ;; esac
+    ci_p=$(as_root find "$ci_p" -mindepth 1 -maxdepth 1 -iname "$ci_n" 2>/dev/null | head -n 1)
+  done
+  [ -n "$ci_p" ] && printf '%s\n' "$ci_p"
+}
+
+# lx_ls DIR [PATTERN]: what DIR holds, one path per line.
+lx_ls() {
+  [ -n "$1" ] || return 0
+  if [ -n "${2:-}" ]; then
+    as_root find "$1" -mindepth 1 -maxdepth 1 -iname "$2" 2>/dev/null | sort
+  else
+    as_root find "$1" -mindepth 1 -maxdepth 1 2>/dev/null | sort
+  fi
+}
+
+lx_title() { as_root sed -n 's/^title[[:space:]]*//p' "$1" 2>/dev/null | head -n 1; }
+
+# Finds Rot: LX_RB (boot partition), LX_RR (root), LX_RDISK. LX_WHOLE lists
+# disks Rot fills alone, LX_ODD what looks like Rot but is not laid out the
+# way rot-install lays it out.
+lx_un_find() {
+  LX_RB='' LX_RR='' LX_RDISK='' LX_WHOLE='' LX_ODD='' LX_SECT=''
+  oldifs=$IFS
+  IFS=$LX_NL
+  for d in $LX_INTERNAL; do
+    LX_SECT="$LX_SECT$(lx_sectors "$d")$LX_NL"
+  done
+  for d in $LX_INTERNAL; do
+    parts=$(lx_recs P | grep "^P|$d|")
+    marked=$(printf '%s\n' "$parts" | awk -F'|' '$7 == "ROTBOOT" || $8 == "rot-boot" || $8 == "rot" || ($7 == "rot" && $6 == "ext4") { print $3 }')
+    [ -n "$marked" ] || continue
+    if [ "$(printf '%s\n' "$parts" | grep -c .)" = 2 ] &&
+      printf '%s\n' "$parts" | head -n 1 | grep -q "^P|$d|[^|]*|[^|]*|$LX_ESP|[^|]*|[^|]*|ESP|" &&
+      printf '%s\n' "$parts" | tail -n 1 | grep -q "^P|$d|[^|]*|[^|]*|$LX_ROOT86|[^|]*|[^|]*|rot|"; then
+      LX_WHOLE="$LX_WHOLE$d$LX_NL"
+      continue
+    fi
+    xb=$(printf '%s\n' "$parts" | awk -F'|' -v t="$LX_XBOOT" '$5 == t && $6 == "vfat" && $7 == "ROTBOOT" && $8 == "rot-boot" { print $3 }')
+    s=
+    [ "$(printf '%s' "$xb" | grep -c .)" != 1 ] || s=$(lx_sect "$xb")
+    root=
+    if [ -n "$s" ]; then
+      cand=$(lx_sectors "$d" | awk -F'|' -v n=$(($(lx_field "$s" 3) + $(lx_field "$s" 4))) '$3 == n { print $2 }')
+      r=$(lx_part "$cand")
+      if [ -n "$cand" ] && [ "$(lx_field "$r" 2)" = "$d" ] && [ "$(lx_field "$r" 5)" = "$LX_ROOT86" ] &&
+        [ "$(lx_field "$r" 8)" = rot ]; then
+        case $(lx_field "$r" 6)/$(lx_field "$r" 7) in ext4/rot | crypto_LUKS/*) root=$cand ;; esac
+      fi
+    fi
+    if [ -n "$root" ] && [ -z "$LX_RB" ] &&
+      [ "$(printf '%s\n' "$marked" | sort)" = "$(printf '%s\n%s\n' "$xb" "$root" | sort)" ]; then
+      LX_RB=$xb LX_RR=$root LX_RDISK=$d
+    else
+      for p in $marked; do
+        r=$(lx_part "$p")
+        LX_ODD="$LX_ODD$p: $(lx_part_desc "$r"), partition name \"$(lx_field "$r" 8)\"$LX_NL"
+      done
+    fi
+  done
+  IFS=$oldifs
+}
+
+lx_un_refuse() {
+  blank
+  say "Something here looks like Rot, but not the way the Rot installer lays it"
+  say "out, so nothing is removed automatically:"
+  printf '%s\n' "$1" | while IFS= read -r line; do [ -z "$line" ] || say "  $line"; done
+  blank
+  die "If this is Rot, remove it by hand as Rot's guide docs/uninstall.md explains."
+}
+
+# Rot's boot partition must hold only Rot's boot entries (none after an
+# installation that did not finish).
+lx_un_xboot() {
+  lx_mount "$LX_RB" ro || lx_un_refuse "$LX_RB: its FAT file system could not be read"
+  LX_ENTRIES=0
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    t=$(lx_title "$e")
+    case ${e##*/}/$t in
+      nixos-*/Rot | nixos-*/"Rot "*) LX_ENTRIES=$((LX_ENTRIES + 1)) ;;
+      *) lx_un_refuse "$LX_RB holds a boot entry that is not Rot's: ${e##*/} (\"$t\")" ;;
+    esac
+  done <<EOF
+$(lx_ls "$(lx_ci "$LX_M" /loader/entries)" '*.conf')
+EOF
+}
+
+# What changes on the shared EFI system partition, in LX_ACT, one per line:
+#   rm|path   rmdir|path (when empty)   cp|from|to   conf|loader.conf
+lx_un_esp() {
+  E=$LX_EM
+  LX_ACT='' LX_KEEP='' LX_LOADERS='' LX_SHARED=0 LX_FB=keep
+  LX_WIN=$(lx_ci "$E" /EFI/Microsoft/Boot/bootmgfw.efi) && LX_KEEP=Windows
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    case $(printf '%s' "${d##*/}" | tr '[:upper:]' '[:lower:]') in boot | microsoft | systemd | nixos | linux) continue ;; esac
+    for f in shimx64.efi grubx64.efi; do
+      if l=$(lx_ci "$d" "$f"); then
+        LX_LOADERS="$LX_LOADERS${d##*/}|$l$LX_NL"
+        LX_KEEP="$LX_KEEP${LX_KEEP:+, }$(lx_cap "${d##*/}")"
+        break
+      fi
+    done
+  done <<EOF
+$(lx_ls "$(lx_ci "$E" /EFI)")
+EOF
+  ents=$(lx_ci "$E" /loader/entries)
+  others=
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    case ${e##*/} in
+      rot-chainload-*) LX_ACT="${LX_ACT}rm|$e$LX_NL" ;;
+      *) others="$others${others:+, }\"$(lx_title "$e")\"" ;;
+    esac
+  done <<EOF
+$(lx_ls "$ents" '*.conf')
+EOF
+  [ -z "$(lx_ls "$(lx_ci "$E" /EFI/Linux)" '*.efi')" ] || others="$others${others:+, }unified kernel images"
+  ! lx_recs P | grep "^P|$LX_RDISK|" | grep -v "^P|$LX_RDISK|$LX_RB|" | grep -q "^P|[^|]*|[^|]*|[^|]*|$LX_XBOOT|" ||
+    others="$others${others:+, }another system's extended boot partition"
+  sd=$(lx_ci "$E" "$LX_SDBOOT")
+  conf=$(lx_ci "$E" /loader/loader.conf)
+  if [ -n "$others" ]; then
+    LX_SHARED=1
+    LX_KEEP="$LX_KEEP${LX_KEEP:+, }systemd-boot with $others"
+    if [ -n "$conf" ] && [ -z "$(lx_ls "$ents" 'nixos-*')" ] &&
+      as_root grep -Eq '^[[:space:]]*(default|preferred)[[:space:]]+nixos-' "$conf"; then
+      LX_ACT="${LX_ACT}conf|$conf$LX_NL"
+    fi
+    return 0
+  fi
+  [ -z "$sd" ] || LX_ACT="${LX_ACT}rm|$sd$LX_NL"
+  fb=$(lx_ci "$E" "$LX_FALLBACK")
+  if [ -n "$sd" ] && [ -n "$fb" ] && as_root cmp -s "$sd" "$fb"; then
+    shims=$(printf '%s' "$LX_LOADERS" | grep -i '/shimx64\.efi$')
+    if [ -n "$LX_WIN" ]; then
+      LX_FB=cp LX_ACT="${LX_ACT}cp|$LX_WIN|$fb$LX_NL"
+    elif [ "$(printf '%s' "$shims" | grep -c .)" = 1 ] && lx_ci "$E" /EFI/BOOT/fbx64.efi >/dev/null; then
+      LX_FB=cp LX_ACT="${LX_ACT}cp|${shims#*|}|$fb$LX_NL"
+    else
+      LX_FB=rm LX_ACT="${LX_ACT}rm|$fb$LX_NL"
+    fi
+  fi
+  for f in /loader/loader.conf /loader/random-seed /loader/entries.srel; do
+    p=$(lx_ci "$E" "$f") && LX_ACT="${LX_ACT}rm|$p$LX_NL"
+  done
+  for f in /loader/entries /loader/keys /loader /EFI/systemd /EFI/Linux /EFI/BOOT; do
+    p=$(lx_ci "$E" "$f") && LX_ACT="${LX_ACT}rmdir|$p$LX_NL"
+  done
+}
+
+# The firmware's boot entries:  E|number|partition UUID|path|label
+lx_efi_read() {
+  ef_out=$(as_root efibootmgr -v 2>/dev/null) || die "Could not read the firmware's boot entries (efibootmgr -v)."
+  LX_ORDER=$(printf '%s\n' "$ef_out" | sed -n 's/^BootOrder: *//p' | tr -d ' ' | tr '[:lower:]' '[:upper:]')
+  LX_BOOTS=$(printf '%s\n' "$ef_out" | awk '
+    /^Boot[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][* ]/ {
+      num = toupper(substr($0, 5, 4)); rest = substr($0, 10); sub(/^ /, "", rest)
+      label = rest; sub(/\t.*/, "", label)
+      sub(/ +(HD|PciRoot|VenHw|BBS|MAC|Acpi|USB|Uri|FvVol|FvFile)\(.*/, "", label); gsub(/\|/, "/", label)
+      guid = ""; path = ""
+      if (match(rest, /HD\([0-9]+,GPT,[0-9A-Fa-f-]+/)) { g = substr(rest, RSTART, RLENGTH); sub(/.*,/, "", g); guid = tolower(g) }
+      if (match(rest, /File\([^)]*\)/)) path = substr(rest, RSTART + 5, RLENGTH - 6)
+      else if (match(rest, /\)\/\\[^ \t)]*/)) path = substr(rest, RSTART + 2, RLENGTH - 2)
+      gsub(/\\/, "/", path)
+      printf "E|%s|%s|%s|%s\n", num, guid, tolower(path), label
+    }
+  ')
+}
+
+# Which firmware entries start Rot (LX_DEL); which entry starts first
+# afterwards (LX_NEXT, with LX_NEWORDER when the boot order changes), or the
+# entry to add when none starts another system (LX_CREATE, "label|path").
+lx_un_firmware() {
+  lx_efi_read
+  esp_uuid=$(lx_field "$(lx_part "$LX_ESPP")" 10)
+  rot_uuids="$(lx_field "$(lx_part "$LX_RB")" 10) $(lx_field "$(lx_part "$LX_RR")" 10)"
+  present=$(lx_recs P | cut -d'|' -f10 | tr '\n' ' ')
+  LX_DEL='' LX_NEXT='' LX_NEWORDER='' LX_CREATE='' remain=''
+  while IFS= read -r e; do
+    g=$(lx_field "$e" 3) path=$(lx_field "$e" 4)
+    if { [ -n "$g" ] && lx_has_word "$rot_uuids" "$g"; } ||
+      { [ "$LX_SHARED" = 0 ] && [ "$g" = "$esp_uuid" ] && [ "$path" = "$LX_SDBOOT" ]; }; then
+      LX_DEL="$LX_DEL$e$LX_NL"
+    fi
+  done <<EOF
+$LX_BOOTS
+EOF
+  oldifs=$IFS
+  IFS=,
+  for n in $LX_ORDER; do
+    ! printf '%s' "$LX_DEL" | grep -q "^E|$n|" || continue
+    remain="$remain${remain:+,}$n"
+    [ -z "$LX_NEXT" ] || continue
+    e=$(printf '%s\n' "$LX_BOOTS" | grep "^E|$n|")
+    g=$(lx_field "$e" 3) path=$(lx_field "$e" 4)
+    { [ -n "$g" ] && [ -n "$path" ] && lx_has_word "$present" "$g"; } || continue
+    if [ "$g" = "$esp_uuid" ]; then
+      if [ "$path" = "$LX_FALLBACK" ] && [ "$LX_FB" = rm ]; then continue; fi
+      lx_ci "$LX_EM" "$path" >/dev/null || continue
+    fi
+    LX_NEXT=$e
+  done
+  if [ -n "$LX_NEXT" ]; then
+    n=$(lx_field "$LX_NEXT" 2)
+    new=$n
+    for x in $remain; do [ "$x" = "$n" ] || new="$new,$x"; done
+    [ "$new" = "$LX_ORDER" ] || LX_NEWORDER=$new
+  fi
+  IFS=$oldifs
+  [ -z "$LX_NEXT" ] || return 0
+  if [ -n "$LX_WIN" ]; then
+    LX_CREATE="Windows Boot Manager|${LX_WIN#"$LX_EM"}"
+  elif [ "$(printf '%s' "$LX_LOADERS" | grep -c .)" = 1 ]; then
+    l=${LX_LOADERS%"$LX_NL"}
+    LX_CREATE="$(lx_cap "${l%%|*}")|${l#*|"$LX_EM"}"
+  elif [ -n "$LX_LOADERS" ]; then
+    lx_un_refuse "No firmware boot entry starts another system, and the EFI system partition has several: $(lx_list "$(printf '%s' "$LX_LOADERS" | cut -d'|' -f1)"). It is not clear which should start."
+  else
+    blank
+    say "Rot is the only system this PC can start: its EFI system partition holds no"
+    say "other system and no firmware entry starts one."
+    die "There is nothing else to boot. To replace Rot, install another system instead; its installer can use Rot's partitions or the whole disk."
+  fi
+}
+
+# What rot-install recorded on Rot's boot partition in rot/alongside.json:
+# the partition UUIDs it created (LX_REC_CREATED) and the partition it
+# shrank (LX_REC_UUID, LX_REC_FS, LX_REC_SIZE in bytes; empty when Rot went
+# into free space). LX_REC=0 when there is no record.
+lx_un_record() {
+  LX_REC=0 LX_REC_CREATED='' LX_REC_UUID='' LX_REC_FS='' LX_REC_SIZE=''
+  rc_f=$(lx_ci "$LX_M" /rot/alongside.json) || return 0
+  rc=$(as_root cat "$rc_f" | tr -d ' \t\r\n' | tr '[:upper:]' '[:lower:]')
+  rc_bad="$LX_RB: its record rot/alongside.json cannot be read"
+  case $rc in
+    *'"created":['*) ;;
+    *) lx_un_refuse "$rc_bad" ;;
+  esac
+  rc_list=${rc#*'"created":['}
+  LX_REC_CREATED=$(printf '%s' "${rc_list%%]*}" | tr -d '"' | tr ',' ' ')
+  case $rc in
+    *'"shrunk":null'*) ;;
+    *'"shrunk":{'*)
+      rc_obj=${rc#*'"shrunk":{'}
+      rc_obj=",${rc_obj%%\}*},"
+      LX_REC_UUID=$(printf '%s' "$rc_obj" | sed -n 's/.*,"partuuid":"\([0-9a-f-]*\)",.*/\1/p')
+      LX_REC_FS=$(printf '%s' "$rc_obj" | sed -n 's/.*,"fs":"\([a-z0-9]*\)",.*/\1/p')
+      LX_REC_SIZE=$(printf '%s' "$rc_obj" | sed -n 's/.*,"original_size_bytes":\([1-9][0-9]*\),.*/\1/p')
+      case $LX_REC_FS in ntfs | ext4) ;; *) lx_un_refuse "$rc_bad" ;; esac
+      [ -n "$LX_REC_UUID" ] && [ -n "$LX_REC_SIZE" ] || lx_un_refuse "$rc_bad"
+      ;;
+    *) lx_un_refuse "$rc_bad" ;;
+  esac
+  for u in "$(lx_field "$(lx_part "$LX_RB")" 10)" "$(lx_field "$(lx_part "$LX_RR")" 10)"; do
+    lx_has_word "$LX_REC_CREATED" "$u" ||
+      lx_un_refuse "$LX_RB: its record rot/alongside.json does not name partition $u among those the Rot installer created"
+  done
+  LX_REC=1
+}
+
+# The partition right before Rot's boot partition (only free space between).
+# With a record, only the partition Rot shrank grows back, by default, to
+# its size before; without one, the plan offers to grow that partition into
+# all of the freed space. It must be NTFS or ext4, not in use and clean.
+lx_un_neighbour() {
+  UN_CAN_GROW=0 UN_GROW=0 LX_NB_WHY='' LX_NB=''
+  s=$(lx_sect "$LX_RB") r=$(lx_sect "$LX_RR")
+  rb_start=$(lx_field "$s" 3) ss=$(lx_field "$s" 5)
+  LX_FREED_END=$(($(lx_field "$r" 3) + $(lx_field "$r" 4) - 1))
+  LX_FREED=$(((LX_FREED_END + 1 - rb_start) * ss))
+  nb=$(lx_sectors "$LX_RDISK" | awk -F'|' -v e="$rb_start" '
+    $3 + $4 <= e && $3 + $4 > end { end = $3 + $4; nb = $2 }
+    END { print nb }
+  ')
+  if [ "$LX_REC" = 1 ] && [ -z "$LX_REC_UUID" ]; then
+    LX_NB_WHY="The Rot installer put Rot into free space"
+    return 0
+  fi
+  if [ "$LX_REC" = 1 ]; then
+    rec=$(lx_recs P | awk -F'|' -v u="$LX_REC_UUID" '$10 == u { print $3 }')
+    if [ -z "$rec" ]; then
+      LX_NB_WHY="The partition Rot's space was taken from ($LX_REC_UUID) is gone"
+      return 0
+    elif [ "$rec" != "$nb" ]; then
+      LX_NB_WHY="$rec, which Rot's space was taken from, no longer comes right before it"
+      return 0
+    fi
+  elif [ -z "$nb" ]; then
+    LX_NB_WHY="No partition comes right before Rot's space"
+    return 0
+  fi
+  LX_NB=$nb
+  p=$(lx_part "$LX_NB") n=$(lx_sect "$LX_NB")
+  LX_NB_FS=$(lx_field "$p" 6)
+  why=$(lx_in_use "$LX_NB")
+  case $LX_NB_FS in
+    ntfs | ext4) ;;
+    *) why="it holds ${LX_NB_FS:-no file system}, which this command does not grow" ;;
+  esac
+  if [ "$LX_REC" = 1 ] && [ "$LX_NB_FS" != "$LX_REC_FS" ]; then
+    why="it holds ${LX_NB_FS:-no file system} now, not $LX_REC_FS as when Rot was installed"
+  fi
+  if [ -z "$why" ] && [ "$LX_NB_FS" = ext4 ] && ! command -v e2fsck >/dev/null 2>&1; then
+    why="e2fsprogs is not installed to grow it"
+  fi
+  if [ -z "$why" ]; then
+    res=$(lx_fs_min "$LX_NB" "$LX_NB_FS")
+    case $res in R\|*) why=${res#R|} ;; esac
+  fi
+  LX_NB_END=$LX_FREED_END
+  if [ "$LX_REC" = 1 ] && [ $(($(lx_field "$n" 3) + LX_REC_SIZE / ss - 1)) -lt "$LX_NB_END" ]; then
+    LX_NB_END=$(($(lx_field "$n" 3) + LX_REC_SIZE / ss - 1))
+  fi
+  LX_NB_GAIN=$(((LX_NB_END + 1 - $(lx_field "$n" 3) - $(lx_field "$n" 4)) * ss))
+  if [ -z "$why" ] && [ "$LX_NB_GAIN" -le 0 ]; then
+    why="it is already as large as before Rot"
+  fi
+  if [ -n "$why" ]; then
+    LX_NB_WHY="$LX_NB before it stays as it is: $why"
+    LX_NB=
+  else
+    UN_CAN_GROW=1 UN_TO=$LX_NB UN_GROW=$LX_REC LX_NB_DESC=$(lx_part_desc "$p")
+  fi
+}
+
+lx_un_space_row() {
+  if [ "$UN_GROW" = 1 ]; then
+    if [ "$LX_REC" = 1 ]; then un_why="Rot's space was taken from it; it grows back to its size before."; else un_why="It grows into the space after it."; fi
+    plan_row Space "$(human "$LX_NB_GAIN") goes to $LX_NB, $LX_NB_DESC" "$1" \
+      "$un_why Type k at the question to leave the space unused."
+  elif [ "$UN_CAN_GROW" = 1 ]; then
+    if [ "$LX_REC" = 1 ]; then un_why="Rot's space was taken from it."; else un_why="If Rot was installed by shrinking it,"; fi
+    plan_row Space "$(human "$LX_FREED") becomes unused space" "${1:-default}" \
+      "$LX_NB, $LX_NB_DESC, comes right before it. $un_why type g at the question to give the space back."
+  else
+    plan_row Space "$(human "$LX_FREED") becomes unused space" detected \
+      "$LX_NB_WHY. The other system's partition tools can use it (Windows: Disk Management, Extend Volume)."
+  fi
+}
+
+lx_un_plan() {
+  rb=$(lx_part "$LX_RB") rr=$(lx_part "$LX_RR")
+  enc=
+  [ "$(lx_field "$rr" 6)" != crypto_LUKS ] || enc=", encrypted"
+  plan_title "Remove Rot from this PC"
+  [ -z "$LX_MACHINE" ] || plan_row Computer "$LX_MACHINE" detected
+  [ -z "$LX_OS" ] || plan_row Running "$LX_OS" detected
+  plan_row Rot "$LX_RB boot $(human "$(lx_field "$rb" 4)"), $LX_RR root $(human "$(lx_field "$rr" 4)")$enc" detected \
+    "Found by the names and labels the Rot installer gave them (rot-boot, ROTBOOT, rot)."
+  [ "$LX_ENTRIES" -gt 0 ] || plan_note "Its boot partition has no boot entries: an installation that did not finish."
+  plan_row Erase "$LX_RB and $LX_RR: deleted, with everything on them"
+  while IFS='|' read -r a p q; do
+    case $a in
+      rm) plan_row "EFI files" "remove ${p#"$LX_EM"/}" ;;
+      cp) plan_row "EFI files" "${q#"$LX_EM"/} becomes ${p#"$LX_EM"/} again" ;;
+      conf) plan_row "EFI files" "${p#"$LX_EM"/}: drop the lines that choose Rot" ;;
+    esac
+  done <<EOF
+$LX_ACT
+EOF
+  [ -z "$LX_KEEP" ] || plan_row Kept "$LX_KEEP" detected "Their boot files are not touched."
+  while IFS='|' read -r _ n _ _ l; do
+    [ -z "$n" ] || plan_row "Boot list" "delete \"$l\" (Boot$n), which starts Rot"
+  done <<EOF
+$LX_DEL
+EOF
+  if [ -n "$LX_NEXT" ]; then
+    plan_row Starts "\"$(lx_field "$LX_NEXT" 5)\" (Boot$(lx_field "$LX_NEXT" 2))" "" \
+      "${LX_NEWORDER:+It moves to the front of the firmware boot order.}"
+  else
+    plan_row Starts "\"${LX_CREATE%%|*}\", from a new firmware entry for ${LX_CREATE#*|}"
+  fi
+  lx_un_space_row default
+  [ -z "$LX_WHOLE" ] || plan_row Also "Rot alone on $(lx_list "$LX_WHOLE"), left untouched" detected
+  plan_end
+}
+
+lx_un_run() {
+  [ -z "$1" ] || say "$1"
+  shift
+  "$@" || die "This step failed: $*. The steps above it are done; run the command again to finish."
+}
+
+lx_un_ids() {
+  for p in "$LX_RB" "$LX_RR" $LX_NB; do
+    lx_part "$p"
+    lx_sect "$p"
+  done
+}
+
+lx_un_act() {
+  check_power
+  before=$(lx_un_ids)
+  LX_SCAN=$(lx_lsblk) || die "Could not list the disks (lsblk)."
+  LX_SECT=$(lx_sectors "$LX_RDISK")
+  [ "$before" = "$(lx_un_ids)" ] || die "Rot's partitions changed since the plan was shown. Run the command again."
+  for p in "$LX_RB" "$LX_RR"; do
+    why=$(lx_in_use "$p")
+    [ -z "$why" ] || die "/dev/$p is now in use: $why."
+  done
+  if [ -n "$LX_ESP_OURS" ]; then
+    as_root mount -o remount,rw "$LX_EM" || die "Could not mount the EFI system partition for writing."
+  fi
+  ROT_CHANGED=1
+  step "Firmware boot entries"
+  if [ -n "$LX_CREATE" ]; then
+    lx_un_run "  add \"${LX_CREATE%%|*}\"" as_root efibootmgr -q -c -d "/dev/$LX_RDISK" -p "$(lx_partnum "$LX_ESPP")" \
+      -L "${LX_CREATE%%|*}" -l "$(printf '%s' "${LX_CREATE#*|}" | sed 's|/|\\|g')"
+  fi
+  while IFS='|' read -r _ n _; do
+    [ -z "$n" ] || lx_un_run "  delete Boot$n" as_root efibootmgr -q -b "$n" -B
+  done <<EOF
+$LX_DEL
+EOF
+  [ -z "$LX_NEWORDER" ] || lx_un_run "  boot order $LX_NEWORDER" as_root efibootmgr -q -o "$LX_NEWORDER"
+  step "Rot's files on the EFI system partition"
+  while IFS='|' read -r a p q; do
+    case $a in
+      rm) lx_un_run "  remove ${p#"$LX_EM"/}" as_root rm -f "$p" ;;
+      rmdir) as_root rmdir "$p" 2>/dev/null || : ;;
+      cp)
+        lx_un_run "  restore ${q#"$LX_EM"/}" as_root cp "$p" "$q.rot-tmp"
+        lx_un_run '' as_root mv "$q.rot-tmp" "$q"
+        ;;
+      conf)
+        # shellcheck disable=SC2016
+        lx_un_run "  edit ${p#"$LX_EM"/}" as_root sh -c \
+          'grep -Ev "^[[:space:]]*(default|preferred)[[:space:]]+nixos-" "$1" >"$1.rot-tmp"; mv "$1.rot-tmp" "$1"' rot-conf "$p"
+        ;;
+    esac
+  done <<EOF
+$LX_ACT
+EOF
+  as_root sync
+  lx_unmount_all
+  step "Rot's partitions"
+  lx_un_run "  erase /dev/$LX_RR and /dev/$LX_RB" as_root wipefs -q -a "/dev/$LX_RR" "/dev/$LX_RB"
+  lx_un_run "  delete them from /dev/$LX_RDISK" \
+    as_root sfdisk -q --no-reread --delete "/dev/$LX_RDISK" "$(lx_partnum "$LX_RB")" "$(lx_partnum "$LX_RR")"
+  as_root partx -d --nr "$(lx_partnum "$LX_RB")" "/dev/$LX_RDISK" 2>/dev/null
+  as_root partx -d --nr "$(lx_partnum "$LX_RR")" "/dev/$LX_RDISK" 2>/dev/null
+  done_ "Rot is removed."
+  [ "$UN_GROW" = 0 ] || lx_un_grow
+}
+
+lx_un_grow_hint() {
+  case $LX_NB_FS in
+    ntfs) echo "in Windows, open Disk Management, right-click the partition and choose Extend Volume" ;;
+    *) echo "sudo resize2fs /dev/$LX_NB" ;;
+  esac
+}
+
+lx_un_grow() {
+  why=$(lx_in_use "$LX_NB")
+  [ -z "$why" ] || die "Rot is removed, but $LX_NB was not grown because $why. The space stays unused; a partition tool (Windows: Disk Management, Extend Volume) can add it to $LX_NB later."
+  s=$(lx_sect "$LX_NB")
+  sectors=$((LX_NB_END + 1 - $(lx_field "$s" 3)))
+  n=$(lx_partnum "$LX_NB")
+  step "Giving the space back to $LX_NB"
+  echo ",$sectors" | as_root sfdisk -q --no-reread --wipe-partitions never -N "$n" "/dev/$LX_RDISK" ||
+    die "Could not extend $LX_NB; it is unchanged and the space stays unused."
+  as_root partx -u --nr "$n" "/dev/$LX_RDISK" 2>/dev/null
+  [ "$(as_root blockdev --getsize64 "/dev/$LX_NB" 2>/dev/null)" = $((sectors * $(lx_field "$s" 5))) ] ||
+    die "$LX_NB is extended in the partition table, but this system still sees its old size. Restart, then grow its file system: $(lx_un_grow_hint)."
+  case $LX_NB_FS in
+    ntfs)
+      printf 'y\n' | as_root ntfsresize --no-progress-bar "/dev/$LX_NB" >/dev/null ||
+        die "ntfsresize could not grow $LX_NB; its partition is extended. To finish, $(lx_un_grow_hint)."
+      ;;
+    ext4)
+      as_root e2fsck -f -p "/dev/$LX_NB" >/dev/null
+      [ $? -le 1 ] || die "e2fsck found problems on $LX_NB. Check it with sudo e2fsck -f /dev/$LX_NB, then run $(lx_un_grow_hint)."
+      as_root resize2fs "/dev/$LX_NB" >/dev/null 2>&1 || die "resize2fs could not grow $LX_NB. Run $(lx_un_grow_hint)."
+      ;;
+  esac
+  done_ "$LX_NB has its space back."
+}
+
+lx_uninstall() {
+  need_cmd lsblk sfdisk findmnt wipefs mount umount partx blockdev efibootmgr find cmp awk sed paste
+  lx_root
+  step "Looking for Rot on this PC (read only)"
+  lx_detect
+  [ "$LX_UEFI" = 1 ] ||
+    die "This system started in legacy BIOS mode, so the firmware's boot entries cannot be changed. Start it (or a live USB) in UEFI mode and run the command again."
+  ROT_CLEANUP=lx_unmount_all
+  lx_un_find
+  [ -z "$LX_ODD" ] || lx_un_refuse "$LX_ODD"
+  if [ -z "$LX_RB" ]; then
+    if [ -n "$LX_WHOLE" ]; then
+      die "Rot is the only system on $(lx_list "$LX_WHOLE"), so this command leaves it alone. To replace Rot, install another system onto that disk; its installer erases Rot. If another disk holds the system you keep, erase this one with that system's disk tool (Windows: Disk Management)."
+    fi
+    say "No Rot installation was found on this PC's internal disks. Nothing was changed."
+    exit 0
+  fi
+  for p in "$LX_RB" "$LX_RR"; do
+    why=$(lx_in_use "$p")
+    [ -n "$why" ] || continue
+    [ "$(sed -n 's/^NAME=//p' "$ROT_ROOT/etc/os-release" 2>/dev/null | tr -d '"')" != Rot ] ||
+      die "Rot cannot remove itself while it runs. Start the other system on this PC (or a live USB) and run the same command there."
+    die "/dev/$p (Rot's) is in use: $why. Unmount or close it, then run the command again."
+  done
+  LX_ESPP=$(lx_recs P | grep "^P|$LX_RDISK|[^|]*|[^|]*|$LX_ESP|" | head -n 1 | cut -d'|' -f3)
+  [ -n "$LX_ESPP" ] || lx_un_refuse "$LX_RDISK has Rot's partitions but no EFI system partition."
+  lx_un_xboot
+  lx_un_record
+  LX_EM=$(lx_field "$(lx_part "$LX_ESPP")" 9) LX_ESP_OURS=
+  if [ -z "$LX_EM" ]; then
+    lx_mount "$LX_ESPP" ro || die "Could not read the EFI system partition /dev/$LX_ESPP."
+    LX_EM=$LX_M LX_ESP_OURS=1
+  fi
+  lx_un_esp
+  lx_un_firmware
+  lx_un_neighbour
+  lx_un_plan
+  [ "$ROT_DRY_RUN" = 0 ] || exit 0
+  tty_ready
+  un_confirm lx_un_space_row
+  lx_un_act
+  if [ -n "$LX_NEXT" ]; then next=$(lx_field "$LX_NEXT" 5); else next=${LX_CREATE%%|*}; fi
+  blank
+  say "Restart the PC; it starts \"$next\"."
+}
+
 linux_main() {
   ROT_POWER=linux_power_source
   [ "$ROT_MAINTAIN" = 0 ] || die "--maintain is for Macs. On a PC, run 'rot-install' from the USB installer to repair Rot."
+  [ "$ROT_UNINSTALL" = 0 ] || [ "$ROT_FORCE_USB" = 0 ] || die "--usb and --uninstall do not go together."
   case $(uname -m) in
     x86_64 | amd64) ;;
     aarch64 | arm64)
       if grep -qs apple "$ROT_ROOT/proc/device-tree/compatible"; then
-        die "This is a Mac with Apple silicon. Install Rot from macOS: run the same command there."
+        die "This is a Mac with Apple silicon. Run the same command in macOS."
       fi
       die "Rot for PCs needs an x86-64 processor; this one is $(uname -m)."
       ;;
     *) die "Rot for PCs needs an x86-64 processor; this one is $(uname -m)." ;;
   esac
   PATH=$PATH:/usr/sbin:/sbin
+  if [ "$ROT_UNINSTALL" = 1 ]; then
+    lx_uninstall
+    return
+  fi
   need_cmd lsblk sfdisk findmnt blkid awk sed od curl
   lx_root
   step "Looking at this PC (read only)"

@@ -17,6 +17,8 @@ let
     ;
 
   catalog = import ../catalog.nix;
+  fontCatalog = import ../themes/fonts.nix;
+  toolkits = import ../themes/toolkits.nix;
   cfg = config.rot;
 
   # pkgs.stdenv.hostPlatform, unlike config.nixpkgs.hostPlatform, is also
@@ -105,15 +107,20 @@ in
       type = types.enum [
         "pc"
         "apple-silicon"
+        "vm"
       ];
       default = if pkgs.stdenv.hostPlatform.isAarch64 then "apple-silicon" else "pc";
       defaultText = lib.literalMD ''
-        `"apple-silicon"` when the host platform is aarch64-linux (the
-        only ARM64 hardware Rot supports), otherwise `"pc"`
+        `"apple-silicon"` when the host platform is aarch64-linux (ARM64
+        virtual machines set `"vm"`), otherwise `"pc"`
       '';
       description = ''
         Hardware platform. `pc` is an x86-64 UEFI PC; `apple-silicon` is an
-        Apple Silicon Mac booted through the Asahi m1n1/U-Boot chain.
+        Apple Silicon Mac booted through the Asahi m1n1/U-Boot chain; `vm` is
+        a UEFI virtual machine on x86-64 or ARM64 (QEMU/KVM, UTM, Apple
+        Virtualization, virt-manager, GNOME Boxes, VirtualBox), with virtio
+        drivers and guest agents instead of firmware and microcode
+        (docs/vm.md). `nixos-rebuild build-vm` of any Rot host uses `vm`.
       '';
     };
 
@@ -212,6 +219,58 @@ in
           when the palette has both variants.
         '';
       };
+      fonts =
+        let
+          fontOption =
+            category: what:
+            mkOption {
+              type = types.enum (
+                builtins.attrNames (lib.filterAttrs (_: f: f.category == category) fontCatalog.fonts)
+              );
+              default = toolkits.desktops.${cfg.desktop}.defaultFonts.${category} or fontCatalog.defaults.${category};
+              defaultText = literalExpression "the desktop's own font, else ${builtins.toJSON fontCatalog.defaults.${category}}";
+              description = ''
+                ${what} from Rot's font catalog (`rot theme fonts`,
+                docs/fonts.md); its package is installed and it becomes the
+                fontconfig default and the desktop's own setting, with
+                either theme. Defaults: the desktop's own fonts (GNOME:
+                Adwaita Sans and Adwaita Mono; Plasma: Noto Sans, Hack and
+                Noto Serif), elsewhere Inter, JetBrains Mono, DejaVu Serif
+                and Noto Color Emoji.
+              '';
+            };
+        in
+        {
+          ui = fontOption "ui" "Interface font: menus, bars, dialogs, the sans-serif default";
+          monospace = fontOption "monospace" "Monospace font: terminals, editors, the monospace default";
+          serif = fontOption "serif" "Serif font: the serif default of documents and web pages";
+          emoji = fontOption "emoji" "Colour or monochrome emoji font";
+          size = mkOption {
+            type = types.ints.between fontCatalog.sizes.min fontCatalog.sizes.max;
+            default = toolkits.desktops.${cfg.desktop}.fontSize;
+            defaultText = literalExpression "the desktop's native size: 11 for GNOME, 10 elsewhere";
+            description = ''
+              Interface and monospace font size in points. Bars, menus and
+              tray icons of the window-manager profiles grow with it.
+            '';
+          };
+          coverage = mkOption {
+            type = types.enum [
+              "auto"
+              "basic"
+              "full"
+            ];
+            default = "auto";
+            description = ''
+              Fallback fonts for other scripts. `basic`: DejaVu (Latin,
+              Greek, Cyrillic, Arabic, Hebrew, Armenian, Georgian, symbols).
+              `full`: also Noto Sans and Serif for every other script and
+              Noto Sans CJK. `auto`: `basic`, plus Noto for the scripts and
+              Noto Sans CJK for the languages of i18n.defaultLocale,
+              i18n.extraLocaleSettings and i18n.extraLocales.
+            '';
+          };
+        };
     };
 
     boot = {
@@ -219,6 +278,17 @@ in
         type = types.bool;
         default = true;
         description = "Show the Rot Plymouth splash. Text boot is used when disabled or when graphics are unavailable.";
+      };
+      safeGraphics = mkOption {
+        type = types.bool;
+        default = cfg.platform == "pc";
+        defaultText = literalExpression ''config.rot.platform == "pc"'';
+        description = ''
+          Add a "safe graphics" entry to the systemd-boot menu: the current
+          generation with `nomodeset`, which keeps the firmware framebuffer
+          instead of loading GPU drivers. It shares the generation's kernel
+          and initrd, so it costs one small file on the ESP.
+        '';
       };
     };
 
@@ -291,6 +361,17 @@ in
       '';
     };
 
+    installer.firstBoot = mkOption {
+      type = types.bool;
+      default = false;
+      internal = true;
+      description = ''
+        Set by preinstalled images (images/firstboot.nix): this generation
+        starts in multi-user.target and runs `rot-install --firstboot` on
+        tty1, which writes the host's own configuration and switches to it.
+      '';
+    };
+
     session = {
       themeApply = mkOption {
         type = types.nullOr types.package;
@@ -310,7 +391,7 @@ in
       [
         {
           assertion = supportedSystem;
-          message = "Rot supports x86-64 UEFI PCs (nixpkgs.hostPlatform = \"x86_64-linux\", rot.platform = \"pc\") and Apple Silicon Macs (\"aarch64-linux\", rot.platform = \"apple-silicon\"); this configuration's nixpkgs.hostPlatform is ${system}.";
+          message = "Rot supports x86-64 UEFI PCs (nixpkgs.hostPlatform = \"x86_64-linux\", rot.platform = \"pc\"), Apple Silicon Macs (\"aarch64-linux\", rot.platform = \"apple-silicon\") and virtual machines on either (rot.platform = \"vm\"); this configuration's nixpkgs.hostPlatform is ${system}.";
         }
         {
           assertion = builtins.elem system desktop.platforms;

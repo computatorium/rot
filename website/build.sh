@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
-# Build the Rot website from a release directory, or a preview without one.
+# Build the Rot website folder from a release directory, or a preview without one.
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: website/build.sh [--out DIR] RELEASE-DIR
+Usage: website/build.sh [--out DIR] [--with-images] RELEASE-DIR
        website/build.sh [--out DIR] --preview
 
-  RELEASE-DIR  directory holding checksums.json and every file it lists
-  --preview    build without release data; the page shows placeholders
-  --out DIR    output directory (default: website-out), replaced if present
+  RELEASE-DIR    directory holding checksums.json, every file it lists and
+                 the bootstrap template `install` (release/build.sh output)
+  --with-images  put the .iso, .zip and .qcow2 images in the folder too, so
+                 the site serves them itself; by default it links them to the
+                 GitHub release of this version
+  --preview      build without release data; the page shows placeholders
+  --out DIR      output directory (default: website-out), replaced if present
 
-The site URL comes from `siteUrl` in release/release.nix and must be set;
-the version in checksums.json must equal `version` there.
+The result is uploaded as it is to any PHP host: no settings, no address.
 EOF
 }
 
@@ -24,6 +27,7 @@ die() {
 out=website-out
 release=
 preview=0
+images=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -h | --help)
@@ -39,6 +43,10 @@ while [ "$#" -gt 0 ]; do
       preview=1
       shift
       ;;
+    --with-images)
+      images=1
+      shift
+      ;;
     -*)
       usage >&2
       exit 2
@@ -50,8 +58,8 @@ while [ "$#" -gt 0 ]; do
       ;;
   esac
 done
-if [ "$preview" -eq 1 ] && [ -n "$release" ]; then
-  die "--preview takes no RELEASE-DIR"
+if [ "$preview" -eq 1 ] && { [ -n "$release" ] || [ "$images" -eq 1 ]; }; then
+  die "--preview takes no RELEASE-DIR or --with-images"
 fi
 if [ "$preview" -eq 0 ] && [ -z "$release" ]; then
   usage >&2
@@ -59,43 +67,36 @@ if [ "$preview" -eq 0 ] && [ -z "$release" ]; then
 fi
 
 src=$(cd "$(dirname "$0")" && pwd -P)
-page=$(<"$src/index.html")
+if [ -e "$out" ]; then
+  [ -f "$out/index.php" ] || die "$out exists and is not an earlier build; remove it or choose another --out"
+  case "$src/" in "$(cd "$out" && pwd -P)/"*) die "--out must not contain the website sources" ;; esac
+fi
+mkdir -p "$(dirname "$out")"
+stage=$(mktemp -d "$(dirname "$out")/.website-build.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+site=$stage/site
+mkdir -p "$site/install"
+cp "$src"/{index.php,rot.php,config.example.php,.htaccess,style.css,screenshot-desktop.png} "$site/"
+cp "$src/install/index.php" "$site/install/"
 
-# Replaces every <!--@NAME-->default<!--/@NAME--> slot with VALUE.
-fill() {
-  local name=$1 value=$2 open="<!--@$1-->" close="<!--/@$1-->"
-  [[ "$page" == *"$open"* ]] || die "index.html has no slot '$name'"
-  while [[ "$page" == *"$open"* ]]; do
-    page=${page%%"$open"*}$value${page#*"$close"}
-  done
-}
-
-keep_defaults() {
-  local slot='<!--@([a-z]+)-->'
-  while [[ "$page" =~ $slot ]]; do
-    local name=${BASH_REMATCH[1]} rest
-    rest=${page#*"<!--@$name-->"}
-    fill "$name" "${rest%%"<!--/@$name-->"*}"
-  done
-}
-
-if [ "$preview" -eq 1 ]; then
-  keep_defaults
-else
+if [ "$preview" -eq 0 ]; then
   for tool in jq nix-instantiate sha256sum; do
     command -v "$tool" >/dev/null || die "$tool is not installed"
   done
   [ -f "$release/checksums.json" ] || die "$release/checksums.json does not exist"
+  [ -f "$release/install" ] || die "$release/install (the bootstrap template) does not exist"
+  grep -q '@rot:site@' "$release/install" || die "$release/install is not a bootstrap template"
 
   meta=$(nix-instantiate --eval --strict --json "$src/../release/release.nix") ||
     die "cannot evaluate release/release.nix"
-  site=$(jq -r '.siteUrl // empty' <<<"$meta")
-  [ -n "$site" ] || die "release/release.nix has no siteUrl"
-  site=${site%/}
-  [[ "$site" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~-]+)*$ ]] ||
-    die "siteUrl '$site' is not a plain https URL"
+  version=$(jq -r .version <<<"$meta")
+  repo=$(jq -r '.flakeUrl // "" | capture("^github:(?<r>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/.*)?$").r' <<<"$meta")
+  downloads=${repo:+https://github.com/$repo/releases/download/v$version}
+  docs=${repo:+https://github.com/$repo/blob/v$version/docs}
+  [ -n "$downloads" ] || [ "$images" -eq 1 ] ||
+    die "flakeUrl in release/release.nix is not a github: reference, so no release assets can be linked; use --with-images"
 
-  sums=$(jq -er --arg v "$(jq -r .version <<<"$meta")" '
+  sums=$(jq -er --arg v "$version" '
     def fail(m): error("checksums.json: " + m);
     if (.version | type) != "string" then fail("version is missing")
     elif .version != $v then fail("version \(.version) is not release.nix version \($v)")
@@ -109,43 +110,29 @@ else
         then fail("\(.key): size is missing or not a positive integer")
       else "\(.key) \(.value.sha256) \(.value.size)" end
   ' "$release/checksums.json") || die "$release/checksums.json is incomplete"
-  version=$(jq -r .version "$release/checksums.json")
+  grep -q -- '-pc-x86_64-linux\.iso ' <<<"$sums" || die "checksums.json lists no *-pc-x86_64-linux.iso"
 
-  files=
-  iso=
   while read -r name sha size; do
     [ -f "$release/$name" ] || die "$release/$name is listed in checksums.json but missing"
     [ "$(stat -L -c %s "$release/$name")" = "$size" ] || die "$name: size differs from checksums.json"
+    case "$name" in
+      *.iso | *.zip | *.qcow2) [ "$images" -eq 1 ] || continue ;;
+    esac
     [ "$(sha256sum <"$release/$name" | cut -d' ' -f1)" = "$sha" ] || die "$name: SHA-256 differs from checksums.json"
-    case "$name" in *-pc-x86_64-linux.iso) iso=$name ;; esac
-    human=$(jq -nr --argjson n "$size" '
-      [[1e9, "GB"], [1e6, "MB"], [1e3, "kB"]] | map(select($n >= .[0])) | first
-      | if . == null then "\($n) B"
-        else ($n / .[0] * 10 | round / 10 | tostring | if test("\\.") then . else . + ".0" end) + " " + .[1] end')
-    groups=$(sed -E 's/.{8}/<span>&<\/span>/g' <<<"$sha")
-    files+="
-      <li><a href=\"$site/$name\" download>$name</a><span class=\"size\">$human</span><code class=\"sha\" data-copy aria-label=\"Copy the SHA-256 of $name\">$groups</code></li>"
-  done < <(sort -k1,1 <<<"$sums" | awk '{ print ($1 ~ /^rot-/ ? 0 : 1), $0 }' | sort -s -k1,1n | cut -d' ' -f2-)
-  [ -n "$iso" ] || die "checksums.json lists no *-pc-x86_64-linux.iso"
+    cp -L "$release/$name" "$site/"
+  done <<<"$sums"
 
-  fill install "$site/install"
-  fill version "Rot $version"
-  fill files "$files"
-  fill iso "$iso"
-  windows=
-  if grep -q '^install\.ps1 ' <<<"$sums"; then
-    windows="<p class=\"alt\">On Windows, in PowerShell:</p><div class=\"cmd small\" data-copy><code>irm $site/install.ps1 | iex</code></div>"
-  fi
-  fill windows "$windows"
-  [[ "$page" != *"<!--@"* ]] || die "index.html has a slot that build.sh does not fill"
+  jq --arg d "$downloads" --arg docs "$docs" \
+    'if $d == "" then . else .downloads = $d | .docs = $docs end' \
+    "$release/checksums.json" >"$site/checksums.json"
+  cp -L "$release/install" "$site/install/install.sh"
 fi
 
-if [ -e "$out" ]; then
-  [ -f "$out/index.html" ] || die "$out exists and is not an earlier build; remove it or choose another --out"
-  case "$src/" in "$(cd "$out" && pwd -P)/"*) die "--out must not contain the website sources" ;; esac
-  rm -rf "$out"
+chmod -R u+w,go+rX "$site"
+rm -rf "$out"
+mv "$site" "$out"
+if [ "$preview" -eq 1 ]; then
+  echo "website/build.sh: wrote $out (preview)"
+else
+  echo "website/build.sh: wrote $out (Rot $version$([ "$images" -eq 1 ] && echo ", with images"))"
 fi
-mkdir -p "$out"
-printf '%s\n' "$page" >"$out/index.html"
-cp "$src/style.css" "$src/screenshot-desktop.png" "$out/"
-echo "website/build.sh: wrote $out ($([ "$preview" -eq 1 ] && echo preview || echo "Rot $version, $site"))"

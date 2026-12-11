@@ -1,3 +1,4 @@
+use crate::common::units::{human_bytes, human_bytes_both};
 use crate::install::alongside::{self, Space};
 use crate::install::app::{Act, App, Field, Screen};
 use crate::install::origin::{Origin, Suggested};
@@ -6,7 +7,6 @@ use crate::install::probe::storage::FreeRegion;
 use crate::install::storage::{self, Ids, Mode, StorageChoices};
 use crate::install::ui::form::Item;
 use crate::install::ui::theme::Tone;
-use crate::install::units::{human_bytes, human_bytes_both};
 
 use super::yes_no;
 

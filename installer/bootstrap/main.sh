@@ -13,6 +13,8 @@ beside what is installed when there is room, otherwise onto a USB stick.
 Nothing changes before you confirm.
 
 Options (curl -fsSL $ROT_SITE/install | sh -s -- OPTION):
+  --uninstall remove Rot: run it in macOS, or on a PC in the other system
+              or a live USB; it shows what goes and asks first
   --usb       PC: write a USB installer instead of installing beside
   --maintain  Mac: the Asahi Linux installer's repair, firmware and m1n1
               options for an installed Rot
@@ -29,6 +31,7 @@ rot_main() {
     case $arg in
       --usb) ROT_FORCE_USB=1 ;;
       --maintain) ROT_MAINTAIN=1 ;;
+      --uninstall) ROT_UNINSTALL=1 ;;
       --dry-run) ROT_DRY_RUN=1 ;;
       -h | --help)
         rot_usage

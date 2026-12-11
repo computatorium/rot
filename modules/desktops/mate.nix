@@ -12,6 +12,16 @@
 #   org.mate.interface     gtk-theme, icon-theme, fonts
 #   org.mate.Marco.general theme (Rot themes ship metacity-1 for Marco)
 #   org.mate.background    plain colour from the palette
+#   org.mate.terminal.profile (the default profile, relocatable)
+#                          MATE Terminal: ANSI colours, text and background
+#                          from the palette (MATE Terminal has no cursor or
+#                          selection colour settings)
+#
+# Fonts follow rot.appearance.fonts with either theme and font rendering
+# follows the display (org.mate.font-rendering, themes/lib.nix
+# fontRendering), as system defaults only: a font chosen in MATE's
+# Appearance survives mode switches. MATE Terminal uses the monospace font
+# through its use-system-font default.
 #
 # plus the shared org.gnome.desktop.interface keys (GTK 4 / libadwaita
 # applications and the GTK portal's color-scheme). `native` uses MATE's own
@@ -42,6 +52,44 @@ let
   interface = setting "org.mate.interface" "/org/mate/desktop/interface/";
   marcoGeneral = setting "org.mate.Marco.general" "/org/mate/marco/general/";
   background = setting "org.mate.background" "/org/mate/desktop/background/";
+  terminal =
+    key: value:
+    full.gsetting {
+      schema = "org.mate.terminal.profile";
+      path = "/org/mate/terminal/profiles/default/";
+      relocatable = true;
+      inherit key value;
+    };
+
+  rendering = setting "org.mate.font-rendering" "/org/mate/desktop/font-rendering/";
+
+  fontDefaults =
+    let
+      f = full.look.fonts;
+      size = toString f.fontSize;
+      font = "${full.checkName "font" f.font} ${size}";
+      r = full.themeLib.fontRendering cfg.hardware.internalDisplay;
+    in
+    [
+      (interface "font-name" font)
+      (interface "document-font-name" font)
+      (interface "monospace-font-name" "${full.checkName "monospace font" f.monoFont} ${size}")
+      (rendering "antialiasing" r.antialias)
+      (rendering "hinting" r.hinting)
+    ];
+
+  terminalColors =
+    mode:
+    let
+      t = full.tokens mode;
+    in
+    [
+      (terminal "use-theme-colors" false)
+      (terminal "foreground-color" t.text)
+      (terminal "background-color" t.background)
+      (terminal "bold-color-same-as-fg" true)
+      (terminal "palette" (lib.concatMapStringsSep ":" (i: t."ansi${toString i}") (lib.range 0 15)))
+    ];
 
   settings =
     mode:
@@ -49,40 +97,40 @@ let
       dark = mode == "dark";
       n = full.names mode;
       p = full.palette mode;
-      size = toString p.fontSize;
-      font = "${full.checkName "font" p.font} ${size}";
     in
     if isNative then
       [
         (interface "gtk-theme" (if dark then "BlackMATE" else "Menta"))
         (interface "icon-theme" (if dark then "mate" else "menta"))
-        (interface "font-name" null)
-        (interface "document-font-name" null)
-        (interface "monospace-font-name" null)
         (marcoGeneral "theme" (if dark then "BlackMATE" else "Menta"))
         (background "picture-filename" null)
         (background "primary-color" null)
         (background "color-shading-type" null)
+        (terminal "use-theme-colors" null)
+        (terminal "foreground-color" null)
+        (terminal "background-color" null)
+        (terminal "bold-color-same-as-fg" null)
+        (terminal "palette" null)
       ]
     else
       [
         (interface "gtk-theme" (full.checkName "GTK theme" n.gtkTheme))
         (interface "icon-theme" (full.checkName "icon theme" n.iconTheme))
-        (interface "font-name" font)
-        (interface "document-font-name" font)
-        (interface "monospace-font-name" "${full.checkName "monospace font" p.monoFont} ${size}")
         (marcoGeneral "theme" n.gtkTheme)
         (background "picture-filename" "")
         (background "primary-color" p.background)
         (background "color-shading-type" "solid")
-      ];
+      ]
+      ++ terminalColors mode;
 
   tree = full.mkTree {
     name = "mate-${theme}";
     inherit settings;
     schemaPackages = [
       pkgs.mate-desktop
+      pkgs.mate-settings-daemon
       pkgs.marco
+      pkgs.mate-terminal
     ];
   };
 in
@@ -114,7 +162,7 @@ in
         };
 
         programs.dconf.profiles.user.databases = lib.mkBefore [
-          (full.dconfDatabase (settings systemMode))
+          (full.dconfDatabase (settings systemMode ++ fontDefaults))
         ];
 
         environment.etc."rot/theme".source = tree;

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 /// Default location of the NixOS setuid `sudo` wrapper.
 pub const DEFAULT_SUDO: &str = "/run/wrappers/bin/sudo";
 
-fn is_executable(path: &Path) -> bool {
+pub fn is_executable(path: &Path) -> bool {
     path.metadata()
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)

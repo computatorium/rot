@@ -2,7 +2,7 @@
 #
 # The crate resolves helper programs from ROT_TOOLS_PATH first (direct
 # argument-vector spawning, never a shell), then from PATH. Privileged steps
-# go through the NixOS setuid wrapper named by ROT_SUDO.
+# go through /run/wrappers/bin/sudo, or the program named by ROT_SUDO.
 {
   lib,
   runCommand,
@@ -18,11 +18,10 @@
   e2fsprogs,
   dosfstools,
   cryptsetup,
-  parted,
+  ntfs3g,
   kbd,
   networkmanager,
   pciutils,
-  usbutils,
   coreutils,
   nixos-install ? null,
   nixos-generate-config ? null,
@@ -31,33 +30,31 @@
 let
   wrap =
     {
-      name,
-      exe,
+      program,
+      output,
       tools,
-      extra ? "",
     }:
-    runCommand name
+    runCommand "${program}-${rot-unwrapped.version}"
       {
         nativeBuildInputs = [ makeBinaryWrapper ];
         meta = rot-unwrapped.meta // {
-          mainProgram = baseNameOf exe;
+          mainProgram = program;
         };
         passthru.unwrapped = rot-unwrapped;
       }
       ''
         mkdir -p $out/bin
-        makeBinaryWrapper ${exe} $out/bin/${baseNameOf exe} \
-          --set ROT_TOOLS_PATH ${lib.makeBinPath tools} \
-          --set-default ROT_SUDO /run/wrappers/bin/sudo ${extra}
-        if [ -d ${rot-unwrapped}/share ]; then
-          ln -s ${rot-unwrapped}/share $out/share
+        makeBinaryWrapper ${output}/bin/${program} $out/bin/${program} \
+          --set ROT_TOOLS_PATH ${lib.makeBinPath tools}
+        if [ -d ${output}/share ]; then
+          ln -s ${output}/share $out/share
         fi
       '';
 in
 {
   rot = wrap {
-    name = "rot-${rot-unwrapped.version}";
-    exe = "${rot-unwrapped}/bin/rot";
+    program = "rot";
+    output = rot-unwrapped.out;
     tools = [
       nix
       nixos-rebuild
@@ -67,8 +64,8 @@ in
   };
 
   rot-install = wrap {
-    name = "rot-install-${rot-unwrapped.version}";
-    exe = "${rot-unwrapped.installer}/bin/rot-install";
+    program = "rot-install";
+    output = rot-unwrapped.installer;
     tools = lib.filter (p: p != null) [
       nix
       nixos-install
@@ -80,11 +77,10 @@ in
       e2fsprogs
       dosfstools
       cryptsetup
-      parted
+      ntfs3g
       kbd
       networkmanager
       pciutils
-      usbutils
       coreutils
     ];
   };

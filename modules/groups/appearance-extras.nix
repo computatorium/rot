@@ -33,9 +33,6 @@
       vanilla-dmz
     ];
 
-    fonts.packages = with pkgs; [
-      noto-fonts
-      noto-fonts-cjk-sans
-    ];
+    rot.appearance.fonts.coverage = lib.mkDefault "full";
   };
 }

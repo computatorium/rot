@@ -1,7 +1,9 @@
 //! Small filesystem helpers.
 
+use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -75,4 +77,18 @@ fn xdg_dir(var: &str, fallback: &str) -> Result<PathBuf> {
     }
     let home = std::env::var_os("HOME").ok_or_else(|| anyhow::anyhow!("HOME is not set"))?;
     Ok(PathBuf::from(home).join(fallback))
+}
+
+/// Available and total bytes of the file system holding `path`.
+pub fn fs_space(path: &Path) -> std::io::Result<(u64, u64)> {
+    let c = CString::new(path.as_os_str().as_bytes())?;
+    let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `c` is a valid C string and `st` a writable statvfs buffer.
+    if unsafe { libc::statvfs(c.as_ptr(), st.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: statvfs succeeded and filled the structure.
+    let st = unsafe { st.assume_init() };
+    let unit = st.f_frsize;
+    Ok((st.f_bavail * unit, st.f_blocks * unit))
 }

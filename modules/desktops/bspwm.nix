@@ -153,6 +153,12 @@ let
 
   action = command: label: "%{A1:${command}:}${label}%{A}";
 
+  polybarDpi =
+    let
+      display = cfg.hardware.internalDisplay;
+    in
+    if display == null then 96 else builtins.floor (96 * display.scale + 0.5);
+
   polybarConfig = pkgs.writeText "rot-polybar.ini" ''
     ; Rot status bar for bspwm (modules/desktops/bspwm.nix).
     ; Colours and font: $ROT_POLYBAR_COLORS, set by rot-polybar to
@@ -165,7 +171,10 @@ let
 
     [bar/rot]
     width = 100%
-    height = 24
+    ; Points at the server DPI (rot.hardware.internalDisplay), so the bar
+    ; grows with the font and the panel's scale.
+    height = ''${colors.height}
+    dpi = ${toString polybarDpi}
     background = ''${colors.background}
     foreground = ''${colors.foreground}
     border-bottom-size = 1

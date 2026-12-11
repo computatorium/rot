@@ -43,6 +43,8 @@ let
   ppd = config.services.power-profiles-daemon.enable;
   openbox = pkgs.openbox;
   systemctl = "${config.systemd.package}/bin/systemctl";
+  themeLib = import ../../themes/lib.nix { inherit lib pkgs; };
+  display = cfg.hardware.internalDisplay;
 
   # Native renditions replace the tokens with the upstream program's own
   # values; one text serves both modes.
@@ -204,6 +206,10 @@ let
     urgentText = "#ffffff";
     font = "sans";
     fontSize = "9";
+    barHeightPx = toString (themeLib.sizes {
+      fonts.fontSize = 9;
+      pixelScale = if display == null then 1 else display.scale;
+    }).barHeightPx;
   } tint2Template;
 
   # Openbox's stock theme and fonts.

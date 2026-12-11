@@ -10,14 +10,17 @@ default-run = "rot"
 
 [lib]
 path = "src/lib.rs"
+doctest = false
 
 [[bin]]
 name = "rot"
 path = "src/bin/rot.rs"
+test = false
 
 [[bin]]
 name = "rot-install"
 path = "src/bin/rot-install.rs"
+test = false
 
 [dependencies]
 anyhow = "1"
@@ -31,7 +34,12 @@ signal-hook = "0.3"
 unicode-segmentation = "1"
 unicode-width = "0.2"
 
+# Measured on the whole crate; reasons in docs/dependencies.md.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
-lto = "thin"
-codegen-units = 4
-strip = true
+opt-level = "s"

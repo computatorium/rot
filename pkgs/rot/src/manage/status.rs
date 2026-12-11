@@ -8,6 +8,7 @@ use anyhow::Result;
 use crate::common::release::ReleaseInfo;
 
 use super::Ctx;
+use super::autoupdate;
 use super::lockfile;
 use super::source;
 use super::system::{self, SystemState};
@@ -20,6 +21,7 @@ pub fn run(ctx: &Ctx) -> Result<()> {
     release_section(ctx, &mut out);
     host_section(ctx, &state, &mut out);
     system_section(&state, &mut out);
+    out.extend(autoupdate::status_lines(&state));
     source_section(ctx, &state, &mut out);
     println!("{}", out.join("\n"));
     Ok(())
@@ -217,6 +219,9 @@ pub fn overview(ctx: &Ctx) -> Result<()> {
         .as_ref()
         .map_or_else(|| "system state unknown".to_string(), brief);
     out.push(format!("{head} · {summary}"));
+    if let Some(line) = state.as_ref().and_then(autoupdate::overview_line) {
+        out.push(line);
+    }
     if let (Some(state), Some(dir)) = (&state, ctx.flake_dir_unchecked())
         && let Some(src) = state.target.as_deref().and_then(system::host_source)
         && let Ok(d) = source::diff_trees(&src, dir)

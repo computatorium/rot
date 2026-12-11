@@ -6,6 +6,3 @@ Net/IconThemeName "@iconTheme@"
 Gtk/CursorThemeName "@cursorTheme@"
 Gtk/CursorThemeSize @cursorSize@
 Gtk/FontName "@font@ @fontSize@"
-Xft/Antialias 1
-Xft/Hinting 1
-Xft/HintStyle "hintslight"

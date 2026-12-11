@@ -50,6 +50,11 @@ impl Finished {
         self.status.success() && !self.cancelled
     }
 
+    /// Whether [`Cmd::timeout`] stopped the command.
+    pub fn timed_out(&self) -> bool {
+        matches!(self.status.code(), Some(124 | 137))
+    }
+
     pub fn stdout_str(&self) -> String {
         String::from_utf8_lossy(&self.stdout).into_owned()
     }
@@ -163,6 +168,15 @@ impl Cmd {
     pub fn stdin_bytes(mut self, b: impl Into<Vec<u8>>) -> Self {
         self.stdin_plain = Some(b.into());
         self
+    }
+
+    /// Run under coreutils `timeout`: terminated after `secs`, killed 5 s later.
+    pub fn timeout(mut self, secs: u32) -> Result<Self> {
+        let mut args: Vec<OsString> = vec!["--kill-after=5".into(), secs.to_string().into()];
+        args.push(std::mem::replace(&mut self.program, tools::require("timeout")?).into());
+        args.append(&mut self.args);
+        self.args = args;
+        Ok(self)
     }
 
     pub fn elevate(mut self, e: Elevation) -> Self {
@@ -406,5 +420,24 @@ pub fn shell_quote(s: &str) -> String {
         s.to_string()
     } else {
         format!("'{}'", s.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_stops_a_hung_command() {
+        let (Some(sleep), Some(_)) = (tools::find("sleep"), tools::find("timeout")) else {
+            return;
+        };
+        let out = Cmd::path(sleep)
+            .arg("30")
+            .timeout(1)
+            .unwrap()
+            .capture(&CancelToken::new())
+            .unwrap();
+        assert!(out.timed_out() && !out.success());
     }
 }

@@ -74,18 +74,21 @@ from your Microsoft account.
   the command again; it does not format again. See
   [recovery.md](recovery.md) for repairs later.
 
-## Removing Rot
+## Uninstall
 
-Start the other system, then:
+Start the other system (or a Linux live USB) and run the same command with
+`--uninstall`:
 
-1. Delete Rot's two partitions, its 1 GiB boot partition and its root
-   partition (the Rot installer's summary named them). On Windows use Disk
-   Management, then extend the Windows partition into the free space.
-2. Remove the boot entry. Linux: `sudo efibootmgr` lists the entries and
-   `sudo efibootmgr -b <number> -B` deletes one. Windows, as administrator:
-   `bcdedit /enum firmware`, then `bcdedit /delete {<id>}`.
-3. On the EFI system partition, delete `EFI/systemd` and `loader`, unless
-   another installed system also uses systemd-boot.
+```
+curl -fsSL https://<site>/install | sh -s -- --uninstall
+```
+
+It shows what it found and what it will remove, and changes nothing until
+you type `yes`. It removes only Rot: its two partitions, its firmware boot
+entry and its own files on the EFI system partition, never Windows' or
+another system's. If the Rot installer took Rot's space from the
+partition before it, that partition grows back unless you type `k`. See
+[Removing Rot](uninstall.md) for the details and the steps by hand.
 
 ## After installing
 

@@ -1,12 +1,15 @@
 use std::fs;
 use std::path::Path;
 
+use crate::common::cancel::CancelToken;
 use crate::common::fsutil::read_attr;
+use crate::common::process::Cmd;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     Pc,
     AppleSilicon,
+    Vm,
 }
 
 impl Platform {
@@ -14,6 +17,7 @@ impl Platform {
         match self {
             Platform::Pc => "pc",
             Platform::AppleSilicon => "apple-silicon",
+            Platform::Vm => "vm",
         }
     }
 
@@ -21,8 +25,82 @@ impl Platform {
         match self {
             Platform::Pc => "x86-64 UEFI PC",
             Platform::AppleSilicon => "Apple Silicon Mac",
+            Platform::Vm => "Virtual machine",
         }
     }
+}
+
+/// The hypervisor this system runs under.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Virt {
+    /// systemd-detect-virt's identifier (`kvm`, `qemu`, `oracle`, `apple`, ...).
+    pub id: String,
+    /// How it was recognised, for the installer's reasons.
+    pub evidence: String,
+}
+
+impl Virt {
+    pub fn name(&self) -> &str {
+        match self.id.as_str() {
+            "kvm" => "KVM",
+            "qemu" => "QEMU without acceleration",
+            "oracle" => "VirtualBox",
+            "vmware" => "VMware",
+            "microsoft" => "Hyper-V",
+            "apple" => "Apple Virtualization",
+            "parallels" => "Parallels",
+            "bochs" => "Bochs",
+            "xen" => "Xen",
+            id => id,
+        }
+    }
+
+    /// Emulation without a hardware accelerator: usable, but slow.
+    pub fn unaccelerated(&self) -> bool {
+        self.id == "qemu"
+    }
+}
+
+/// DMI values that name a hypervisor, as systemd's detect-virt matches them (prefixes).
+const DMI_VENDORS: &[(&str, &str)] = &[
+    ("KVM", "kvm"),
+    ("OpenStack", "kvm"),
+    ("KubeVirt", "kvm"),
+    ("QEMU", "qemu"),
+    ("VMware", "vmware"),
+    ("VMW", "vmware"),
+    ("innotek GmbH", "oracle"),
+    ("VirtualBox", "oracle"),
+    ("Oracle Corporation", "oracle"),
+    ("Xen", "xen"),
+    ("Bochs", "bochs"),
+    ("Parallels", "parallels"),
+    ("Hyper-V", "microsoft"),
+    ("Apple Virtualization", "apple"),
+];
+
+/// The hypervisor, from `systemd-detect-virt --vm`, or from DMI when that tool is missing.
+pub fn virtualization(cancel: &CancelToken) -> Option<Virt> {
+    if let Ok(cmd) = Cmd::tool("systemd-detect-virt")
+        && let Ok(out) = cmd.arg("--vm").capture(cancel)
+        && !out.cancelled
+    {
+        let id = out.stdout_str().trim().to_string();
+        return (out.success() && !id.is_empty() && id != "none").then(|| Virt {
+            evidence: format!("systemd-detect-virt reports {id}"),
+            id,
+        });
+    }
+    ["product_name", "sys_vendor", "board_vendor", "bios_vendor"]
+        .iter()
+        .find_map(|field| {
+            let value = read_attr(format!("/sys/class/dmi/id/{field}"))?;
+            let (_, id) = DMI_VENDORS.iter().find(|(p, _)| value.starts_with(p))?;
+            Some(Virt {
+                id: id.to_string(),
+                evidence: format!("the firmware's {} is \"{value}\"", field.replace('_', " ")),
+            })
+        })
 }
 
 #[derive(Clone, Debug, Default)]
@@ -143,8 +221,16 @@ pub fn machine_info() -> MachineInfo {
     }
 }
 
-pub fn platform(known_system: Option<&str>, machine: &MachineInfo) -> Option<Platform> {
-    match known_system? {
+pub fn platform(
+    known_system: Option<&str>,
+    machine: &MachineInfo,
+    virt: Option<&Virt>,
+) -> Option<Platform> {
+    let known_system = known_system?;
+    if virt.is_some() {
+        return Some(Platform::Vm);
+    }
+    match known_system {
         "x86_64-linux" => Some(Platform::Pc),
         "aarch64-linux" => machine
             .dt_compatible
@@ -214,4 +300,50 @@ pub fn asahi_esp_partuuid() -> Option<String> {
     read_attr("/proc/device-tree/chosen/asahi,efi-system-partition")
         .map(|s| s.to_ascii_lowercase())
         .filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MachineInfo, Platform, Virt, platform};
+
+    fn virt(id: &str) -> Virt {
+        Virt {
+            id: id.to_string(),
+            evidence: String::new(),
+        }
+    }
+
+    #[test]
+    fn platform_detection() {
+        let pc = MachineInfo::default();
+        let mac = MachineInfo {
+            dt_compatible: vec!["apple,j293".to_string(), "apple,t8103".to_string()],
+            ..Default::default()
+        };
+        assert_eq!(
+            platform(Some("x86_64-linux"), &pc, None),
+            Some(Platform::Pc)
+        );
+        assert_eq!(
+            platform(Some("aarch64-linux"), &mac, None),
+            Some(Platform::AppleSilicon)
+        );
+        assert_eq!(platform(Some("aarch64-linux"), &pc, None), None);
+        assert_eq!(
+            platform(Some("aarch64-linux"), &pc, Some(&virt("apple"))),
+            Some(Platform::Vm)
+        );
+        assert_eq!(
+            platform(Some("x86_64-linux"), &pc, Some(&virt("kvm"))),
+            Some(Platform::Vm)
+        );
+        assert_eq!(platform(None, &pc, Some(&virt("kvm"))), None);
+    }
+
+    #[test]
+    fn emulation_is_unaccelerated() {
+        assert!(virt("qemu").unaccelerated());
+        assert!(!virt("kvm").unaccelerated());
+        assert_eq!(virt("oracle").name(), "VirtualBox");
+    }
 }

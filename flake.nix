@@ -1,5 +1,5 @@
 {
-  description = "Rot: a minimal, extensible NixOS distribution for x86-64 UEFI PCs and Apple Silicon";
+  description = "Rot: a minimal, extensible NixOS distribution for x86-64 UEFI PCs, Apple Silicon and virtual machines";
 
   inputs = {
     # One shared package graph for both platforms: stable NixOS 26.11
@@ -14,6 +14,8 @@
     apple-silicon = {
       url = "github:nix-community/nixos-apple-silicon/63771ad9cbd476931681191c1b93cd9a8a497dc0";
       inputs.nixpkgs.follows = "nixpkgs";
+      # Only its non-flake default.nix uses flake-compat; don't fetch or lock it.
+      inputs.flake-compat.follows = "";
     };
   };
 
@@ -34,6 +36,22 @@
       forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
       rotLib = import ./lib { inherit self nixpkgs apple-silicon; };
+
+      # Rot as a virtual machine (images/vm), one configuration per guest
+      # architecture: vm-x86_64 and vm-aarch64.
+      vmName = system: "vm-" + lib.removeSuffix "-linux" system;
+      vmSystem =
+        system:
+        nixpkgs.lib.nixosSystem {
+          specialArgs = {
+            rotFlake = self;
+          };
+          modules = [
+            self.nixosModules.default
+            ./images/vm
+            { nixpkgs.hostPlatform = system; }
+          ];
+        };
     in
     {
       lib = rotLib;
@@ -57,6 +75,11 @@
           nix.registry.rot.flake = self;
         };
         installer = ./images/installer-common.nix;
+        # Rot as a virtual machine guest; import together with `default`
+        # (NixOS tests, other flakes). docs/vm.md.
+        vm = {
+          rot.platform = "vm";
+        };
       };
 
       nixosConfigurations = {
@@ -103,7 +126,8 @@
             ./images/apple-silicon
           ];
         };
-      };
+      }
+      // lib.listToAttrs (map (system: lib.nameValuePair (vmName system) (vmSystem system)) systems);
 
       packages = forAllSystems (
         pkgs:
@@ -137,12 +161,48 @@
                 throw "installer/bootstrap/default.nix is missing; a release needs the bootstrap scripts.";
           };
         }
+        // {
+          vm-image =
+            self.nixosConfigurations.${vmName pkgs.stdenv.hostPlatform.system}.config.system.build.vmImage;
+        }
         // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
           installer-pc = self.nixosConfigurations.installer-pc.config.system.build.isoImage;
         }
         // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "aarch64-linux") {
           installer-apple = self.nixosConfigurations.installer-apple.config.system.build.isoImage;
           asahi-package = self.nixosConfigurations.asahi-package.config.system.build.asahiPackage;
+        }
+      );
+
+      # The crate's build, unit tests and wrappers; no system or image builds.
+      checks = lib.mapAttrs (_: p: { inherit (p) rot rot-install; }) self.packages;
+
+      # `nix run .#vm`: a Rot desktop in QEMU (images/vm/run.nix). On macOS
+      # the aarch64-linux guest is built by a Linux builder (docs/vm.md).
+      apps = lib.genAttrs (systems ++ [ "aarch64-darwin" ]) (
+        hostSystem:
+        let
+          hostPkgs = nixpkgs.legacyPackages.${hostSystem};
+          guestSystem = if hostPkgs.stdenv.hostPlatform.isDarwin then "aarch64-linux" else hostSystem;
+          guest = self.nixosConfigurations.${vmName guestSystem};
+          withHost =
+            if hostPkgs.stdenv.hostPlatform.isDarwin then
+              guest.extendModules {
+                modules = [ { virtualisation.vmVariant.virtualisation.host.pkgs = hostPkgs; } ];
+              }
+            else
+              guest;
+          run = hostPkgs.callPackage ./images/vm/run.nix {
+            inherit guestSystem;
+            vm = withHost.config.system.build.vm;
+          };
+        in
+        {
+          vm = {
+            type = "app";
+            program = lib.getExe run;
+            meta.description = run.meta.description;
+          };
         }
       );
 

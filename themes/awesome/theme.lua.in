@@ -29,7 +29,7 @@ theme.border_normal = "@separator@"
 theme.border_focus = "@focused@"
 theme.border_marked = "@urgent@"
 
-theme.wibar_height = dpi(22)
+theme.wibar_height = dpi(@barHeight@)
 theme.wibar_bg = "@background@"
 theme.wibar_fg = "@text@"
 
@@ -66,7 +66,7 @@ theme.menu_bg_focus = "@selection@"
 theme.menu_fg_focus = "@selectionText@"
 theme.menu_border_color = "@separator@"
 theme.menu_border_width = dpi(1)
-theme.menu_height = dpi(20)
+theme.menu_height = dpi(@menuHeight@)
 theme.menu_width = dpi(160)
 
 theme.hotkeys_bg = "@background@"

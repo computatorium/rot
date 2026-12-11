@@ -12,6 +12,9 @@
 #                                at the first login)
 #   /etc/xdg/openbox/rc.xml      Openbox's own rc.xml with the Rot border
 #                                theme (rot-gtk-theme openbox-3)
+#   /etc/xdg/qterminal.org/qterminal.ini
+#                                QTerminal's colour scheme (Rot-Dark or
+#                                Rot-Light from rot-qt-colors) and font
 #
 # LXQt has no command-line interface for appearance. /etc/rot/theme-apply
 # therefore edits the same keys in place in the user's files, as LXQt's own
@@ -21,10 +24,16 @@
 #                                       its Qt platform plugin reload it live)
 #   ~/.config/gtk-{3,4}.0/settings.ini  GTK theme, icons, prefer-dark
 #   ~/.config/openbox/rc.xml            <theme><name>, then openbox --reconfigure
+#   ~/.config/qterminal.org/qterminal.ini
+#                                       colorScheme (QTerminal writes every
+#                                       setting there on exit and reloads the
+#                                       file live)
 #
 # and sets the shared org.gnome.desktop.interface keys (the GTK portal's
 # color-scheme). `native` uses LXQt's own themes: Clearlooks with Breeze icons
-# (light) and the LXQt "dark" theme and palette with Breeze Dark (dark).
+# (light) and the LXQt "dark" theme and palette with Breeze Dark (dark), and
+# QTerminal's own default scheme (Linux). The Qt and QTerminal fonts follow
+# rot.appearance.fonts with either theme.
 #
 # GTK system defaults for this X11 session come from the shared appearance
 # module's /etc/xdg/gtk-{3,4}.0/settings.ini.
@@ -47,6 +56,7 @@ let
 
   excluded = config.environment.lxqt.excludePackages;
   lxqtThemes = pkgs.lxqt.lxqt-themes;
+  inherit (full.look) fonts;
 
   # Upstream LXQt values (lxqt-session's lxqt.conf, lxqt-themes palettes).
   nativeLxqtConf =
@@ -61,7 +71,7 @@ let
         palette_override=true
 
         [Qt]
-        font="Sans,11,-1,5,50,0,0,0,0,0"
+        font="${full.checkName "font" fonts.font},${toString fonts.fontSize},-1,5,50,0,0,0,0,0"
 
       '';
     in
@@ -123,6 +133,21 @@ let
       gtk-icon-theme-name=${gtkIcons mode}
       gtk-application-prefer-dark-theme=${if mode == "dark" then "true" else "false"}
     '';
+
+  # QTerminal keeps its settings in [General].
+  qterminalScheme =
+    mode:
+    pkgs.writeText "rot-qterminal-${mode}.ini" ''
+      [General]
+      colorScheme=${if isNative then "Linux" else (full.names mode).qtColors}
+    '';
+
+  qterminalSystem = pkgs.writeText "rot-qterminal.ini" ''
+    [General]
+    colorScheme=${if isNative then "Linux" else (full.names systemMode).qtColors}
+    fontFamily=${full.checkName "monospace font" fonts.monoFont}
+    fontSize=${toString fonts.fontSize}
+  '';
 
   openboxTheme = mode: if isNative then "Clearlooks" else (full.names mode).gtkTheme;
 
@@ -204,6 +229,7 @@ let
       "lxqt.conf" = lxqtConf mode;
       "gtk-settings.ini" = gtkSettings mode;
       "openbox-theme" = pkgs.writeText "rot-openbox-theme-${mode}" (openboxTheme mode);
+      "qterminal.ini" = qterminalScheme mode;
     };
   };
 in
@@ -243,6 +269,7 @@ in
             [General]
             window_manager=openbox
           '';
+          "xdg/qterminal.org/qterminal.ini".source = qterminalSystem;
           "rot/theme".source = tree;
         };
 
@@ -272,6 +299,7 @@ in
             merge_ini "$dir/lxqt.conf" "$config_home/lxqt/lxqt.conf"
             merge_ini "$dir/gtk-settings.ini" "$config_home/gtk-3.0/settings.ini"
             merge_ini "$dir/gtk-settings.ini" "$config_home/gtk-4.0/settings.ini"
+            merge_ini "$dir/qterminal.ini" "$config_home/qterminal.org/qterminal.ini"
 
             # Openbox: edit the user's rc.xml; create it from the system file
             # only when the wanted theme differs from the system default.

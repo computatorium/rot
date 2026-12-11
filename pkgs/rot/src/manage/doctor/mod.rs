@@ -1,20 +1,11 @@
-//! `rot doctor [--quick] [--json]`: a health check of the configuration and
-//! the running system.
-//!
-//! Every check yields `{area, name, status, detail, hint}` with status
-//! pass, warn, fail or skip, and a hint for every warning and failure.
-//! The command never takes the Rot lock, never needs root (checks that
-//! need it are skipped with a hint) and never uses the network: the only
-//! evaluation runs `nix eval --offline --no-update-lock-file`, and `--quick`
-//! skips it. Every external program runs under coreutils' `timeout` in its
-//! own process group, so neither a hung daemon nor Ctrl-C leaves it behind.
-//! Exit status 1 when any check failed.
+//! `rot doctor`: read-only health checks, each external program under
+//! `timeout` in its own process group.
 
 use std::collections::BTreeSet;
 use std::ffi::{CStr, OsStr};
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -22,20 +13,24 @@ use anyhow::{Result, anyhow};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::common::fsutil::fs_space;
 use crate::common::process::{Cmd, Finished, describe_status};
+use crate::common::units::human_bytes;
 use crate::common::{fsutil, tools};
 
+mod foreign;
+
 use super::Ctx;
+use super::autoupdate;
 use super::build;
 use super::lockfile;
 use super::nix::{error_excerpt, eval_warnings, needs_network, strip_ansi};
 use super::palettes::{self, Appearance, CURRENT_APPEARANCE, PALETTES_JSON, Palettes};
-use super::pkg;
 use super::settings::{self, SETTINGS_FILE};
 use super::source;
 use super::system::{self, SystemState};
 use super::theme::{self, THEME_APPLY};
-use super::util::{Cancelled, fs_space, human_bytes, note, now_unix, short_rev, utc_date};
+use super::util::{Cancelled, note, now_unix, short_rev};
 
 // Areas, in output order.
 const RELEASE: &str = "release";
@@ -199,7 +194,7 @@ pub fn run(ctx: &Ctx, quick: bool, json: bool) -> Result<()> {
         check_apple_boot(&mut r, esp.as_deref());
     }
     check_session(ctx, &mut r)?;
-    check_foreign(ctx, &mut r)?;
+    foreign::check_foreign(ctx, &mut r)?;
 
     // Group by area in the fixed order (stable: checks keep their order).
     r.checks.sort_by_key(|c| {
@@ -317,17 +312,10 @@ where
     let Some(target) = tools::find(program) else {
         return Ok(Probe::Missing(format!("`{program}` is not installed")));
     };
-    let Some(timeout) = tools::find("timeout") else {
-        return Ok(Probe::Missing(
-            "`timeout` (coreutils) is not installed".to_string(),
-        ));
+    let cmd = match Cmd::path(target).args(args).timeout(secs) {
+        Ok(c) => c.own_process_group(),
+        Err(e) => return Ok(Probe::Missing(format!("{e:#}"))),
     };
-    let cmd = Cmd::path(timeout)
-        .arg("--kill-after=5")
-        .arg(secs.to_string())
-        .arg(target)
-        .args(args)
-        .own_process_group();
     ctx.check_cancel()?;
     let out = match cmd.capture(&ctx.cancel) {
         Ok(o) => o,
@@ -339,8 +327,7 @@ where
     if out.cancelled || ctx.cancel.is_cancelled() {
         return Err(Cancelled.into());
     }
-    // 124: timed out; 137: killed after the grace period.
-    if matches!(out.status.code(), Some(124 | 137)) {
+    if out.timed_out() {
         return Ok(Probe::TimedOut);
     }
     Ok(Probe::Done(out))
@@ -355,12 +342,6 @@ fn last_error(out: &Finished) -> String {
         .map(str::trim)
         .find(|l| !l.is_empty())
         .map_or_else(|| describe_status(out.status), str::to_string)
-}
-
-fn is_executable(path: &Path) -> bool {
-    fs::metadata(path)
-        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
 }
 
 // ---------------------------------------------------------------------------
@@ -436,11 +417,12 @@ fn check_platform(ctx: &Ctx, r: &mut Report) {
              /etc/nixos/flake.nix, then `rot apply`",
         ),
         Some("pc") => r.pass(PLATFORM, "hardware", format!("PC ({cpu})")),
+        Some("vm") => r.pass(PLATFORM, "hardware", format!("Virtual machine ({cpu})")),
         Some(other) => r.warn(
             PLATFORM,
             "hardware",
             format!("unknown platform `{other}`"),
-            "Rot knows the platforms pc and apple-silicon; check `platform` in /etc/nixos/flake.nix",
+            "Rot knows the platforms pc, apple-silicon and vm; check `platform` in /etc/nixos/flake.nix",
         ),
     }
 
@@ -835,12 +817,94 @@ fn check_system(
             format!("could not read the system profile: {e:#}"),
             "check /nix/var/nix/profiles",
         ),
-        Ok(state) => check_generations(r, state),
+        Ok(state) => {
+            check_generations(r, state);
+            check_updates(r, state);
+        }
     }
     check_daemon(ctx, r)?;
     check_failed_units(ctx, r, false)?;
     check_appearance(ctx, r);
+    check_fonts(ctx, r)?;
     Ok(())
+}
+
+/// The fonts of rot.appearance.fonts are installed under the family names
+/// the desktop settings use; a missing one silently falls back.
+fn check_fonts(ctx: &Ctx, r: &mut Report) -> Result<()> {
+    let Some(rel) = &ctx.release else {
+        return Ok(());
+    };
+    if rel.desktop == "console" {
+        return Ok(());
+    }
+    let Some(fonts) = Appearance::load(Path::new(CURRENT_APPEARANCE))
+        .ok()
+        .and_then(|a| a.fonts)
+    else {
+        return Ok(());
+    };
+    let out = match probe(ctx, QUERY_TIMEOUT, "fc-list", [":", "family"])? {
+        Probe::Done(out) if out.success() => out,
+        Probe::Done(out) => {
+            r.skip(SYSTEM, "fonts", out.describe_failure("fc-list"), None);
+            return Ok(());
+        }
+        Probe::Missing(why) => {
+            r.skip(SYSTEM, "fonts", why, None);
+            return Ok(());
+        }
+        Probe::TimedOut => {
+            r.skip(SYSTEM, "fonts", "fc-list did not answer", None);
+            return Ok(());
+        }
+    };
+    let installed: BTreeSet<String> = out
+        .stdout_str()
+        .lines()
+        .flat_map(|l| l.split(','))
+        .map(|f| f.trim().to_lowercase())
+        .collect();
+    let missing: Vec<String> = palettes::FONT_ROLES
+        .iter()
+        .filter_map(|role| fonts.families.get(*role).map(|f| (*role, f)))
+        .filter(|(_, family)| !installed.contains(&family.to_lowercase()))
+        .map(|(role, family)| format!("{family} ({role})"))
+        .collect();
+    let families: Vec<&str> = palettes::FONT_ROLES
+        .iter()
+        .filter_map(|role| fonts.families.get(*role).map(String::as_str))
+        .collect();
+    if missing.is_empty() {
+        r.pass(
+            SYSTEM,
+            "fonts",
+            format!("{} {}pt", families.join(", "), fonts.size),
+        );
+    } else {
+        r.warn(
+            SYSTEM,
+            "fonts",
+            format!(
+                "not installed, so a fallback is drawn: {}",
+                missing.join(", ")
+            ),
+            "a font removed from fonts.packages or a mkForce on it; `rot theme fonts` lists \
+             the catalog, `rot apply --now` installs the configured ones",
+        );
+    }
+    Ok(())
+}
+
+/// Automatic updates: failures, waits that need the user, a staged update
+/// that did not start.
+fn check_updates(r: &mut Report, state: &SystemState) {
+    for f in autoupdate::findings(state) {
+        match f.hint {
+            Some(hint) if !f.ok => r.warn(SYSTEM, f.name, f.detail, hint),
+            _ => r.pass(SYSTEM, f.name, f.detail),
+        }
+    }
 }
 
 /// The running system's palette data, its appearance and the contrast of
@@ -1288,7 +1352,7 @@ fn check_apple_boot(r: &mut Report, esp: Option<&Path>) {
             "m1n1/boot.bin",
             Status::Fail,
             "without it the Mac cannot start this installation; restore it from \
-             m1n1/boot.bin.known-good as docs/recovery.md describes, or run \
+             m1n1/boot.bin.known-good as /run/current-system/sw/share/doc/rot/recovery.md describes, or run \
              `sudo nixos-rebuild boot --install-bootloader --flake /etc/nixos`",
         ),
         (
@@ -1302,7 +1366,7 @@ fn check_apple_boot(r: &mut Report, esp: Option<&Path>) {
             "vendorfw/firmware.cpio",
             Status::Fail,
             "Wi-Fi, Bluetooth and other devices need it: in macOS run the Asahi installer and \
-             choose \"Rebuild vendor firmware package\" (docs/install-apple-silicon.md)",
+             choose \"Rebuild vendor firmware package\" (/run/current-system/sw/share/doc/rot/install-apple-silicon.md)",
         ),
     ];
     for (name, rel, missing_status, hint) in files {
@@ -1371,7 +1435,7 @@ fn check_theme(ctx: &Ctx, r: &mut Report) {
     if rel.desktop == "console" {
         return;
     }
-    if is_executable(Path::new(THEME_APPLY)) {
+    if tools::is_executable(Path::new(THEME_APPLY)) {
         r.pass(SESSION, "theme-apply", THEME_APPLY);
     } else {
         r.warn(
@@ -1478,401 +1542,4 @@ fn check_theme(ctx: &Ctx, r: &mut Report) {
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------
-// Packages from other distributions
-// ---------------------------------------------------------------------------
-
-fn check_foreign(ctx: &Ctx, r: &mut Report) -> Result<()> {
-    // Problems of rot.json itself are reported under the host configuration.
-    let host_lists = ctx
-        .flake_dir_unchecked()
-        .and_then(|d| settings::Document::load(d).ok())
-        .filter(settings::Document::exists)
-        .and_then(|doc| {
-            let packages = pkg::foreign_lists(&doc).ok()?;
-            let repos = pkg::foreign_repos(&doc).ok()?;
-            let count: usize = packages.values().map(|s| s.len()).sum::<usize>()
-                + repos.values().map(Vec::len).sum::<usize>();
-            let ids: BTreeSet<String> = packages
-                .into_iter()
-                .filter(|(_, l)| !l.is_empty())
-                .map(|(id, _)| id)
-                .chain(
-                    repos
-                        .into_iter()
-                        .filter(|(_, l)| !l.is_empty())
-                        .map(|(id, _)| id),
-                )
-                .collect();
-            Some((doc.path, ids, count))
-        });
-    let host_count = host_lists.as_ref().map_or(0, |(_, _, n)| *n);
-    const ITEM: &str = "foreign";
-
-    let distros = match pkg::load_distros() {
-        Err(e) => {
-            r.fail(
-                FOREIGN,
-                "distros.json",
-                format!("{e:#}"),
-                "run `rot apply --now`",
-            );
-            return Ok(());
-        }
-        Ok(None) => {
-            if let Some((path, _, _)) = host_lists.as_ref().filter(|_| host_count > 0) {
-                r.fail(
-                    FOREIGN,
-                    ITEM,
-                    format!(
-                        "{} lists {} but the foreign-packages group is disabled",
-                        path.display(),
-                        plural(
-                            host_count,
-                            "package or repository",
-                            "packages and repositories"
-                        )
-                    ),
-                    pkg::ENABLE_HINT,
-                );
-            }
-            return Ok(());
-        }
-        Ok(Some(d)) => d,
-    };
-
-    if let Some((path, ids, _)) = &host_lists {
-        let unknown: Vec<String> = ids
-            .iter()
-            .filter_map(|id| match distros.iter().find(|d| &d.id == id) {
-                Some(d) if d.available() => None,
-                Some(d) => Some(format!(
-                    "{id} ({})",
-                    d.unavailable.as_deref().unwrap_or_default()
-                )),
-                None => Some(format!("{id} (unknown)")),
-            })
-            .collect();
-        if unknown.is_empty() {
-            r.pass(
-                FOREIGN,
-                ITEM,
-                format!(
-                    "{}: {}",
-                    path.display(),
-                    plural(
-                        host_count,
-                        "package or repository",
-                        "packages and repositories"
-                    )
-                ),
-            );
-        } else {
-            r.fail(
-                FOREIGN,
-                ITEM,
-                format!(
-                    "{} names distributions not available on this system: {}",
-                    path.display(),
-                    unknown.join("; ")
-                ),
-                format!(
-                    "available: {}; remove the others with `rot pkg remove`, `rot pkg repo \
-                     remove` or `rot edit rot`",
-                    distros
-                        .iter()
-                        .filter(|d| d.available())
-                        .map(|d| d.id.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            );
-        }
-    }
-
-    let missing: Vec<&str> = ["podman", "distrobox", pkg::SYNC_TOOL]
-        .into_iter()
-        .filter(|t| tools::find(t).is_none())
-        .collect();
-    if missing.is_empty() {
-        r.pass(
-            FOREIGN,
-            "tools",
-            "podman, distrobox and rot-foreign-sync are installed",
-        );
-    } else {
-        r.fail(
-            FOREIGN,
-            "tools",
-            format!("not installed: {}", missing.join(", ")),
-            "run `rot apply --now` so the running system includes the group",
-        );
-    }
-
-    if tools::is_root() {
-        r.skip(
-            FOREIGN,
-            "containers",
-            "containers belong to users; skipped when run as root",
-            Some("run `rot doctor` as your user to check your containers"),
-        );
-        return Ok(());
-    }
-
-    let local_bin = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin"));
-    let on_path = local_bin.as_ref().is_some_and(|lb| {
-        std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| &d == lb))
-    });
-    if on_path {
-        r.pass(FOREIGN, "PATH", "~/.local/bin is on PATH");
-    } else {
-        r.warn(
-            FOREIGN,
-            "PATH",
-            "~/.local/bin is not on PATH, so exported commands are not found",
-            "log out and in again; if it persists, add it in your shell's configuration",
-        );
-    }
-
-    let user = pkg::current_user();
-    let declared = pkg::load_declared(Path::new(pkg::FOREIGN_DIR))?;
-    let podman_ok = !missing.contains(&"podman");
-    let mut with_repos = 0;
-    for (id, d) in &declared {
-        if d.is_empty() || !d.applies_to(user.as_deref()) {
-            continue;
-        }
-        if !d.repos.is_empty() {
-            with_repos += 1;
-        }
-        let state = match pkg::load_state(id) {
-            Ok(s) => s,
-            Err(e) => {
-                r.warn(
-                    FOREIGN,
-                    format!("{id} state"),
-                    format!("{e:#}"),
-                    format!("`rot pkg sync {id}` rewrites it"),
-                );
-                None
-            }
-        };
-        let sync_hint = format!("`rot pkg sync {id}` runs the update in the foreground");
-        match &state {
-            None => r.warn(
-                FOREIGN,
-                format!("{id} state"),
-                "not set up for you yet",
-                format!("{sync_hint}; the rot-foreign@{id} user service also does it after login"),
-            ),
-            Some(s) if s.ok == Some(false) => r.fail(
-                FOREIGN,
-                format!("{id} state"),
-                format!(
-                    "last sync failed{}: {}",
-                    s.last_sync
-                        .map(|t| format!(" on {}", utc_date(t)))
-                        .unwrap_or_default(),
-                    s.error.as_deref().unwrap_or("no error recorded")
-                ),
-                format!("{sync_hint} and shows the details"),
-            ),
-            Some(s) => {
-                // Repositories are added together with the first package.
-                let pending: Vec<String> = d
-                    .packages
-                    .iter()
-                    .filter(|p| !s.managed.contains(p))
-                    .cloned()
-                    .chain(
-                        d.repos
-                            .iter()
-                            .filter(|r| !d.packages.is_empty() && !s.repos.contains_key(&r.name))
-                            .map(|r| format!("repository {}", r.name)),
-                    )
-                    .collect();
-                if pending.is_empty() {
-                    r.pass(
-                        FOREIGN,
-                        format!("{id} state"),
-                        format!(
-                            "{} installed{}, last sync {}",
-                            plural(d.packages.len(), "package", "packages"),
-                            if s.repos.is_empty() {
-                                String::new()
-                            } else {
-                                format!(
-                                    ", {} added",
-                                    plural(s.repos.len(), "repository", "repositories")
-                                )
-                            },
-                            s.last_sync.map_or_else(|| "unknown".to_string(), utc_date)
-                        ),
-                    );
-                } else {
-                    r.warn(
-                        FOREIGN,
-                        format!("{id} state"),
-                        format!("not installed yet: {}", pending.join(", ")),
-                        sync_hint.clone(),
-                    );
-                }
-            }
-        }
-        if podman_ok {
-            check_container(ctx, r, id, state.is_some())?;
-        }
-    }
-
-    if with_repos > 0 {
-        r.skip(
-            FOREIGN,
-            "repositories",
-            "whether third-party repositories answer is checked on demand only (doctor stays \
-             offline)",
-            Some("`rot pkg repo check` fetches and verifies their keys and indexes"),
-        );
-    }
-
-    // What Rot added for distributions no longer declared, and launchers
-    // on the host that do not match the state.
-    for id in distros.iter().map(|d| d.id.as_str()) {
-        let state = pkg::load_state(id).ok().flatten();
-        if !declared.get(id).is_some_and(|d| !d.is_empty())
-            && let Some(s) = &state
-            && !(s.managed.is_empty() && s.repos.is_empty())
-        {
-            r.warn(
-                FOREIGN,
-                format!("{id} state"),
-                format!(
-                    "no longer declared, but Rot still has {} and {} added",
-                    plural(s.managed.len(), "package", "packages"),
-                    plural(s.repos.len(), "repository", "repositories")
-                ),
-                format!("`rot pkg sync {id}` removes them"),
-            );
-        }
-        check_exports(r, id, state.as_ref());
-    }
-    Ok(())
-}
-
-/// Launchers exported from `rot-<id>`: those the state lists that are
-/// gone, and those on the host that the state does not list (left over
-/// from a deleted state or container, or exported by hand).
-fn check_exports(r: &mut Report, id: &str, state: Option<&pkg::SyncState>) {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return;
-    };
-    let container = pkg::container_name(id);
-    let listed: BTreeSet<PathBuf> = state
-        .map(|s| {
-            s.exported
-                .apps
-                .iter()
-                .chain(&s.exported.bins)
-                .map(PathBuf::from)
-                .collect()
-        })
-        .unwrap_or_default();
-    let entries = |dir: &str| {
-        fs::read_dir(home.join(dir))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-    };
-    let app_prefix = format!("{container}-");
-    let marker = format!("# name: {container}");
-    let found: Vec<PathBuf> = entries(".local/share/applications")
-        .filter(|p| {
-            p.file_name()
-                .and_then(OsStr::to_str)
-                .is_some_and(|n| n.starts_with(&app_prefix) && n.ends_with(".desktop"))
-        })
-        .chain(entries(".local/bin").filter(|p| {
-            fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() < 64 * 1024)
-                && fs::read_to_string(p).is_ok_and(|t| {
-                    t.lines().any(|l| l == "# distrobox_binary") && t.lines().any(|l| l == marker)
-                })
-        }))
-        .collect();
-    let show = |paths: &[&PathBuf]| {
-        let mut s: Vec<String> = paths
-            .iter()
-            .take(3)
-            .map(|p| p.display().to_string())
-            .collect();
-        if paths.len() > 3 {
-            s.push(format!("and {} more", paths.len() - 3));
-        }
-        s.join(", ")
-    };
-    let check = format!("{id} launchers");
-    let missing: Vec<&PathBuf> = listed.iter().filter(|p| !p.exists()).collect();
-    let orphans: Vec<&PathBuf> = found.iter().filter(|p| !listed.contains(*p)).collect();
-    if !missing.is_empty() {
-        r.warn(
-            FOREIGN,
-            check.clone(),
-            format!("exported launchers are missing: {}", show(&missing)),
-            format!("`rot pkg sync {id}` exports them again"),
-        );
-    }
-    if !orphans.is_empty() {
-        r.warn(
-            FOREIGN,
-            check.clone(),
-            format!(
-                "launchers for {container} that Rot did not export: {}",
-                show(&orphans)
-            ),
-            "delete them if you no longer use them; they start programs inside the container",
-        );
-    }
-    if missing.is_empty() && orphans.is_empty() && !listed.is_empty() {
-        r.pass(
-            FOREIGN,
-            check,
-            format!(
-                "{} exported and in place",
-                plural(listed.len(), "launcher", "launchers")
-            ),
-        );
-    }
-}
-
-fn check_container(ctx: &Ctx, r: &mut Report, id: &str, synced: bool) -> Result<()> {
-    let name = pkg::container_name(id);
-    let check = format!("{id} container");
-    let hint = format!("`rot pkg sync {id}` creates it again");
-    match probe(
-        ctx,
-        QUERY_TIMEOUT,
-        "podman",
-        ["container", "exists", name.as_str()],
-    )? {
-        Probe::Done(out) => match out.status.code() {
-            Some(0) => r.pass(FOREIGN, check, format!("{name} exists")),
-            Some(1) if synced => r.fail(FOREIGN, check, format!("{name} is missing"), hint),
-            Some(1) => r.warn(FOREIGN, check, format!("{name} does not exist yet"), hint),
-            _ => r.warn(
-                FOREIGN,
-                check,
-                format!("podman could not tell: {}", last_error(&out)),
-                "check `podman info`",
-            ),
-        },
-        Probe::TimedOut => r.warn(
-            FOREIGN,
-            check,
-            format!("podman did not answer within {QUERY_TIMEOUT} s"),
-            "check `podman info`",
-        ),
-        Probe::Missing(m) => r.warn(FOREIGN, check, m, "run `rot apply --now`"),
-    }
-    Ok(())
 }

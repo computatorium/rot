@@ -7,7 +7,7 @@ use crate::common::fsutil::read_attr;
 use crate::common::process::Cmd;
 
 #[derive(Clone, Debug, Default)]
-pub struct Gpu {
+pub struct PciDevice {
     pub slot: String,
     pub vendor_id: u16,
     pub device_id: u16,
@@ -17,17 +17,33 @@ pub struct Gpu {
     pub boot_vga: bool,
 }
 
-impl Gpu {
+impl PciDevice {
     pub fn label(&self) -> String {
         let name = match (&self.vendor_name, &self.device_name) {
             (Some(v), Some(d)) => format!("{v} {d}"),
             (Some(v), None) => v.clone(),
-            _ => "display controller".to_string(),
+            _ => "PCI device".to_string(),
         };
         format!(
             "{name} [{:04x}:{:04x}] at {}",
             self.vendor_id, self.device_id, self.slot
         )
+    }
+
+    /// The NixOS/X.Org bus ID (`PCI:<bus>@<domain>:<device>:<function>`, decimal)
+    /// of a sysfs slot `dddd:bb:dd.f`.
+    pub fn bus_id(&self) -> Option<String> {
+        let (domain, rest) = self.slot.split_once(':')?;
+        let (bus, rest) = rest.split_once(':')?;
+        let (device, function) = rest.split_once('.')?;
+        let n = |s: &str| u32::from_str_radix(s, 16).ok();
+        Some(format!(
+            "PCI:{}@{}:{}:{}",
+            n(bus)?,
+            n(domain)?,
+            n(device)?,
+            n(function)?
+        ))
     }
 
     /// The marketing name lspci puts in brackets, else the device name.
@@ -164,37 +180,43 @@ fn split_quoted(line: &str) -> Vec<String> {
     out
 }
 
-pub fn gpus(cancel: &CancelToken) -> Vec<Gpu> {
+/// Display controllers (PCI base class 0x03) and network controllers
+/// (class 0x02) that no kernel driver claimed.
+pub fn pci(cancel: &CancelToken) -> (Vec<PciDevice>, Vec<PciDevice>) {
     let mut gpus = Vec::new();
+    let mut unclaimed_net = Vec::new();
     for dev in sorted_dir("/sys/bus/pci/devices") {
-        let class = read_attr(dev.join("class")).unwrap_or_default();
-        // PCI base class 0x03: display controllers.
-        if !class.trim_start_matches("0x").starts_with("03") {
-            continue;
-        }
-        let slot = dev
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        gpus.push(Gpu {
+        let class = read_attr(dev.join("class"))
+            .and_then(|c| u32::from_str_radix(c.trim_start_matches("0x"), 16).ok())
+            .unwrap_or(0);
+        let driver = link_name(&dev.join("driver"));
+        let target = match class >> 16 {
+            0x03 => &mut gpus,
+            0x02 if driver.is_none() => &mut unclaimed_net,
+            _ => continue,
+        };
+        target.push(PciDevice {
+            slot: dev
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             vendor_id: hex16(read_attr(dev.join("vendor"))).unwrap_or(0),
             device_id: hex16(read_attr(dev.join("device"))).unwrap_or(0),
-            driver: link_name(&dev.join("driver")),
             boot_vga: read_attr(dev.join("boot_vga")).as_deref() == Some("1"),
-            slot,
+            driver,
             ..Default::default()
         });
     }
-    if !gpus.is_empty() {
+    if !gpus.is_empty() || !unclaimed_net.is_empty() {
         let names = lspci_names(cancel);
-        for g in &mut gpus {
+        for g in gpus.iter_mut().chain(unclaimed_net.iter_mut()) {
             if let Some((v, d)) = names.get(&g.slot) {
                 g.vendor_name = Some(v.clone());
                 g.device_name = Some(d.clone());
             }
         }
     }
-    gpus
+    (gpus, unclaimed_net)
 }
 
 pub fn apple_gpu() -> Option<String> {
@@ -359,49 +381,87 @@ fn edid_size_mm(edid: &[u8]) -> Option<(u32, u32)> {
     (w > 0 && h > 0).then_some((w * 10, h * 10))
 }
 
-/// USB printers (interface class 07) and still-imaging devices (class 06).
-pub fn usb_imaging() -> UsbImaging {
-    let mut out = UsbImaging::default();
-    for iface in sorted_dir("/sys/bus/usb/devices") {
-        let Some(class) = read_attr(iface.join("bInterfaceClass")) else {
+/// One USB device with the classes of its interfaces.
+pub struct UsbDev {
+    pub id: String,
+    pub name: String,
+    pub classes: Vec<String>,
+}
+
+pub fn usb_devices() -> Vec<UsbDev> {
+    let mut out = Vec::new();
+    for dev in sorted_dir("/sys/bus/usb/devices") {
+        let (Some(v), Some(p)) = (
+            read_attr(dev.join("idVendor")),
+            read_attr(dev.join("idProduct")),
+        ) else {
             continue;
         };
-        let dev = iface.parent().map(Path::to_path_buf).unwrap_or_default();
-        let dev = if dev.join("idVendor").exists() {
-            dev
-        } else {
-            // Interfaces are links into their USB device's directory.
-            fs::canonicalize(&iface)
-                .ok()
-                .and_then(|p| p.parent().map(Path::to_path_buf))
-                .unwrap_or_default()
-        };
-        let product = read_attr(dev.join("product"))
-            .or_else(|| {
-                let v = read_attr(dev.join("idVendor"))?;
-                let p = read_attr(dev.join("idProduct"))?;
-                Some(format!("USB device {v}:{p}"))
+        let id = format!("{}:{}", v.to_ascii_lowercase(), p.to_ascii_lowercase());
+        let prefix = dev
+            .file_name()
+            .map(|n| format!("{}:", n.to_string_lossy()))
+            .unwrap_or_default();
+        let classes = sorted_dir(&dev.to_string_lossy())
+            .into_iter()
+            .filter(|i| {
+                i.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(&prefix))
             })
-            .unwrap_or_else(|| "USB device".into());
-        match class.as_str() {
-            "07" => {
-                if !out.printers.contains(&product) {
-                    out.printers.push(product);
-                }
-            }
-            "06" => {
-                if !out.scanners.contains(&product) {
-                    out.scanners.push(product);
-                }
-            }
-            _ => {
-                // Multifunction devices expose scanning on a vendor interface; only the name hints at it.
-                let l = product.to_ascii_lowercase();
-                if (l.contains("scan") || l.contains("mfp")) && !out.scanners.contains(&product) {
-                    out.scanners.push(product);
-                }
-            }
+            .filter_map(|i| read_attr(i.join("bInterfaceClass")))
+            .collect();
+        let name = read_attr(dev.join("product")).unwrap_or_else(|| format!("USB device {id}"));
+        out.push(UsbDev { id, name, classes });
+    }
+    out
+}
+
+/// USB printers (interface class 07) and still-imaging devices (class 06).
+pub fn usb_imaging(usb: &[UsbDev]) -> UsbImaging {
+    let mut out = UsbImaging::default();
+    for d in usb {
+        let lname = d.name.to_ascii_lowercase();
+        let list = if d.classes.iter().any(|c| c == "07") {
+            &mut out.printers
+        } else if d.classes.iter().any(|c| c == "06")
+            // Multifunction devices expose scanning on a vendor interface; only the name hints at it.
+            || lname.contains("scan")
+            || lname.contains("mfp")
+        {
+            &mut out.scanners
+        } else {
+            continue;
+        };
+        if !list.contains(&d.name) {
+            list.push(d.name.clone());
         }
     }
     out
+}
+
+/// Fingerprint readers that libfprint supports, from the ID list Rot installs at `list`.
+/// `None` when the list is not available.
+pub fn fingerprint_readers(usb: &[UsbDev], list: &Path) -> Option<Vec<String>> {
+    let supported = fs::read_to_string(list).ok()?;
+    let ids: Vec<&str> = supported.lines().map(str::trim).collect();
+    Some(
+        usb.iter()
+            .filter(|d| ids.contains(&d.id.as_str()))
+            .map(|d| format!("{} [{}]", d.name, d.id))
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PciDevice;
+
+    #[test]
+    fn bus_id_is_decimal() {
+        let d = PciDevice {
+            slot: "0000:0a:1f.3".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(d.bus_id().as_deref(), Some("PCI:10@0:31:3"));
+    }
 }

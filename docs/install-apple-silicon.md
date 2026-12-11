@@ -22,7 +22,7 @@ curl -fsSL https://<site>/install | sh
 1. **It looks, and changes nothing.** You see a short plan: the Mac, macOS,
    other systems already on the disk (left untouched), and how much room
    Rot gets. By default Rot uses free space if there is enough; otherwise
-   macOS keeps what it uses plus 60 GB (at least half the disk) and Rot
+   macOS keeps what it uses plus 60 GB (at least half its current size) and Rot
    gets the rest. Type another size for macOS, such as `300GB`, to change
    it.
 2. **You press Enter.** It downloads Rot and the Asahi Linux installer (the
@@ -83,25 +83,19 @@ redistributed) to Rot's EFI partition, and Rot loads it from there.
   folder, which the message names.
 - [recovery.md](recovery.md) covers repairing an installed Rot.
 
-## Removing Rot
+## Uninstall
 
-**A mistake here can make the Mac unbootable until it is restored from
-another Mac.** First make macOS the default (System Settings > General >
-Startup Disk). Then, in Terminal, find Rot's partitions with
-`diskutil list`: the 2.5 GB APFS container named Rot, then its EFI
-partition and its Linux partition. Never delete the first (`Apple_APFS_ISC`)
-or the last (`Apple_APFS_Recovery`) partition. With your own identifiers:
+In macOS, run the same command with `--uninstall`:
 
 ```
-diskutil apfs deleteContainer disk0sN      # Rot's 2.5 GB stub container
-diskutil eraseVolume free free disk0sN     # Rot's EFI partition
-diskutil eraseVolume free free disk0sN     # Rot's Linux partition
-diskutil apfs resizeContainer disk0s2 0    # give the space back to macOS
+curl -fsSL https://<site>/install | sh -s -- --uninstall
 ```
 
-The resize can make Terminal seem frozen for a few minutes. The
-[Asahi Linux partitioning cheatsheet](https://asahilinux.org/docs/sw/partitioning-cheatsheet/)
-explains each command and what to do if the resize fails.
+It shows what it found and what it will remove, and changes nothing until
+you type `yes`. It removes only Rot's boot stub, EFI partition and Linux
+partition, never another Asahi system, then gives the space back to macOS.
+Afterwards choose macOS in System Settings > General > Startup Disk. See
+[Removing Rot](uninstall.md) for the details and the steps by hand.
 
 ## After installing
 

@@ -9,7 +9,7 @@ tree. Operating instructions are in the other files in `docs/`.
 | Input | Revision | Why |
 |---|---|---|
 | `nixpkgs` | `dd3cfcafd3168dacca0c76edcb40f60247041ade` (nixos-26.11, "Release NixOS 26.11", 2026-12-03) | Stable release branch for a daily driver: backported security fixes, no breaking changes within the release. Supported until 2027-06-30; Rot moves to 27.05 before then. |
-| `apple-silicon` | `63771ad9cbd476931681191c1b93cd9a8a497dc0` (nix-community/nixos-apple-silicon `main`, 2026-12-07) | First line with boot-time peripheral firmware loading from the ESP (pure evaluation, no firmware in the store). `inputs.nixpkgs.follows = "nixpkgs"`. Upstream tests `main` against nixos-unstable (its own lock is unstable `c555305`); at these pins the Asahi kernel toolchain (rustc 1.99, bindgen, buildUBoot), mesa 26.3.1, m1n1 2.0.1, asahi-audio and speakersafetyd are identical on nixos-26.11, and every option its modules use exists there. Each bump is reviewed against 26.11. |
+| `apple-silicon` | `63771ad9cbd476931681191c1b93cd9a8a497dc0` (nix-community/nixos-apple-silicon `main`, 2026-12-07) | First line with boot-time peripheral firmware loading from the ESP (pure evaluation, no firmware in the store). `inputs.nixpkgs.follows = "nixpkgs"`; its unused `flake-compat` input follows `""`. Upstream tests `main` against nixos-unstable (its own lock is unstable `c555305`); at these pins the Asahi kernel toolchain (rustc 1.99, bindgen, buildUBoot), mesa 26.3.1, m1n1 2.0.1, asahi-audio and speakersafetyd are identical on nixos-26.11, and every option its modules use exists there. Each bump is reviewed against 26.11. |
 
 Package manager: `nix.package = lib.mkDefault pkgs.lixPackageSets.stable.lix`
 (Lix 2.95 at this pin), rebuild tool `config.system.build.nixos-rebuild`
@@ -22,22 +22,22 @@ Package manager: `nix.package = lib.mkDefault pkgs.lixPackageSets.stable.lix`
 
 | Path | Responsibility |
 |---|---|
-| `flake.nix` | Outputs: `lib`, `nixosModules`, `nixosConfigurations`, `packages`, `devShells`, `templates`, `formatter`. |
+| `flake.nix` | Outputs: `lib`, `nixosModules`, `nixosConfigurations`, `packages`, `checks` (the crate's build and tests), `apps`, `devShells`, `templates`, `formatter`. |
 | `lib/default.nix` | `mkSystem`, catalog projection (`catalogJson`), `sourceInfo`. |
 | `catalog.nix` | Desktops, groups, themes, machine profiles: data only. |
 | `modules/options.nix` | Every `rot.*` option, catalog defaults and assertions. |
-| `modules/base/` | Nix/Lix, networking, admin, editor, help, boot, management command, compatibility, `settings.nix` (rot.json). |
-| `modules/platforms/` | `pc.nix`, `apple-silicon.nix`. |
-| `modules/hardware/` | Machine profiles, laptop policy, NVIDIA choice. |
+| `modules/base/` | Nix/Lix, networking, admin, editor, help, boot, management command, automatic updates (`updates.nix`), compatibility, `settings.nix` (rot.json), `schema.nix` (schema and agent files). |
+| `modules/platforms/` | `pc.nix`, `apple-silicon.nix`, `vm.nix` (also the `vmVariant` of every host). |
+| `modules/hardware/` | Machine profiles, laptop policy, NVIDIA choice, safe graphics entry, touchpad defaults, fingerprint reader list. |
 | `modules/appearance/` | Shared appearance: fonts, GTK/Qt/icon/cursor defaults, console colors, Plymouth and login branding. |
 | `modules/desktops/` | One file per profile, plus `common/` shared pieces. |
 | `modules/groups/` | One file per application group. |
-| `pkgs/` | `pkgs/default.nix` (package set), `pkgs/rot/` (crate + wrappers). |
+| `pkgs/` | `pkgs/default.nix` (package set), `pkgs/rot/` (crate + wrappers). Every flake input and crate, build profiles and the rule for adding one: `docs/dependencies.md`. |
 | `assets/` | `palette.nix`, `logo/`, `icons/`, `splash/`. |
-| `themes/` | `lib.nix` (template rendering), `gtk/`, `qt/`, per-desktop templates under `themes/<desktop>/`. |
+| `themes/` | `lib.nix` (template rendering), `palettes/`, `fonts.nix` (font catalog), `toolkits.nix` (per-desktop toolkit matrix), `gtk/`, `qt/`, per-desktop templates under `themes/<desktop>/`. |
 | `hosts/` | Reference hosts `pc` and `macbook-pro-m1`. |
 | `templates/` | `host/` (installed /etc/nixos), `project-shell/`. |
-| `images/` | `installer-common.nix`, `pc-iso.nix`, `apple-iso.nix`. |
+| `images/` | `installer-common.nix`, `pc-iso.nix`, `apple-iso.nix`, `apple-silicon/` (Asahi package), `vm/` (qcow2 image and `nix run .#vm`, docs/vm.md), `firstboot.nix` (first start of preinstalled images). |
 | `release/` | `release.nix` metadata, `manifest.nix`, small scripts, `builders.nix`. |
 
 ## Options (`modules/options.nix`)
@@ -47,9 +47,10 @@ rot.release                 read-only; set by nixosModules.default from lib.sour
                             { version, flakeUrl, rev, narHash, lastModified,
                               nixpkgs = { rev, narHash, lastModified },
                               apple-silicon = { ... }, cache, stateVersion }
-rot.platform                "pc" | "apple-silicon"   (default from nixpkgs.hostPlatform:
+rot.platform                "pc" | "apple-silicon" | "vm"   (default from nixpkgs.hostPlatform:
                             aarch64 → apple-silicon, else pc; mkSystem sets it explicitly;
-                            assertion: only x86_64-linux and aarch64-linux are supported)
+                            vm on either architecture; assertion: only x86_64-linux and
+                            aarch64-linux are supported)
 rot.host.{name,flake,input,source}   source: null | the host flake source (hostSource = self)
 rot.settingsFile            null | path; default <host.source>/rot.json when that file exists
 rot.catalogJson             internal, read-only; set by nixosModules.default
@@ -60,16 +61,27 @@ rot.appearance.palette      palette id, default "rot-minimal" (themes/palettes, 
 rot.appearance.accent       "palette" | named accent | "#rrggbb", default "palette"
 rot.appearance.mode         "dark" | "light"  (system default, login and splash; must be a
                             variant of the palette)
+rot.appearance.fonts.{ui,monospace,serif,emoji}  catalog ids (themes/fonts.nix); default
+                            the desktop's own fonts, else Inter, JetBrains Mono, DejaVu Serif,
+                            Noto Color Emoji (docs/fonts.md)
+rot.appearance.fonts.size   points, 6-24; default the desktop's native size
+rot.appearance.fonts.coverage  "auto" | "basic" | "full"
 rot.boot.splash             bool, default true
+rot.boot.safeGraphics       bool, default on PCs: a nomodeset copy of the default boot entry
 rot.hardware.machine        null | catalog machine id
 rot.hardware.laptop         bool
 rot.hardware.nvidia         "none" | "open" | "proprietary"
 rot.hardware.internalDisplay  null | { name; scale; }
+rot.updates.automatic       bool, default true (modules/base/updates.nix, docs/updating.md)
+rot.updates.schedule        "daily" | "weekly"
+rot.updates.{minBattery,minFreeSpace,notify}   50 (%), 5 (GiB), true
 rot.foreign.{packages,repos,users}  see docs/foreign-packages.md
 rot.cache.{substituters,trustedPublicKeys}
 rot.packages                read-only attrset (see below)
 rot.installer.enable        internal; true only in installer images (ISO boot instead of
                             systemd-boot, no management state, console session)
+rot.installer.firstBoot     internal; preinstalled images (images/firstboot.nix): start in
+                            multi-user.target and run `rot-install --firstboot` on tty1
 rot.session.themeApply      internal; package whose main program is installed as /etc/rot/theme-apply
 ```
 
@@ -92,8 +104,9 @@ holds explicit choices only:
 }
 ```
 
-Allowed keys: `desktop`, `appearance.{theme,palette,accent,mode}`, `boot.splash`,
-`hardware.{machine,nvidia,laptop}`, `groups.<catalog id>.enable`,
+Allowed keys: `desktop`, `appearance.{theme,palette,accent,mode}`,
+`appearance.fonts.{ui,monospace,serif,emoji,size,coverage}`, `boot.splash`,
+`hardware.{machine,nvidia,laptop}`, `updates.{automatic,schedule}`, `groups.<catalog id>.enable`,
 `foreign.{packages,repos}.<distro>`, and `packages`, a list of Nixpkgs attribute
 paths (`"kdePackages.kate"`) that is not an option: `settings.nix` resolves
 each with `lib.attrByPath` on the host's `pkgs` into
@@ -174,8 +187,12 @@ themeLib.mkThemeTree look {
 Templates use `@token@` placeholders for every role (`@background@`,
 `@accent@`, ...), `@hexRole@` without `#`, `@base00@` ... `@base0F@`,
 `@ansi0@` ... `@ansi15@`, `@mode@`, `@theme@`, `@palette@`, `@accentName@`,
-`@gtkTheme@` (`Rot-Dark`), `@iconTheme@` (`Rot-Dark`) and `@kdeColors@`
-(`RotDark`). Native files are copied unchanged for both modes.
+`@gtkTheme@` (`Rot-Dark`), `@iconTheme@` (`Rot-Dark`), `@kdeColors@`
+(`RotDark`), the fonts (`@font@`, `@monoFont@`, `@fontSize@`, ...) and the
+bar and menu sizes that follow the font (`@barHeight@`, `@barHeightPx@`,
+...). Native files are copied unchanged for both modes.
+`themeLib.fontRendering rot.hardware.internalDisplay` gives the
+antialiasing and hinting every desktop writes into its own settings.
 
 ## Runtime appearance switching
 
@@ -306,6 +323,66 @@ $XDG_STATE_HOME/rot/gcroots/system-<timestamp>`; staging uses
 `sudo nixos-rebuild boot|switch --store-path <path>`. Lockfile backups go to
 `/var/lib/rot/lock-backups/` (root, last 10 kept).
 
+### Schema and agents
+
+`modules/base/schema.nix` generates, at evaluation time and from the
+evaluated option tree (`lib.optionAttrSetToDocList options.rot`), the
+catalog, the palettes and `rot.settingsKeys` (settings.nix's whitelist):
+`/etc/rot/schema.json` (every documented `rot.*` option, every rot.json
+key, desktops, groups with platforms, machines, palettes, foreign
+distributions and repository kinds) and `/etc/rot/rot.schema.json` (JSON
+Schema 2020-12 of rot.json, `"$schema": "file:///etc/rot/rot.schema.json"`).
+It installs `AGENTS.md` and `skills/rot/SKILL.md` under `/etc/rot/agents/`
+and `rot.agentSetup` as `/etc/rot/agents/setup.json`, the per-user steps
+(`json`, `link`, `append`, `run`) that the `ai-tools` and `editors` groups
+(tables in `modules/groups/programs.nix`) declare for `rot agents setup`.
+
+`rot mcp` (`src/manage/mcp*`) is a Model Context Protocol server over
+stdio, newline-delimited JSON-RPC 2.0 with serde_json, dual-era
+(`initialize` for 2024-11-05 … 2025-11-25, per-request `_meta` and
+`server/discover` for 2026-07-28). Tools parse a `rot` command line and
+run `dispatch` in process with descriptors 1 and 2 redirected to memfds,
+so they share every check, the lock and the previews of the CLI; a reader
+thread answers `ping` and turns `notifications/cancelled` into the
+cancellation token. docs/agents.md and docs/editors.md are the user
+documentation.
+
+### Updates
+
+`rot update` locks the newest Rot revision (`nix flake update <host.input>`),
+reads the new source's `release/release.nix` version and `CHANGELOG.md`
+(store path from `nix flake archive --json --dry-run`, no extra download),
+prints the versions, the Nixpkgs dates and the changelog sections newer
+than the next-boot generation's version, builds, prints a summary of `nix
+store diff-closures` against the next-boot generation, and stages. Without
+`--verbose` the context is quiet: Nix shows only its progress bar
+(`--log-format bar`) and Rot no command lines.
+
+Automatic updates (`modules/base/updates.nix`): `rot-update.timer`
+(`OnCalendar` = `rot.updates.schedule`, `RandomizedDelaySec=1h`,
+`Persistent`) starts `rot-update.service` (oneshot, root, SCHED_IDLE, idle
+I/O, `After=graphical.target`), which runs `rot update --auto`: skip while
+the lock is held, the host source differs from the next-boot generation's,
+on battery below `minBattery`, on a metered connection (NetworkManager's
+`Metered` property through `busctl`, never activating it), or with less
+than `minFreeSpace` GiB in /nix; otherwise the same update for the next
+boot only, then `Notify` on each user bus (`busctl --user` run as that
+user through `systemd-run --uid`, no login session). `/etc/rot/updates.json` and
+`<generation>/rot/updates.json` hold the settings; the outcome is
+`/var/lib/rot-update/state.json`:
+
+```json
+{ "checked": 0, "skipped": { "at": 0, "reason": "…", "attention": false },
+  "failure": { "at": 0, "count": 1, "error": "…" },
+  "staged": { "at": 0, "path": "/nix/store/…", "generation": 42,
+              "title": "Rot 0.2.0", "headline": "…" },
+  "running": { "since": 0, "pid": 0 } }
+```
+
+Failures back off 1, 2, 4, then 7 days; a successful manual `rot update`
+clears them. `rot status` (Updates section) and `rot doctor` (system area)
+read these files only.
+
 ## Installer (`rot-install`)
 
 Reads `/etc/rot/catalog.json` (the projection from `lib.catalogJson`, which
@@ -358,7 +435,7 @@ for manual installations via `nix flake init -t <rot>#host`.
   outputs = { self, rot, nixpkgs, ... }: {
     nixosConfigurations."<host>" = rot.lib.mkSystem {
       system = "x86_64-linux";            # or aarch64-linux
-      platform = "pc";                    # or apple-silicon
+      platform = "pc";                    # or apple-silicon, vm
       hostName = "<host>";
       hostSource = self;
       inherit nixpkgs;

@@ -1,6 +1,6 @@
-//! The palettes and accents of `/etc/rot/palettes.json` (written by
-//! modules/appearance from themes/palettes) and the appearance a generation
-//! was built with (`<generation>/rot/appearance.json`).
+//! The palettes, accents and fonts of `/etc/rot/palettes.json` (written by
+//! modules/appearance from themes/palettes and themes/fonts.nix) and the
+//! appearance a generation was built with (`<generation>/rot/appearance.json`).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -15,6 +15,81 @@ pub const CURRENT_APPEARANCE: &str = "/run/current-system/rot/appearance.json";
 pub struct Palettes {
     pub palettes: Vec<Entry>,
     pub accents: Vec<Accent>,
+    #[serde(default)]
+    pub fonts: Option<FontCatalog>,
+}
+
+/// The font roles of `rot.appearance.fonts`, in display order.
+pub const FONT_ROLES: [&str; 4] = ["ui", "monospace", "serif", "emoji"];
+
+/// Rot's font catalog (themes/fonts.nix).
+#[derive(Clone, Debug, Deserialize)]
+pub struct FontCatalog {
+    pub sizes: FontSizes,
+    pub families: Vec<Font>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct FontSizes {
+    pub min: u64,
+    pub max: u64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Font {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+impl FontCatalog {
+    /// The fonts of one role, sorted by id.
+    pub fn of_role(&self, role: &str) -> Vec<&Font> {
+        let mut v: Vec<&Font> = self
+            .families
+            .iter()
+            .filter(|f| f.category == role)
+            .collect();
+        v.sort_by(|a, b| a.id.cmp(&b.id));
+        v
+    }
+
+    /// Why `id` is not a font of `role`, or `None`.
+    pub fn font_problem(&self, role: &str, id: &str) -> Option<String> {
+        let ids: Vec<&str> = self.of_role(role).iter().map(|f| f.id.as_str()).collect();
+        if ids.contains(&id) {
+            return None;
+        }
+        if let Some(f) = self.families.iter().find(|f| f.id == id) {
+            return Some(format!(
+                "`{id}` is a {} font, not a {role} font; {role} fonts: {}",
+                f.category,
+                ids.join(", ")
+            ));
+        }
+        let close = suggest(ids.clone(), id);
+        Some(format!(
+            "`{id}` is not in Rot's font catalog{}; `rot theme fonts {role}` lists the {role} \
+             fonts",
+            if close.is_empty() {
+                String::new()
+            } else {
+                format!(" (close matches: {})", close.join(", "))
+            }
+        ))
+    }
+
+    /// Why `size` is not an allowed font size, or `None`.
+    pub fn size_problem(&self, size: u64) -> Option<String> {
+        (size < self.sizes.min || size > self.sizes.max).then(|| {
+            format!(
+                "the font size is a whole number of points from {} to {}, not {size}",
+                self.sizes.min, self.sizes.max
+            )
+        })
+    }
 }
 
 /// One variant (dark or light) of a palette; ids repeat across variants.
@@ -45,6 +120,35 @@ pub struct Appearance {
     pub modes: Vec<String>,
     #[serde(default)]
     pub variants: BTreeMap<String, Variant>,
+    #[serde(default)]
+    pub fonts: Option<AppearanceFonts>,
+}
+
+/// The fonts a generation was built with: catalog ids per role, the size in
+/// points, the fallback coverage and the fontconfig family per role.
+#[derive(Clone, Debug, Deserialize)]
+pub struct AppearanceFonts {
+    pub ui: String,
+    pub monospace: String,
+    pub serif: String,
+    pub emoji: String,
+    pub size: u64,
+    pub coverage: String,
+    #[serde(default)]
+    pub families: BTreeMap<String, String>,
+}
+
+impl AppearanceFonts {
+    /// The catalog id of a role (one of [`FONT_ROLES`]).
+    pub fn id(&self, role: &str) -> Option<&str> {
+        match role {
+            "ui" => Some(&self.ui),
+            "monospace" => Some(&self.monospace),
+            "serif" => Some(&self.serif),
+            "emoji" => Some(&self.emoji),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -221,6 +325,26 @@ mod tests {
         let c = contrast("#000000", "#ffffff").unwrap();
         assert!((c - 21.0).abs() < 1e-9);
         assert!(contrast("#000000", "nope").is_none());
+    }
+
+    #[test]
+    fn font_catalog() {
+        let c: FontCatalog = serde_json::from_str(
+            r#"{"defaults": {"ui": "inter", "size": 10}, "sizes": {"min": 6, "max": 24},
+                "families": [
+                  {"id": "inter", "name": "Inter", "family": "Inter", "category": "ui"},
+                  {"id": "hack", "name": "Hack", "family": "Hack", "category": "monospace"}]}"#,
+        )
+        .unwrap();
+        assert!(c.font_problem("ui", "inter").is_none());
+        assert!(
+            c.font_problem("ui", "hack")
+                .unwrap()
+                .contains("monospace font")
+        );
+        assert!(c.font_problem("ui", "intr").unwrap().contains("inter"));
+        assert!(c.size_problem(10).is_none());
+        assert!(c.size_problem(30).is_some());
     }
 
     #[test]

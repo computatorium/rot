@@ -86,7 +86,7 @@ impl BlockDev {
     pub fn short(&self) -> String {
         let mut parts = vec![
             self.path.clone(),
-            crate::install::units::human_bytes(self.size),
+            crate::common::units::human_bytes(self.size),
         ];
         if let Some(fs) = &self.fstype {
             parts.push(fs.clone());
@@ -128,7 +128,7 @@ impl Disk {
         );
         s.push_str(&format!(
             "  {}",
-            crate::install::units::human_bytes_both(d.size)
+            crate::common::units::human_bytes_both(d.size)
         ));
         if let Some(t) = &d.tran {
             s.push_str(&format!("  {t}"));

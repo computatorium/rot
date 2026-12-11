@@ -6,10 +6,14 @@
 # front of the packages' own defaults, so Rot ships partial system channel
 # files in /etc/xdg/xfce4/xfconf/xfce-perchannel-xml for the system mode:
 #
-#   xsettings  /Net/ThemeName, /Net/IconThemeName, /Gtk/FontName,
-#              /Gtk/MonospaceFontName       (published by xfsettingsd)
-#   xfwm4      /general/theme (Rot themes ship xfwm4/themerc),
-#              /general/title_font
+#   xsettings  /Net/ThemeName, /Net/IconThemeName (published by xfsettingsd)
+#   xfwm4      /general/theme (Rot themes ship xfwm4/themerc)
+#
+# and, with either theme, the fonts of rot.appearance.fonts (/Gtk/FontName,
+# /Gtk/MonospaceFontName, xfwm4 /general/title_font) and the font rendering
+# of the display (/Xft/*, themes/lib.nix fontRendering). These are system
+# defaults only, so a font chosen in Xfce's Appearance survives mode
+# switches.
 #
 # /etc/rot/theme-apply sets the same properties with xfconf-query (live in
 # xfsettingsd and xfwm4), the XApp portal's color-scheme (Xfce routes the
@@ -38,27 +42,40 @@ let
     let
       dark = mode == "dark";
       n = full.names mode;
-      p = full.palette mode;
-      size = toString p.fontSize;
     in
     if isNative then
       {
         gtkTheme = if dark then "Adwaita-dark" else "Adwaita";
         iconTheme = "Adwaita";
-        font = "Sans 10";
-        monoFont = "Monospace 10";
         wmTheme = "Default";
-        titleFont = "Sans Bold 9";
       }
     else
       {
         gtkTheme = full.checkName "GTK theme" n.gtkTheme;
         iconTheme = full.checkName "icon theme" n.iconTheme;
-        font = "${full.checkName "font" p.font} ${size}";
-        monoFont = "${full.checkName "monospace font" p.monoFont} ${size}";
         wmTheme = n.gtkTheme;
-        titleFont = "${p.font} Bold ${size}";
       };
+
+  # rot.appearance.fonts with either theme; window titles bold and one point
+  # smaller, as in Xfwm's defaults.
+  fontDefaults =
+    let
+      f = full.look.fonts;
+      ui = full.checkName "font" f.font;
+      r = full.themeLib.fontRendering cfg.hardware.internalDisplay;
+      typed =
+        channel: property: type: value:
+        full.xfconf { inherit channel property type value; };
+    in
+    [
+      (prop "xsettings" "/Gtk/FontName" "${ui} ${toString f.fontSize}")
+      (prop "xsettings" "/Gtk/MonospaceFontName" "${full.checkName "monospace font" f.monoFont} ${toString f.fontSize}")
+      (prop "xfwm4" "/general/title_font" "${ui} Bold ${toString (lib.max 6 (f.fontSize - 1))}")
+      (typed "xsettings" "/Xft/Antialias" "int" "1")
+      (typed "xsettings" "/Xft/Hinting" "int" (if r.hidpi then "0" else "1"))
+      (prop "xsettings" "/Xft/HintStyle" r.xftHintStyle)
+      (prop "xsettings" "/Xft/RGBA" "none")
+    ];
 
   settings =
     mode:
@@ -68,10 +85,7 @@ let
     [
       (prop "xsettings" "/Net/ThemeName" v.gtkTheme)
       (prop "xsettings" "/Net/IconThemeName" v.iconTheme)
-      (prop "xsettings" "/Gtk/FontName" v.font)
-      (prop "xsettings" "/Gtk/MonospaceFontName" v.monoFont)
       (prop "xfwm4" "/general/theme" v.wmTheme)
-      (prop "xfwm4" "/general/title_font" v.titleFont)
       (full.gsetting {
         schema = "org.x.apps.portal";
         path = "/org/x/apps/portal/";
@@ -157,7 +171,7 @@ in
         environment.etc = lib.mapAttrs' (
           channel: xml:
           lib.nameValuePair "xdg/xfce4/xfconf/xfce-perchannel-xml/${channel}.xml" { text = xml; }
-        ) (full.xfconfChannels (settings systemMode));
+        ) (full.xfconfChannels (settings systemMode ++ fontDefaults));
       }
     ]
   );

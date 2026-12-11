@@ -311,6 +311,10 @@ fn rot_json(i: &HostInputs<'_>) -> Result<String> {
     let hw = c.effective_hardware(i.rec, catalog, i.probe);
 
     let mut root = Map::new();
+    root.insert(
+        "$schema".to_string(),
+        json!("file:///etc/rot/rot.schema.json"),
+    );
     root.insert("desktop".to_string(), json!(desktop.id));
 
     let mut groups = Map::new();

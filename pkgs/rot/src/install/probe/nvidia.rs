@@ -1,4 +1,6 @@
-//! NVIDIA driver eligibility by PCI device ID. The ranges are approximate; an unknown ID gets no driver offer.
+//! NVIDIA driver eligibility by PCI device ID. NVIDIA assigns each GPU chip a block of
+//! device IDs (GM10x, GP10x, TU10x, GA10x, AD10x, GB20x, ...); an ID outside these blocks
+//! gets no driver offer.
 
 pub const NVIDIA_VENDOR: u16 = 0x10de;
 
@@ -41,7 +43,7 @@ const RANGES: &[(u16, u16, Family)] = &[
     (0x2300, 0x233f, Family::OpenCapable("Hopper")),
     (0x2400, 0x25ff, Family::OpenCapable("Ampere")),
     (0x2680, 0x28ff, Family::OpenCapable("Ada Lovelace")),
-    (0x2900, 0x2dff, Family::OpenOnly("Blackwell")),
+    (0x2900, 0x2fff, Family::OpenOnly("Blackwell")),
 ];
 
 pub fn family(device_id: u16) -> Option<Family> {
@@ -49,4 +51,18 @@ pub fn family(device_id: u16) -> Option<Family> {
         .iter()
         .find(|(lo, hi, _)| (*lo..=*hi).contains(&device_id))
         .map(|(_, _, f)| *f)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Family, family};
+
+    #[test]
+    fn generations() {
+        assert_eq!(family(0x1c82), Some(Family::Legacy("Pascal")));
+        assert_eq!(family(0x1f08), Some(Family::OpenCapable("Turing")));
+        assert_eq!(family(0x2684), Some(Family::OpenCapable("Ada Lovelace")));
+        assert_eq!(family(0x2b85), Some(Family::OpenOnly("Blackwell")));
+        assert_eq!(family(0x1180), None);
+    }
 }

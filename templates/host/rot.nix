@@ -3,7 +3,7 @@
 # The everyday choices live in ./rot.json and are changed with commands:
 #
 #   rot set desktop plasma          rot list desktops|themes|machines
-#   rot set theme rot-contrast      rot set mode light
+#   rot set palette rot-contrast    rot set mode light
 #   rot set splash off              rot set machine apple-j293
 #   rot set nvidia open             rot set laptop on
 #   rot group enable office         rot group list

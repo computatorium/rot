@@ -14,6 +14,15 @@
 #   org.cinnamon.desktop.background     plain colour from the palette
 #   org.x.apps.portal                   color-scheme (the XApp portal serves
 #                                       Settings for Cinnamon)
+#   org.gnome.Terminal.Legacy.Profile   GNOME Terminal's default profile
+#                                       (relocatable): ANSI colours, text,
+#                                       background, cursor and selection
+#
+# The interface font follows rot.appearance.fonts with either theme and font
+# rendering follows the display (org.cinnamon.settings-daemon.plugins.xsettings,
+# themes/lib.nix fontRendering), as system defaults only: a font chosen in
+# Cinnamon's Fonts settings survives mode switches. GNOME Terminal uses the
+# monospace font of org.gnome.desktop.interface.
 #
 # plus the shared org.gnome.desktop.interface keys. `native` keeps the Linux
 # Mint artwork defaults that the session's schema overrides provide; dark mode
@@ -47,6 +56,46 @@ let
   shellTheme = setting "org.cinnamon.theme" "/org/cinnamon/theme/";
   background = setting "org.cinnamon.desktop.background" "/org/cinnamon/desktop/background/";
   portal = setting "org.x.apps.portal" "/org/x/apps/portal/";
+  # GNOME Terminal's built-in default profile (org.gnome.Terminal.ProfilesList).
+  terminal =
+    key: value:
+    full.gsetting {
+      schema = "org.gnome.Terminal.Legacy.Profile";
+      path = "/org/gnome/terminal/legacy/profiles:/:b1dcc9dd-5262-4d8d-a863-c897e6d979b9/";
+      relocatable = true;
+      inherit key value;
+    };
+  # Only the key names are read in native mode, which has no palette.
+  terminalValues =
+    mode:
+    let
+      t = full.tokens mode;
+    in
+    {
+      use-theme-colors = false;
+      foreground-color = t.text;
+      background-color = t.background;
+      bold-color-same-as-fg = true;
+      palette = map (i: t."ansi${toString i}") (lib.range 0 15);
+      cursor-colors-set = true;
+      cursor-background-color = t.accent;
+      cursor-foreground-color = t.accentText;
+      highlight-colors-set = true;
+      highlight-background-color = t.selection;
+      highlight-foreground-color = t.selectionText;
+    };
+
+  fonts = full.look.fonts;
+  xsettings = setting "org.cinnamon.settings-daemon.plugins.xsettings" "/org/cinnamon/settings-daemon/plugins/xsettings/";
+  fontDefaults =
+    let
+      r = full.themeLib.fontRendering cfg.hardware.internalDisplay;
+    in
+    [
+      (interface "font-name" "${full.checkName "font" fonts.font} ${toString fonts.fontSize}")
+      (xsettings "antialiasing" r.antialias)
+      (xsettings "hinting" r.hinting)
+    ];
 
   # Linux Mint's dark variant of the module's default Mint-Y-Aqua.
   mintDark = "Mint-Y-Dark-Aqua";
@@ -59,30 +108,32 @@ let
       p = full.palette mode;
       shellNative = shellTheme "name" (if dark then mintDark else null);
     in
-    [ (portal "color-scheme" n.colorScheme) ]
+    [
+      (portal "color-scheme" n.colorScheme)
+    ]
     ++ (
       if isNative then
         [
           (interface "gtk-theme" (if dark then mintDark else null))
           (interface "icon-theme" null)
-          (interface "font-name" null)
           (wm "theme" (if dark then mintDark else null))
           shellNative
           (background "picture-options" null)
           (background "primary-color" null)
           (background "color-shading-type" null)
         ]
+        ++ map (k: terminal k null) (builtins.attrNames (terminalValues mode))
       else
         [
           (interface "gtk-theme" (full.checkName "GTK theme" n.gtkTheme))
           (interface "icon-theme" (full.checkName "icon theme" n.iconTheme))
-          (interface "font-name" "${full.checkName "font" p.font} ${toString p.fontSize}")
           (wm "theme" n.gtkTheme)
           shellNative
           (background "picture-options" "none")
           (background "primary-color" p.background)
           (background "color-shading-type" "solid")
         ]
+        ++ lib.mapAttrsToList terminal (terminalValues mode)
     );
 
   tree = full.mkTree {
@@ -91,7 +142,9 @@ let
     schemaPackages = with pkgs; [
       cinnamon-desktop
       cinnamon
+      cinnamon-settings-daemon
       xapp
+      gnome-terminal
     ];
   };
 
@@ -130,7 +183,7 @@ in
         };
 
         programs.dconf.profiles.user.databases = lib.mkBefore [
-          (full.dconfDatabase (settings systemMode))
+          (full.dconfDatabase (settings systemMode ++ fontDefaults))
         ];
 
         environment.etc."rot/theme".source = tree;

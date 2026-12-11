@@ -1,7 +1,8 @@
 use crate::install::catalog::{Catalog, Machine};
 use crate::install::origin::Suggested;
+use crate::install::probe::amd::{self, AMD_VENDOR};
 use crate::install::probe::nvidia::{self, Family, NVIDIA_VENDOR};
-use crate::install::probe::{InputKind, Platform, Probe};
+use crate::install::probe::{InputKind, PciDevice, Platform, Probe};
 use crate::install::settings;
 use crate::install::state::InstallState;
 use crate::install::storage;
@@ -38,12 +39,27 @@ pub struct NvidiaOffer {
     pub details: String,
 }
 
+/// PCI bus IDs for NVIDIA PRIME render offload (`hardware.nvidia.prime`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Prime {
+    /// `intelBusId` or `amdgpuBusId`.
+    pub igpu_option: &'static str,
+    pub igpu: String,
+    pub nvidia: String,
+}
+
+const INTEL_VENDOR: u16 = 0x8086;
+
 #[derive(Clone, Debug)]
 pub struct Recommendations {
     pub machine: Suggested<Option<String>>,
     pub laptop: Suggested<bool>,
     pub nvidia: NvidiaOffer,
     pub bluetooth: Suggested<bool>,
+    pub fingerprint: Suggested<bool>,
+    /// Set when an integrated GPU drives the displays next to one NVIDIA GPU;
+    /// used on laptops with an NVIDIA driver.
+    pub prime: Option<Prime>,
     pub display: Suggested<Option<(String, f64)>>,
     pub storage: storage::Suggestion,
     pub timezone: Suggested<String>,
@@ -57,6 +73,7 @@ pub struct HardwareChoices {
     pub laptop: Option<bool>,
     pub nvidia: Option<Nvidia>,
     pub bluetooth: Option<bool>,
+    pub fingerprint: Option<bool>,
     pub display_scale: Option<Option<f64>>,
 }
 
@@ -109,6 +126,9 @@ pub fn recommend(
                 m.name
             ),
         ),
+        (None, None) if platform == Some(Platform::Vm) => {
+            Suggested::default(None, "virtual machines need no machine profile")
+        }
         (None, None) => {
             if platform == Some(Platform::AppleSilicon) {
                 limitations.push(format!(
@@ -137,7 +157,9 @@ pub fn recommend(
     if let Some(p) = profile.filter(|p| p.laptop) {
         laptop_why.push(format!("{} profile", p.name));
     }
-    let laptop = if laptop_why.is_empty() {
+    let laptop = if platform == Some(Platform::Vm) {
+        Suggested::default(false, "the host manages power for a virtual machine")
+    } else if laptop_why.is_empty() {
         Suggested::default(false, "no battery, lid switch or portable chassis found")
     } else {
         Suggested::detected(true, laptop_why.join(", "))
@@ -150,6 +172,18 @@ pub fn recommend(
             true,
             format!("Bluetooth controller {}", probe.bluetooth.join(", ")),
         )
+    };
+
+    let fingerprint = match &probe.fingerprint {
+        Some(r) if !r.is_empty() => Suggested::detected(
+            true,
+            format!("supported fingerprint reader {}", r.join(", ")),
+        ),
+        Some(_) => Suggested::default(false, "no supported fingerprint reader found"),
+        None => Suggested::default(
+            false,
+            "the list of supported fingerprint readers is missing",
+        ),
     };
 
     let display = match profile.and_then(|p| p.internal_display.as_ref().map(|d| (p, d))) {
@@ -182,31 +216,78 @@ pub fn recommend(
         },
     };
 
-    let nvidia_count = probe
-        .gpus
-        .iter()
-        .filter(|g| g.vendor_id == NVIDIA_VENDOR)
-        .count();
-    if nvidia_count > 0 && probe.gpus.len() > 1 {
+    let prime = prime(probe);
+    let offload = laptop.value && prime.is_some();
+    let has_nvidia = probe.gpus.iter().any(|g| g.vendor_id == NVIDIA_VENDOR);
+    if has_nvidia && probe.gpus.len() > 1 && !offload {
         limitations.push(
-            "This computer has more than one GPU. Rot does not configure NVIDIA PRIME offloading; add hardware.nvidia.prime settings to configuration.nix if needed."
+            "This computer has more than one GPU, and Rot sets up NVIDIA PRIME render offload only on laptops whose integrated GPU drives the panel. Add hardware.nvidia.prime settings to configuration.nix if needed."
                 .to_string(),
         );
     }
     if probe.gpus.is_empty() && probe.apple_gpu.is_none() {
         limitations.push("No GPU was identified; the generic framebuffer is used.".to_string());
     }
+    for g in probe.gpus.iter().filter(|g| g.vendor_id == AMD_VENDOR) {
+        if let Some(generation) = amd::legacy_gcn(g.device_id) {
+            limitations.push(format!(
+                "{} is a {generation} GPU, which Linux drives with the older radeon driver by default. The amdgpu driver adds Vulkan and is usually faster but drops analog (VGA, DVI-I) outputs; to use it, add hardware.amdgpu.legacySupport.enable = true; to configuration.nix.",
+                g.label()
+            ));
+        }
+    }
+    for n in &probe.unclaimed_net {
+        limitations.push(format!(
+            "No driver claimed the network controller {}. It may need a driver or firmware the installer lacks; use Ethernet or USB tethering if it does not work.",
+            n.label()
+        ));
+    }
+    if let Some(v) = probe.virt.as_ref().filter(|v| v.unaccelerated()) {
+        limitations.push(format!(
+            "This virtual machine runs on {} and will be slow. Enable KVM on a Linux host, or the Hypervisor framework on macOS.",
+            v.name()
+        ));
+    }
 
     Recommendations {
-        nvidia: nvidia_offer(probe),
+        nvidia: nvidia_offer(probe, offload),
         storage: storage::suggest(probe, laptop.value, prior),
         timezone: settings::detect_timezone(),
         machine,
         laptop,
         bluetooth,
+        fingerprint,
+        prime,
         display,
         limitations,
     }
+}
+
+/// Render offload bus IDs when exactly one NVIDIA GPU sits next to an
+/// Intel or AMD GPU that the firmware used for booting (the one driving the
+/// built-in panel).
+fn prime(probe: &Probe) -> Option<Prime> {
+    let [a, b] = probe.gpus.as_slice() else {
+        return None;
+    };
+    let (nv, igpu): (&PciDevice, &PciDevice) = match (a.vendor_id, b.vendor_id) {
+        (NVIDIA_VENDOR, v) if v != NVIDIA_VENDOR => (a, b),
+        (v, NVIDIA_VENDOR) if v != NVIDIA_VENDOR => (b, a),
+        _ => return None,
+    };
+    let igpu_option = match igpu.vendor_id {
+        INTEL_VENDOR => "intelBusId",
+        AMD_VENDOR => "amdgpuBusId",
+        _ => return None,
+    };
+    if !igpu.boot_vga {
+        return None;
+    }
+    Some(Prime {
+        igpu_option,
+        igpu: igpu.bus_id()?,
+        nvidia: nv.bus_id()?,
+    })
 }
 
 pub fn scale_for(ppi: f64) -> f64 {
@@ -218,13 +299,14 @@ pub fn scale_for(ppi: f64) -> f64 {
         .unwrap_or(1.0)
 }
 
-fn nvidia_offer(probe: &Probe) -> NvidiaOffer {
+fn nvidia_offer(probe: &Probe, prime: bool) -> NvidiaOffer {
     let nv: Vec<_> = probe
         .gpus
         .iter()
         .filter(|g| g.vendor_id == NVIDIA_VENDOR)
         .collect();
-    if nv.is_empty() || probe.platform != Some(Platform::Pc) {
+    let x86 = probe.nix_system == Some("x86_64-linux");
+    if nv.is_empty() || !matches!(probe.platform, Some(Platform::Pc | Platform::Vm)) || !x86 {
         return NvidiaOffer {
             choices: vec![Nvidia::None],
             pick: Suggested::default(Nvidia::None, "no NVIDIA GPU found"),
@@ -251,11 +333,18 @@ fn nvidia_offer(probe: &Probe) -> NvidiaOffer {
             Nvidia::None,
             format!("{gpu}: the device ID is not in Rot's table, so nouveau stays"),
         )
+    } else if hybrid && prime && choices.contains(&Nvidia::Open) {
+        Suggested::detected(
+            Nvidia::Open,
+            format!(
+                "{gpu} ({family}) supports the open kernel modules; the integrated GPU drives the panel and programs run on the NVIDIA GPU with nvidia-offload"
+            ),
+        )
     } else if hybrid {
         Suggested::default(
             Nvidia::None,
             format!(
-                "{gpu} ({family}) is one of several GPUs; nouveau avoids an unconfigured PRIME setup"
+                "{gpu} ({family}) is one of several GPUs; nouveau keeps power use low and needs no PRIME setup"
             ),
         )
     } else if choices.contains(&Nvidia::Open) {
@@ -291,6 +380,8 @@ pub struct Effective {
     pub laptop: bool,
     pub nvidia: Nvidia,
     pub bluetooth: bool,
+    pub fingerprint: bool,
+    pub prime: Option<Prime>,
     pub display: Option<(String, f64)>,
 }
 
@@ -311,9 +402,15 @@ impl HardwareChoices {
                 internal_connector(catalog, machine.as_deref(), probe).map(|name| (name, scale))
             }
         };
+        let laptop = self.laptop.unwrap_or(rec.laptop.value);
         Effective {
-            laptop: self.laptop.unwrap_or(rec.laptop.value),
+            prime: rec
+                .prime
+                .clone()
+                .filter(|_| laptop && nvidia != Nvidia::None),
+            laptop,
             bluetooth: self.bluetooth.unwrap_or(rec.bluetooth.value),
+            fingerprint: self.fingerprint.unwrap_or(rec.fingerprint.value),
             machine,
             nvidia,
             display,
@@ -333,6 +430,26 @@ impl HardwareChoices {
         }
         notes
     }
+}
+
+/// rot.nix lines for the detected hardware that neither rot.json nor the
+/// display and Bluetooth settings cover.
+pub fn rot_nix_lines(hw: &Effective) -> Vec<String> {
+    let mut lines = Vec::new();
+    if hw.fingerprint {
+        lines.push("  services.fprintd.enable = true;".to_string());
+    }
+    if let Some(p) = &hw.prime {
+        lines.push(format!(
+            "  hardware.nvidia.prime.{} = \"{}\";",
+            p.igpu_option, p.igpu
+        ));
+        lines.push(format!(
+            "  hardware.nvidia.prime.nvidiaBusId = \"{}\";",
+            p.nvidia
+        ));
+    }
+    lines
 }
 
 pub fn profile_display(catalog: &Catalog, machine: Option<&str>) -> Option<(String, f64)> {
@@ -367,6 +484,12 @@ pub fn detected_lines(probe: &Probe) -> Vec<(String, String)> {
             None => format!("unsupported ({})", probe.system),
         },
     ));
+    if let Some(virt) = &probe.virt {
+        v.push((
+            "Hypervisor".to_string(),
+            format!("{} (detected: {})", virt.name(), virt.evidence),
+        ));
+    }
     v.push((
         "Boot mode".to_string(),
         if probe.uefi {
@@ -390,6 +513,15 @@ pub fn detected_lines(probe: &Probe) -> Vec<(String, String)> {
             .map(|d| format!(", driver {d}"))
             .unwrap_or_default();
         v.push(("GPU".to_string(), format!("{}{driver}", g.label())));
+    }
+    if let Some(p) = prime(probe) {
+        v.push((
+            "PRIME".to_string(),
+            format!("{} {}, NVIDIA {}", p.igpu_option, p.igpu, p.nvidia),
+        ));
+    }
+    for n in &probe.unclaimed_net {
+        v.push(("Network".to_string(), format!("{} (no driver)", n.label())));
     }
     for d in probe.connected_displays() {
         let mut s = d.connector.clone();
@@ -440,6 +572,10 @@ pub fn detected_lines(probe: &Probe) -> Vec<(String, String)> {
     }
     if !probe.bluetooth.is_empty() {
         v.push(("Bluetooth".to_string(), probe.bluetooth.join(", ")));
+    }
+    match &probe.fingerprint {
+        Some(r) if !r.is_empty() => v.push(("Fingerprint".to_string(), r.join(", "))),
+        _ => {}
     }
     for p in &probe.printers {
         v.push(("Printer".to_string(), p.clone()));

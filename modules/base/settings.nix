@@ -1,39 +1,9 @@
-# Structured host settings: rot.json.
-#
-# The host flake's rot.json holds the explicit Rot choices made in the
-# installer and with `rot set`, `rot group` and `rot pkg`. Its JSON tree
-# mirrors the `rot` option tree for a fixed set of options:
-#
-#   {
-#     "desktop": "sway",
-#     "appearance": { "theme": "rot", "palette": "rot-minimal", "accent": "palette", "mode": "dark" },
-#     "boot": { "splash": true },
-#     "hardware": { "machine": "apple-j293", "nvidia": "none", "laptop": true },
-#     "groups": { "office": { "enable": true } },
-#     "foreign": { "packages": { "arch": [ "spotify" ] }, "repos": { "ubuntu": [ "ppa:o/n" ] } },
-#     "packages": [ "ripgrep", "kdePackages.kate" ]
-#   }
-#
-# `packages` (edited by `rot install` and `rot remove`) holds Nixpkgs
-# attribute names and is added to environment.systemPackages; a name that
-# is not a package of this system's Nixpkgs fails an assertion naming it.
-#
-# Only explicit choices are stored; everything absent keeps its default.
-# Each present key becomes one ordinary definition at normal priority, so
-# rot.json and .nix files combine like any two NixOS modules: a value set
-# in both conflicts (lists such as foreign.packages.<distro> are merged).
-# Keep each choice in one place, rot.json for these keys, .nix files for
-# everything else.
-#
-# Every key has its own `lib.mkIf`, so the attribute structure of the
-# definitions below is static. Defining `config.rot` from the file's
-# contents as a whole would make the set of defined options depend on
-# rot.host.source, itself an option under `config.rot`, and evaluation
-# would recurse. Unknown keys and values of the wrong type are not applied;
-# they fail one assertion that names them, instead of a raw type error.
-#
-# rot.json is plain source read with builtins.readFile/fromJSON (no import
-# from derivation). In a Git host flake it must be tracked (`git add rot.json`).
+# rot.json: the host's explicit Rot choices (docs/architecture.md). Each
+# present key is one ordinary definition of the option of the same path
+# under `rot`, behind its own static mkIf so the definitions never depend on
+# rot.host.source (which would recurse); `packages` lists Nixpkgs attribute
+# paths for environment.systemPackages. Unknown keys and wrong values fail
+# one assertion that names them.
 {
   config,
   lib,
@@ -44,6 +14,7 @@ let
   inherit (lib) mkOption types;
 
   catalog = import ../../catalog.nix;
+  fontCatalog = import ../../themes/fonts.nix;
   cfg = config.rot;
   file = cfg.settingsFile;
 
@@ -82,6 +53,15 @@ let
       "dark"
       "light"
     ];
+    "appearance.fonts.size" = {
+      check = v: builtins.isInt v && v >= fontCatalog.sizes.min && v <= fontCatalog.sizes.max;
+      expect = "a whole number of points from ${toString fontCatalog.sizes.min} to ${toString fontCatalog.sizes.max}";
+    };
+    "appearance.fonts.coverage" = oneOf [
+      "auto"
+      "basic"
+      "full"
+    ];
     "boot.splash" = bool;
     "hardware.machine" = oneOf ([ null ] ++ builtins.attrNames catalog.machines);
     "hardware.nvidia" = oneOf [
@@ -90,6 +70,11 @@ let
       "proprietary"
     ];
     "hardware.laptop" = bool;
+    "updates.automatic" = bool;
+    "updates.schedule" = oneOf [
+      "daily"
+      "weekly"
+    ];
     "foreign.packages" = {
       check =
         v:
@@ -111,10 +96,25 @@ let
       expect = ''a list of Nixpkgs attribute names, for example [ "ripgrep", "kdePackages.kate" ]'';
     };
   }
-  // lib.mapAttrs' (id: _: lib.nameValuePair "groups.${id}.enable" bool) catalog.groups;
+  // lib.mapAttrs' (id: _: lib.nameValuePair "groups.${id}.enable" bool) catalog.groups
+  // lib.genAttrs' fontCategories (
+    c:
+    lib.nameValuePair "appearance.fonts.${c}" (
+      oneOf (builtins.attrNames (lib.filterAttrs (_: f: f.category == c) fontCatalog.fonts))
+    )
+  );
+  fontCategories = [
+    "ui"
+    "monospace"
+    "serif"
+    "emoji"
+  ];
 
   leafNames = builtins.attrNames leaves;
-  allowed = "desktop, appearance.theme, appearance.palette, appearance.accent, appearance.mode, boot.splash, hardware.machine, hardware.nvidia, hardware.laptop, groups.<id>.enable (id: ${lib.concatStringsSep ", " (builtins.attrNames catalog.groups)}), foreign.packages.<distro>, foreign.repos.<distro>, packages";
+  allowed = lib.concatStringsSep ", " (
+    lib.filter (n: !lib.hasPrefix "groups." n) leafNames
+    ++ [ "groups.<id>.enable (id: ${lib.concatStringsSep ", " (builtins.attrNames catalog.groups)})" ]
+  );
 
   pathOf = lib.splitString ".";
   present = name: lib.hasAttrByPath (pathOf name) settings;
@@ -133,7 +133,9 @@ let
         let
           name = if prefix == "" then k else "${prefix}.${k}";
         in
-        if lib.hasInfix "." k then
+        if name == "$schema" && builtins.isString v then
+          [ ]
+        else if lib.hasInfix "." k then
           [ "- ${builtins.toJSON k}: not a Rot setting; nest the keys as JSON objects" ]
         else if leaves ? ${name} then
           [ ]
@@ -179,16 +181,25 @@ in
     example = lib.literalExpression "./rot.json";
     description = ''
       Structured settings file (rot.json) with explicit Rot choices, edited
-      by `rot set`, `rot group` and `rot pkg`. Its keys mirror options under
-      `rot`: `desktop`, `appearance.theme`, `appearance.palette`,
-      `appearance.accent`, `appearance.mode`,
-      `boot.splash`, `hardware.machine`, `hardware.nvidia`,
-      `hardware.laptop`, `groups.<id>.enable` and
-      `foreign.packages.<distro>`, `foreign.repos.<distro>`. Each present key is an ordinary
-      definition of that option, so setting the same option in a .nix file
-      as well is a conflict. `packages`, written by `rot install`, lists
-      Nixpkgs attribute names added to `environment.systemPackages`.
-      `null` reads no file.
+      by `rot set`, `rot group`, `rot theme`, `rot install` and `rot pkg`.
+      Each key is the option of the same path under `rot` (the allowed keys
+      are in /etc/rot/rot.schema.json), so setting the same option in a .nix
+      file as well is a conflict; `packages` lists Nixpkgs attribute names
+      added to `environment.systemPackages`. `null` reads no file.
+    '';
+  };
+
+  options.rot.settingsKeys = mkOption {
+    type = types.attrsOf types.str;
+    default = lib.mapAttrs (_: l: l.expect) leaves;
+    readOnly = true;
+    internal = true;
+    description = ''
+      The rot.json keys this module applies (dotted option paths under
+      `rot`; `packages` is a list of Nixpkgs attribute paths, not an
+      option) and the values each accepts, for
+      /etc/rot/schema.json and /etc/rot/rot.schema.json. rot.json may also
+      hold `"$schema"`, the JSON Schema editors validate it against.
     '';
   };
 
@@ -231,12 +242,20 @@ in
         palette = setting "appearance.palette";
         accent = setting "appearance.accent";
         mode = setting "appearance.mode";
+        fonts = lib.genAttrs (fontCategories ++ [
+          "size"
+          "coverage"
+        ]) (k: setting "appearance.fonts.${k}");
       };
       boot.splash = setting "boot.splash";
       hardware = {
         machine = setting "hardware.machine";
         nvidia = setting "hardware.nvidia";
         laptop = setting "hardware.laptop";
+      };
+      updates = {
+        automatic = setting "updates.automatic";
+        schedule = setting "updates.schedule";
       };
       groups = lib.mapAttrs (id: _: { enable = setting "groups.${id}.enable"; }) catalog.groups;
       foreign.packages = setting "foreign.packages";

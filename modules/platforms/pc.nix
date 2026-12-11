@@ -4,8 +4,9 @@
 # comes from hardware-configuration.nix), systemd-boot registered in the
 # firmware boot order, and fwupd for vendor firmware updates through LVFS
 # (UEFI capsules are staged on the ESP and applied by the firmware at the
-# next restart). Special GPU drivers are an
-# explicit choice (rot.hardware.nvidia, modules/hardware/nvidia.nix).
+# next restart). bolt authorizes Thunderbolt devices. Special GPU
+# drivers are an explicit choice (rot.hardware.nvidia,
+# modules/hardware/nvidia.nix).
 # `hardware.asahi.enable` is kept off on PCs by modules/platforms/apple-silicon.nix.
 {
   config,
@@ -44,6 +45,11 @@ in
         # wants network-online.target on its own schedule, never in the boot
         # or login path.
         services.fwupd.enable = lib.mkDefault true;
+
+        # Thunderbolt device authorization (docks, eGPUs) for firmware set
+        # to user authorization. bolt is started by udev when a Thunderbolt
+        # controller exists; full desktops show it in their settings.
+        services.hardware.bolt.enable = lib.mkDefault true;
       })
     ]
   );

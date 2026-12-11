@@ -16,3 +16,4 @@ surface = @surface@
 urgent = @urgent@
 urgent-text = @urgentText@
 font = @font@:size=@fontSize@;2
+height = @barHeightPt@pt

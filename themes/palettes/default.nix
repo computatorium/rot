@@ -7,14 +7,21 @@
 #   pal.palettes.<id>.variants.{dark,light}   one entry per variant:
 #     { id; scheme; name; author; source; variant; license; colors; roles; }
 #   pal.accents.<id>                          { id; name; color; }
-#   pal.problems { theme; palette; accent; mode; }
+#   pal.fonts.<id>                            ../fonts.nix entries with `id`
+#   pal.problems { theme; palette; accent; mode; fonts ? { }; }
 #     => [ "message" ... ]; empty when the choice is valid
-#   pal.resolve { theme; palette; accent; mode; }
+#   pal.resolve { theme; palette; accent; mode; fonts ? { }; pixelScale ? 1; }
 #     => the look every theme consumer renders (throws the first problem):
 #        { theme; palette; accent; mode; native; modes; entry = mode: ...;
-#          roles = mode: { background text ... accent accentText ... };
+#          fonts = { font monoFont serifFont emojiFont fontSize ids packages };
+#          pixelScale;
+#          roles = mode: { background text ... accent accentText ... font ... };
 #          ansi = mode: [ 16 colours ]; gnomeAccent = mode: "blue" ...; }
 #   pal.json                                  /etc/rot/palettes.json
+#
+# `fonts` is rot.appearance.fonts ({ ui monospace serif emoji size }, ids
+# of ../fonts.nix; missing keys take its defaults). `pixelScale` is the
+# device-pixel factor of X11 sessions (bars sized in pixels), 1 elsewhere.
 #
 # Sources: assets/palette.nix (Rot's own palettes) and schemes.json, generated
 # from tinted-theming/schemes by update.sh (MIT, LICENSE.tinted-theming).
@@ -30,6 +37,7 @@ let
   rotData = import ../../assets/palette.nix;
   schemeData = import ./schemes.nix;
   accentData = import ./accents.nix;
+  fontData = import ../fonts.nix;
 
   modeNames = [
     "dark"
@@ -54,11 +62,20 @@ let
     "successText"
     "accent"
   ];
-  fontDefaults = {
-    font = "Inter";
-    monoFont = "JetBrains Mono";
-    fontSize = 10;
+  fontCategories = [
+    "ui"
+    "monospace"
+    "serif"
+    "emoji"
+  ];
+  fontKeys = {
+    ui = "font";
+    monospace = "monoFont";
+    serif = "serifFont";
+    emoji = "emojiFont";
   };
+  fontSizes = fontData.sizes;
+  fonts = lib.mapAttrs (id: f: f // { inherit id; }) fontData.fonts;
 
   pick = keys: attrs: lib.getAttrs (filter (k: attrs ? ${k}) keys) attrs;
 
@@ -80,7 +97,6 @@ let
           colors = pick (baseKeys ++ brightKeys) v;
           roles = pick roleKeys v;
           console = v.console or null;
-          fonts = pick (builtins.attrNames fontDefaults) v;
         }
       ) (filter (m: p ? ${m}) modeNames)
     ) rotData
@@ -92,7 +108,6 @@ let
     // {
       roles = { };
       console = null;
-      fonts = { };
     }
   ) schemeData.palettes;
 
@@ -205,8 +220,22 @@ let
     else
       null;
 
+  # rot.appearance.fonts -> family names, size and packages.
+  resolveFonts =
+    f:
+    let
+      ids = fontData.defaults // lib.filterAttrs (k: v: builtins.elem k fontCategories && v != null) f;
+      size = if f.size or null == null then fontSizes.default else f.size;
+    in
+    lib.mapAttrs' (cat: key: lib.nameValuePair key fonts.${ids.${cat}}.family) fontKeys
+    // {
+      fontSize = size;
+      inherit ids;
+      packages = lib.unique (map (cat: fonts.${ids.${cat}}.package) fontCategories);
+    };
+
   roles =
-    entry: accent:
+    entry: accent: fontRoles:
     let
       own = derived entry.colors // entry.roles;
       spec = parseAccent accent;
@@ -216,8 +245,7 @@ let
       accentText = on color;
     in
     own
-    // fontDefaults
-    // entry.fonts
+    // fontRoles
     // {
       accent = color;
       focused = color;
@@ -284,12 +312,15 @@ let
 
   variantsOf = id: filter (m: palettes.${id}.variants ? ${m}) modeNames;
 
+  fontEntries = fonts;
+
   problems =
     {
       theme,
       palette,
       accent,
       mode,
+      fonts ? { },
       ...
     }:
     let
@@ -337,8 +368,32 @@ let
                 ", or choose a ${mode} palette such as ${quoted (lib.unique (map (e: e.id) (lib.take 4 other)))}"
             }.''
           ];
+      fontProblem = lib.concatMap (
+        cat:
+        let
+          id = fonts.${cat} or null;
+          inCat = builtins.attrNames (lib.filterAttrs (_: e: e.category == cat) fontEntries);
+          close = suggest inCat id;
+        in
+        if id == null || (fontEntries ? ${id} && fontEntries.${id}.category == cat) then
+          [ ]
+        else if fontEntries ? ${id} then
+          [
+            ''rot.appearance.fonts.${cat} = "${id}" is a ${fontEntries.${id}.category} font; ${cat} fonts: ${quoted inCat}.''
+          ]
+        else
+          [
+            ''rot.appearance.fonts.${cat} = ${builtins.toJSON id} is not in Rot's font catalog${
+              if close == [ ] then "" else " (close matches: ${quoted close})"
+            }. `rot theme fonts` lists them; any other installed family can be set with fonts.fontconfig.defaultFonts.''
+          ]
+      ) fontCategories;
+      size = fonts.size or null;
+      sizeProblem = lib.optional (
+        size != null && !(builtins.isInt size && size >= fontSizes.min && size <= fontSizes.max)
+      ) "rot.appearance.fonts.size = ${builtins.toJSON size} must be a whole number of points from ${toString fontSizes.min} to ${toString fontSizes.max}.";
     in
-    paletteProblem ++ accentProblem ++ modeProblem;
+    paletteProblem ++ accentProblem ++ modeProblem ++ fontProblem ++ sizeProblem;
 
   resolve =
     appearance@{
@@ -346,11 +401,18 @@ let
       palette,
       accent,
       mode,
+      fonts ? { },
+      pixelScale ? 1,
       ...
     }:
     let
       found = problems appearance;
       native = theme == "native";
+      fontRoles = removeAttrs resolved [
+        "ids"
+        "packages"
+      ];
+      resolved = resolveFonts fonts;
       modes = if native then modeNames else variantsOf palette;
       entry =
         m:
@@ -369,8 +431,10 @@ let
           native
           modes
           entry
+          pixelScale
           ;
-        roles = m: roles (entry m) accent;
+        fonts = resolved;
+        roles = m: roles (entry m) accent fontRoles;
         ansi = m: ansiOf (entry m).colors;
         console =
           m:
@@ -383,7 +447,7 @@ let
           let
             spec = parseAccent accent;
           in
-          if spec.kind == "named" then spec.gnome else gnomeAccentOf (roles (entry m) accent).accent;
+          if spec.kind == "named" then spec.gnome else gnomeAccentOf (roles (entry m) accent { }).accent;
       };
 
   # /etc/rot/palettes.json -----------------------------------------------------
@@ -408,6 +472,24 @@ let
     }) entries;
     accents = map (a: { inherit (a) id name color; }) (builtins.attrValues accents);
     schemes = schemeData.source;
+    fonts = {
+      defaults = fontData.defaults // {
+        size = fontSizes.default;
+      };
+      sizes = {
+        inherit (fontSizes) min max;
+      };
+      families = map (f: {
+        inherit (f)
+          id
+          name
+          family
+          category
+          package
+          note
+          ;
+      }) (builtins.attrValues fonts);
+    };
   };
 in
 {
@@ -418,7 +500,10 @@ in
     resolve
     json
     modeNames
-    fontDefaults
+    fontCategories
+    fontSizes
+    fonts
+    resolveFonts
     colors
     ;
 }

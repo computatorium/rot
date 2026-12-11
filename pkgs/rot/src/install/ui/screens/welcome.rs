@@ -26,7 +26,7 @@ pub fn items(app: &App) -> Vec<Item> {
                 "Rot is installed next to the system that is running now, which stays as it is and stays in the boot menu.",
             )),
             RunMode::FirstBoot => v.push(Item::para(
-                "A few choices finish setting up this Mac. Only a user name and a password are required; everything else is filled in and can be changed.",
+                "A few choices finish setting up this computer. Only a user name and a password are required; everything else is filled in and can be changed.",
             )),
             RunMode::Live => {}
         }

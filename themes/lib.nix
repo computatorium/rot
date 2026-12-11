@@ -13,6 +13,9 @@
 #     => { gtkTheme = "Rot-Dark"; iconTheme = "Rot-Dark";
 #          cursorTheme = "Adwaita"; cursorSize = 24; kdeColors = "RotDark";
 #          qtColors = "Rot-Dark"; colorScheme = "prefer-dark"; }
+#   themeLib.sizes look           bar, menu and tray sizes that follow the font
+#   themeLib.fontRendering rot.hardware.internalDisplay
+#     => { hidpi; hinting; antialias; xftHintStyle; xsettings; }
 #   themeLib.tokens look "dark"   every @token@ value as a string
 #   themeLib.mkThemeTree look { name; templates ? { }; native ? { }; }
 #     => derivation with <mode>/<file> for every mode of the look; for a
@@ -40,7 +43,20 @@ let
 
   modes = pal.modeNames;
 
-  look = a: pal.resolve { inherit (a) theme palette accent mode; };
+  look =
+    a:
+    pal.resolve (
+      {
+        inherit (a)
+          theme
+          palette
+          accent
+          mode
+          ;
+      }
+      // lib.optionalAttrs (a ? fonts) { inherit (a) fonts; }
+      // lib.optionalAttrs (a ? pixelScale) { inherit (a) pixelScale; }
+    );
 
   checkMode =
     fn: l: mode:
@@ -93,10 +109,57 @@ let
         }
     );
 
-  # Every @token@ of a Rot look and mode as strings: the roles, `hex<Role>`
-  # without "#", the palette's base16/base24 colours (`base00` ...), the
-  # terminal colours `ansi0` ... `ansi15`, the names above, and `mode`,
-  # `theme`, `palette`, `accentName`.
+  # Sizes that follow the interface font, so bars, menus and tray icons
+  # grow with it instead of clipping: logical pixels at 96 DPI (`barHeight`,
+  # `menuHeight`, `trayIconSize`; scaled by Wayland compositors and by
+  # awesome's dpi()), device pixels for X11 programs that take plain pixels
+  # (`barHeightPx`, `trayIconSizePx`), and points (`barHeightPt`).
+  sizes =
+    l:
+    let
+      round = x: builtins.floor (x + 0.5);
+      px = l.fonts.fontSize * 4.0 / 3;
+      bar = round (px * 1.8);
+      tray = bar - 6;
+      scaled = n: round (n * l.pixelScale);
+    in
+    {
+      barHeight = bar;
+      barHeightPt = round (l.fonts.fontSize * 1.8);
+      barHeightPx = scaled bar;
+      menuHeight = round (px * 1.6);
+      trayIconSize = tray;
+      trayIconSizePx = scaled tray;
+    };
+
+  # Font rendering for rot.hardware.internalDisplay: grayscale antialiasing
+  # everywhere (no colour fringes on OLED, rotated or unknown subpixel
+  # layouts); slight hinting for crisp stems at 1x, none on HiDPI panels
+  # (scale 2 and up), where hinting only distorts the letterforms. Every
+  # desktop writes these into its own settings: fontconfig, the XSETTINGS
+  # Xft keys and the GNOME, MATE and Cinnamon rendering keys.
+  fontRendering =
+    display:
+    let
+      hidpi = display != null && display.scale >= 2;
+      hinting = if hidpi then "none" else "slight";
+    in
+    {
+      inherit hidpi hinting;
+      antialias = "grayscale";
+      xftHintStyle = "hint${hinting}";
+      xsettings = ''
+        Xft/Antialias 1
+        Xft/Hinting ${if hidpi then "0" else "1"}
+        Xft/HintStyle "hint${hinting}"
+        Xft/RGBA "none"
+      '';
+    };
+
+  # Every @token@ of a Rot look and mode as strings: the roles (with the
+  # fonts), `hex<Role>` without "#", the palette's base16/base24 colours
+  # (`base00` ...), the terminal colours `ansi0` ... `ansi15`, the names
+  # above, the sizes above, and `mode`, `theme`, `palette`, `accentName`.
   tokens =
     l: mode:
     let
@@ -114,7 +177,7 @@ let
       hexTokens = lib.mapAttrs' (k: v: lib.nameValuePair "hex${capitalize k}" (colors.bare v)) (
         lib.filterAttrs (_: colors.isColor) colorTokens
       );
-      nameTokens = lib.mapAttrs toStr (names l mode);
+      nameTokens = lib.mapAttrs toStr (names l mode // sizes l);
       metaTokens = {
         inherit mode;
         inherit (l) theme palette;
@@ -348,6 +411,8 @@ in
     look
     roles
     names
+    sizes
+    fontRendering
     tokens
     mkThemeTree
     gsettingsApply

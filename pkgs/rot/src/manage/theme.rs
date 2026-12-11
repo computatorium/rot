@@ -1,16 +1,5 @@
-//! `rot theme`: the appearance.
-//!
-//! `dark|light|toggle` switch the user's session without root, rebuild or
-//! network. The preference lives in `$XDG_CONFIG_HOME/rot/appearance.conf`
-//! (`mode=dark|light`); the desktop's own `/etc/rot/theme-apply` applies it
-//! to the running session.
-//!
-//! `list|search|show` read `/etc/rot/palettes.json` and the generation's
-//! `rot/appearance.json`; `set` edits `appearance.*` in rot.json through the
-//! same machinery as `rot set` (build, verify, stage, `--now`, `--dry-run`).
+//! `rot theme`: session mode switching and the system palette, accent and fonts.
 
-use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
@@ -22,8 +11,8 @@ use crate::common::process::Cmd;
 use crate::common::tools;
 
 use super::Ctx;
-use super::palettes::{self, Appearance, Palettes};
-use super::settings::{self, ApplyArgs};
+use super::palettes::{self, Appearance, FONT_ROLES, Palettes};
+use super::settings::{self, ApplyArgs, Key};
 use super::util::{Cancelled, note, pad, usage, warn};
 
 #[derive(Debug, Subcommand)]
@@ -66,6 +55,27 @@ pub enum ThemeCommand {
         #[command(flatten)]
         apply: ApplyArgs,
     },
+    /// List the fonts of Rot's catalog, by role
+    Fonts {
+        /// Only this role
+        #[arg(value_parser = FONT_ROLES)]
+        role: Option<String>,
+    },
+    /// Choose a font or the font size, then build and prepare the next boot
+    #[command(
+        after_help = "Roles: ui (interface), monospace, serif, emoji take an id from `rot theme \
+                      fonts`; size takes points. `rot unset font|mono-font|serif-font|emoji-font|\
+                      font-size` returns to the desktop's default. Any other installed family can \
+                      be set with fonts.fontconfig.defaultFonts in a .nix file."
+    )]
+    Font {
+        #[arg(value_parser = ["ui", "monospace", "serif", "emoji", "size"])]
+        role: String,
+        #[arg(value_name = "FONT|POINTS")]
+        value: String,
+        #[command(flatten)]
+        apply: ApplyArgs,
+    },
 }
 
 pub fn command(ctx: &Ctx, command: ThemeCommand) -> Result<()> {
@@ -82,6 +92,17 @@ pub fn command(ctx: &Ctx, command: ThemeCommand) -> Result<()> {
             mode,
             apply,
         } => set(ctx, &palette, accent.as_deref(), mode.as_deref(), apply),
+        ThemeCommand::Fonts { role } => fonts(role.as_deref()),
+        ThemeCommand::Font { role, value, apply } => {
+            let key = match role.as_str() {
+                "ui" => Key::Font,
+                "monospace" => Key::MonoFont,
+                "serif" => Key::SerifFont,
+                "emoji" => Key::EmojiFont,
+                _ => Key::FontSize,
+            };
+            settings::set(ctx, key, &value, apply)
+        }
     }
 }
 
@@ -110,6 +131,24 @@ fn show(ctx: &Ctx) -> Result<()> {
         .collect();
     out.push(format!("palette  {}: {}", a.palette, names.join(", ")));
     out.push(format!("accent   {}", a.accent));
+    if let Some(f) = &a.fonts {
+        let family = |role: &str| {
+            f.families
+                .get(role)
+                .cloned()
+                .or_else(|| f.id(role).map(str::to_string))
+                .unwrap_or_default()
+        };
+        out.push(format!(
+            "fonts    {} {}pt, {} (monospace), {} (serif), {} (emoji); coverage {}",
+            family("ui"),
+            f.size,
+            family("monospace"),
+            family("serif"),
+            family("emoji"),
+            f.coverage
+        ));
+    }
     out.push(format!(
         "modes    {}; system default {system_mode}; your session {}",
         a.modes.join(" and "),
@@ -200,6 +239,52 @@ fn list(mode: Option<&str>, terms: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn fonts(role: Option<&str>) -> Result<()> {
+    let Some(catalog) = Palettes::load()?.fonts else {
+        bail!(
+            "{} has no font catalog; `rot apply` builds a system that has one",
+            palettes::PALETTES_JSON
+        );
+    };
+    let configured = current_appearance().and_then(|a| a.fonts);
+    let mut out = Vec::new();
+    for r in FONT_ROLES.iter().filter(|r| role.is_none_or(|x| x == **r)) {
+        let fonts = catalog.of_role(r);
+        let w = fonts.iter().map(|f| f.id.len()).max().unwrap_or(0);
+        let n = fonts.iter().map(|f| f.name.len()).max().unwrap_or(0);
+        if !out.is_empty() {
+            out.push(String::new());
+        }
+        out.push(format!("{r} fonts (* = this system's):"));
+        for f in fonts {
+            let current = configured.as_ref().and_then(|c| c.id(r)) == Some(f.id.as_str());
+            out.push(
+                format!(
+                    "  {} {}  {}  {}",
+                    if current { "*" } else { " " },
+                    pad(&f.id, w),
+                    pad(&f.name, n),
+                    f.note
+                )
+                .trim_end()
+                .to_string(),
+            );
+        }
+    }
+    out.push(String::new());
+    out.push(format!(
+        "Sizes: {} to {} points{}. Choose with `rot theme font <role> <id>` or `rot theme font \
+         size <points>`.",
+        catalog.sizes.min,
+        catalog.sizes.max,
+        configured
+            .as_ref()
+            .map_or_else(String::new, |c| format!(" (this system: {})", c.size))
+    ));
+    println!("{}", out.join("\n"));
+    Ok(())
+}
+
 fn set(
     ctx: &Ctx,
     palette: &str,
@@ -258,6 +343,7 @@ fn set(
 }
 
 pub const THEME_APPLY: &str = "/etc/rot/theme-apply";
+const APPLY_TIMEOUT: u32 = 60;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -334,12 +420,6 @@ fn write_preference(path: &Path, mode: Mode) -> Result<()> {
     fsutil::atomic_write(path, text.as_bytes(), 0o644)
 }
 
-fn is_executable(path: &Path) -> bool {
-    fs::metadata(path)
-        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
-}
-
 /// Switch the session to `choice`, or toggle it.
 fn run(ctx: &Ctx, choice: Option<Mode>) -> Result<()> {
     if tools::is_root() && std::env::var_os("SUDO_USER").is_some() {
@@ -348,7 +428,7 @@ fn run(ctx: &Ctx, choice: Option<Mode>) -> Result<()> {
         ));
     }
     let apply = Path::new(THEME_APPLY);
-    if !is_executable(apply) {
+    if !tools::is_executable(apply) {
         let desktop = ctx.release.as_ref().map_or("this", |r| r.desktop.as_str());
         bail!(
             "the {desktop} desktop profile has no switchable appearance ({THEME_APPLY} is not \
@@ -389,7 +469,11 @@ fn run(ctx: &Ctx, choice: Option<Mode>) -> Result<()> {
         ));
     }
 
-    let out = Cmd::path(apply).arg(new.as_str()).capture(&ctx.cancel)?;
+    let out = Cmd::path(apply)
+        .arg(new.as_str())
+        .timeout(APPLY_TIMEOUT)?
+        .own_process_group()
+        .capture(&ctx.cancel)?;
     if out.cancelled {
         return Err(Cancelled.into());
     }
@@ -399,9 +483,13 @@ fn run(ctx: &Ctx, choice: Option<Mode>) -> Result<()> {
         }
     }
     if !out.success() {
+        let why = if out.timed_out() {
+            format!("applying the appearance took longer than {APPLY_TIMEOUT} s")
+        } else {
+            out.describe_failure("applying the appearance")
+        };
         bail!(
-            "{}\nhint: your preference is saved in {} and is used at your next login",
-            out.describe_failure("applying the appearance"),
+            "{why}\nhint: your preference is saved in {} and is used at your next login",
             conf.display()
         );
     }

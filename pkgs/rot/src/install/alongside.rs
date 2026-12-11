@@ -1,11 +1,11 @@
 //! Where Rot can go next to the systems already on a PC: free space, or space taken from
 //! the end of an unmounted NTFS or ext4 partition. Pure: reads only the probe.
 
+use crate::common::units::{GIB, MIB, human_bytes};
 use crate::install::probe::Probe;
 use crate::install::probe::inspect::{self, EspInfo, ShrinkFs};
 use crate::install::probe::storage::{self as lsb, BlockDev, Disk};
 use crate::install::storage::{MIN_ROOT, RECOMMENDED_ROOT};
-use crate::install::units::{GIB, MIB, human_bytes};
 
 pub const XBOOT_SIZE: u64 = GIB;
 pub const MIN_TOTAL: u64 = XBOOT_SIZE + MIN_ROOT;

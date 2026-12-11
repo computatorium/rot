@@ -32,7 +32,8 @@ rustPlatform.buildRustPackage {
 
   nativeBuildInputs = [ installShellFiles ];
 
-  # Upstream build checks stay enabled; the crate has no test suite of its own.
+  # The check phase runs the unit tests with the release profile, reusing the
+  # dependencies the build phase compiled.
   postInstall = ''
     mkdir -p $installer/bin
     mv $out/bin/rot-install $installer/bin/rot-install

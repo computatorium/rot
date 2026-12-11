@@ -1,35 +1,10 @@
-# rot-foreign-sync: reconcile the user's Rot-managed Distrobox container for
-# one distribution with /etc/rot/foreign/<distro>.json (packages and
-# third-party repositories). Body of a writeShellApplication (bash with
-# errexit, nounset, pipefail); see modules/groups/foreign-packages.nix and
-# docs/foreign-packages.md.
-#
-#   rot-foreign-sync [--quiet] <distro>   synchronise (run as the user)
-#   rot-foreign-sync --create <distro>    synchronise, and create and set up
-#                                         the container even when nothing is
-#                                         declared (for `rot pkg search`)
-#   rot-foreign-sync --upgrade <distro>   synchronise and upgrade everything
-#                                         in the container
-#   rot-foreign-sync --check-repos <distro>
-#                                         fetch every declared repository's
-#                                         signing key, check its fingerprint
-#                                         and that the repository answers;
-#                                         changes nothing
-#   rot-foreign-sync --clean <distro>     delete downloaded packages and
-#                                         build files in the container
-#   rot-foreign-sync --purge <distro>     delete the container, its exports
-#                                         and the state for this user
-#
-# Everything distribution-specific comes from /etc/rot/foreign/distros.json.
-# The container is `rot-<distro>`. State is
-# $XDG_STATE_HOME/rot/foreign/<distro>.json, written atomically; the verified
-# repository keys and definitions are kept in <distro>/ beside it and the
-# package managers' output of the last run in <distro>.log. Rot only removes
-# packages and repositories it added itself. --quiet is the background mode
-# of rot-foreign@<distro>.service: it returns at once when the declaration
-# is unchanged since the last run, so a login starts no container and uses
-# no network; a failed run is retried at login once six hours have passed.
-# A foreground run always reconciles fully and re-checks repository keys.
+# shellcheck shell=bash
+# rot-foreign-sync: reconcile the user's Rot-managed Distrobox container
+# rot-<distro> with /etc/rot/foreign/<distro>.json (packages and third-party
+# repositories), as described in /etc/rot/foreign/distros.json. Body of a
+# writeShellApplication (errexit, nounset, pipefail). Modes, state files and
+# the background service: docs/foreign-packages.md. Rot only removes
+# packages and repositories it added itself.
 
 export LC_ALL=C
 export DBX_CONTAINER_MANAGER=podman
@@ -53,7 +28,18 @@ create=0
 distro=
 
 usage() {
-  printf 'usage: %s [--quiet] [--create] [--upgrade] <distro>\n       %s --check-repos|--clean|--purge <distro>\n' "$prog" "$prog"
+  cat <<EOF
+usage: $prog [--quiet] [--create] [--upgrade] <distro>
+       $prog --check-repos|--clean|--purge <distro>
+
+  --quiet        background mode: return at once when the declaration is
+                 unchanged since the last good run
+  --create       create and set up the container even when nothing is declared
+  --upgrade      also upgrade everything in the container
+  --check-repos  check every declared repository's key and address; change nothing
+  --clean        delete downloaded packages and build files in the container
+  --purge        delete the container, its exports and this user's state
+EOF
 }
 
 die() {
@@ -317,7 +303,9 @@ on_exit() {
   fi
 }
 trap on_exit EXIT
-trap 'exit 143' TERM INT HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 # Sets `cid` to the container's ID, or empty when it does not exist.
 inspect_container() {

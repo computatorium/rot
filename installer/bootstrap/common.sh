@@ -1,17 +1,22 @@
 # shellcheck shell=sh
 # Shared by every platform part of the Rot bootstrap: output, the plan,
 # the one question, verified downloads and the checks made before anything
-# changes. Release values (ROT_VERSION, ROT_SITE, file names, SHA-256 values
-# and sizes) are set by the header that default.nix writes above this file.
+# changes. Release values (ROT_VERSION, ROT_SITE, file names, their URLs,
+# SHA-256 values and sizes) are set by the header that default.nix writes
+# above this file.
 
 ROT_CHANGED=0
 ROT_DRY_RUN=0
 ROT_FORCE_USB=0
 ROT_MAINTAIN=0
+ROT_UNINSTALL=0
+ROT_CLEANUP=
 ROT_WORK=
 ROT_WORK_DONE=0
 ROT_ROOT=${ROT_TEST_ROOT:-}
 
+ROT_NL='
+'
 GB=1000000000
 GIB=1073741824
 MIB=1048576
@@ -148,12 +153,40 @@ check_power() {
     p_pct=${p_state#battery }
     case $p_state in
       ac | none) return 0 ;;
-      battery\ *) [ "$p_pct" -gt 50 ] && return 0 ;;
+      battery\ [0-9]*) [ "$p_pct" -gt 50 ] && return 0 ;;
       *) return 0 ;;
     esac
     warn "The battery is at $p_pct%. Plug in the power adapter so nothing is interrupted."
     ask "Press Enter when it is plugged in, or type q to quit:"
-    [ "$ROT_ANSWER" != q ] || die "Quit before anything was downloaded."
+    [ "$ROT_ANSWER" != q ] || { say "Quit. Nothing was changed."; exit 0; }
+  done
+}
+
+# The one question before Rot is removed. When the system before Rot can
+# take the freed space (UN_CAN_GROW=1, named by UN_TO), g gives it the
+# space and k leaves it unused; either redraws the plan's space row with $1.
+un_confirm() {
+  while :; do
+    if [ "$UN_CAN_GROW" = 0 ]; then
+      un_q="Type yes to remove Rot, or q to quit:"
+    elif [ "$UN_GROW" = 1 ]; then
+      un_q="Type yes to remove Rot and grow $UN_TO, k to leave the space unused instead, or q to quit:"
+    else
+      un_q="Type yes to remove Rot, g to also give its space to $UN_TO, or q to quit:"
+    fi
+    ask "$un_q"
+    case $UN_CAN_GROW$UN_GROW$ROT_ANSWER in
+      ??yes | ??YES | ??Yes) return 0 ;;
+      ??q | ??Q) say "Quit. Nothing was changed."; exit 0 ;;
+      11k | 11K | 10g | 10G)
+        UN_GROW=$((1 - UN_GROW))
+        blank
+        $1 chosen
+        blank
+        continue
+        ;;
+    esac
+    warn "$un_q"
   done
 }
 
@@ -188,11 +221,13 @@ fetch_verified() {
       break
     fi
     if [ -t 2 ]; then f_progress=--progress-bar; else f_progress=--silent; fi
-    if curl --fail --location --proto '=https' --tlsv1.2 --show-error "$f_progress" \
+    curl --fail --location --proto '=https' --tlsv1.2 --show-error "$f_progress" \
       --retry 3 --retry-delay 2 --connect-timeout 20 \
-      --continue-at - --output "$f_part" "$f_url"; then
-      break
-    fi
+      --continue-at - --output "$f_part" "$f_url"
+    case $? in
+      0) break ;;
+      33) rm -f "$f_part" ;;
+    esac
     [ -f "$f_part" ] && [ "$(sha256_of "$f_part")" = "$f_want" ] && break
     [ "$f_try" -lt 4 ] || die "Could not download $f_url. Check the network and run the command again; it resumes where it stopped."
     f_try=$((f_try + 1))
@@ -210,6 +245,7 @@ fetch_verified() {
 
 rot_exit() {
   status=$?
+  [ -z "$ROT_CLEANUP" ] || $ROT_CLEANUP
   if [ "$status" -ne 0 ] && [ -n "$ROT_WORK" ] && [ -d "$ROT_WORK" ] && [ "$ROT_WORK_DONE" = 0 ]; then
     printf '%sDownloads are kept in %s, so running the command again resumes. Delete that folder to free the space.%s\n' "$C_DIM" "$ROT_WORK" "$C_RESET" >&2
   fi

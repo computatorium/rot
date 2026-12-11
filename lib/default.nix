@@ -1,8 +1,5 @@
-# Small library exported as `rot.lib`.
-#
-#   mkSystem      build a Rot host from ordinary NixOS modules
-#   catalogJson   serializable projection of catalog.nix for the installer
-#   release       release metadata (release/release.nix)
+# `rot.lib`: mkSystem, catalog, catalogJson (/etc/rot/catalog.json),
+# release (release/release.nix) and sourceInfo.
 {
   self,
   nixpkgs,
@@ -14,70 +11,12 @@ let
   catalog = import ../catalog.nix;
   release = import ../release/release.nix;
 
-  # Only plain data crosses into the installer image. Module paths are
-  # dropped here: `builtins.toJSON` on a path would copy the module into the
-  # store and reference it from the image.
-  projectCatalog =
-    let
-      desktop = id: d: {
-        inherit id;
-        inherit (d)
-          name
-          description
-          preset
-          display
-          session
-          login
-          platforms
-          themes
-          defaultTheme
-          provides
-          protected
-          ;
-      };
-      group = id: g: {
-        inherit id;
-        inherit (g)
-          name
-          description
-          category
-          graphical
-          platforms
-          defaults
-          hardware
-          notes
-          ;
-      };
-      theme = id: t: {
-        inherit id;
-        inherit (t)
-          name
-          description
-          kind
-          modes
-          desktops
-          ;
-      };
-      machine = id: m: {
-        inherit id;
-        inherit (m)
-          name
-          platform
-          match
-          laptop
-          internalDisplay
-          touchBar
-          notes
-          ;
-      };
-    in
-    {
-      inherit (catalog) schema categories;
-      desktops = lib.mapAttrsToList desktop catalog.desktops;
-      groups = lib.mapAttrsToList group catalog.groups;
-      themes = lib.mapAttrsToList theme catalog.themes;
-      machines = lib.mapAttrsToList machine catalog.machines;
-    };
+  projectCatalog = {
+    inherit (catalog) schema categories;
+  }
+  // lib.genAttrs [ "desktops" "groups" "themes" "machines" ] (
+    kind: lib.mapAttrsToList (id: entry: entry // { inherit id; }) catalog.${kind}
+  );
 
   # Locked identity of this Rot source. `self.rev` exists only for clean
   # Git/GitHub sources; installers built from a dirty tree omit it and the
@@ -106,13 +45,15 @@ in
 
   # Build a Rot host.
   #
-  #   system      "x86_64-linux" or "aarch64-linux"
-  #   platform    "pc" or "apple-silicon"
-  #   hostName    flake attribute name of this host (used by `rot`)
-  #   hostSource  the host flake's `self`; linked into each generation so the
-  #               exact evaluated source and lockfile stay with the closure
-  #   nixpkgs     the host's nixpkgs input (follows Rot's by default)
-  #   modules     the host's own modules (configuration.nix, hardware, rot.nix)
+  #   system         "x86_64-linux" or "aarch64-linux"
+  #   platform       "pc", "apple-silicon" or "vm"
+  #   hostName       flake attribute name of this host (used by `rot`)
+  #   hostSource     the host flake's `self`; linked into each generation so the
+  #                  exact evaluated source and lockfile stay with the closure
+  #   hostFlakePath  directory of the host flake (default /etc/nixos)
+  #   nixpkgs        the host's nixpkgs input (follows Rot's by default)
+  #   modules        the host's own modules (configuration.nix, hardware, rot.nix)
+  #   specialArgs    passed to nixpkgs.lib.nixosSystem
   mkSystem =
     {
       system,

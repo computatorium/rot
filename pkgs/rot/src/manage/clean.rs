@@ -8,16 +8,15 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use clap::Args;
 
+use crate::common::fsutil::fs_space;
 use crate::common::process::{Cmd, Elevation};
+use crate::common::units::human_bytes;
 use crate::common::{fsutil, tools};
 
 use super::Ctx;
 use super::build;
 use super::system::{self, Generation, SystemState};
-use super::util::{
-    Cancelled, fs_space, human_bytes, note, now_unix, run_attached, take_lock, usage, utc_date,
-    warn,
-};
+use super::util::{Cancelled, note, now_unix, run_attached, take_lock, usage, utc_date, warn};
 
 const SUDO: Elevation = Elevation::Sudo { interactive: true };
 const DEFAULT_DAYS: u32 = 30;

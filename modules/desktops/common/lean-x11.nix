@@ -87,7 +87,7 @@ let
   themeLib = import ../../../themes/lib.nix { inherit lib pkgs; };
   session = import ./session-lib.nix { inherit config lib pkgs; };
   inherit (cfg.appearance) mode;
-  look = themeLib.look cfg.appearance;
+  look = themeLib.look (cfg.appearance // { pixelScale = scale; });
   nativeLook = themeLib.look (cfg.appearance // { theme = "native"; });
   # What rot-gsettings-apply last applied, so a palette, accent or theme
   # change after a rebuild is applied again at the next login.
@@ -104,7 +104,9 @@ let
   display = cfg.hardware.internalDisplay;
   scale = if display == null then 1 else display.scale;
   windowScale = lib.max 1 (builtins.floor scale);
-  dpiSettings = optionalString (display != null) ''
+  # Font rendering (themes/lib.nix fontRendering) and, with a known panel,
+  # its DPI and GTK window scale.
+  dpiSettings = (themeLib.fontRendering display).xsettings + optionalString (display != null) ''
     Xft/DPI ${toString (round (96 * scale * 1024))}
     Gdk/WindowScalingFactor ${toString windowScale}
     Gdk/UnscaledDPI ${toString (round (96.0 * scale / windowScale * 1024))}
@@ -121,6 +123,7 @@ let
       Net/IconThemeName "${n.iconTheme}"
       Gtk/CursorThemeName "${n.cursorTheme}"
       Gtk/CursorThemeSize ${toString n.cursorSize}
+      Gtk/FontName "${look.fonts.font} ${toString look.fonts.fontSize}"
     ''
     + dpiSettings;
 

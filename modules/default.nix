@@ -11,14 +11,20 @@
     ./base/core.nix
     ./base/boot.nix
     ./base/management.nix
+    ./base/updates.nix
     ./base/compat.nix
+    ./base/schema.nix
 
     ./platforms/pc.nix
     ./platforms/apple-silicon.nix
+    ./platforms/vm.nix
 
     ./hardware/machines.nix
     ./hardware/laptop.nix
     ./hardware/nvidia.nix
+    ./hardware/graphics.nix
+    ./hardware/input.nix
+    ./hardware/fingerprint.nix
 
     ./appearance/default.nix
     ./appearance/boot.nix
@@ -51,6 +57,8 @@
     ./groups/desktop-tools.nix
     ./groups/print-scan.nix
     ./groups/development.nix
+    ./groups/editors.nix
+    ./groups/ai-tools.nix
     ./groups/containers.nix
     ./groups/virtual-machines.nix
     ./groups/gaming.nix

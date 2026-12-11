@@ -2,15 +2,14 @@
 //! how far NTFS and ext4 file systems can shrink, and what is on the EFI system partitions.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::CString;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
 use crate::common::cancel::CancelToken;
+use crate::common::fsutil::fs_space;
 use crate::common::process::{Cmd, Elevation};
 use crate::install::log::{WORK_DIR, private_dir};
 use crate::install::probe::storage::{BlockDev, Disk, GPT_ESP, Storage};
@@ -33,6 +32,13 @@ impl ShrinkFs {
             "ntfs" => Some(ShrinkFs::Ntfs),
             "ext4" => Some(ShrinkFs::Ext4),
             _ => None,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            ShrinkFs::Ntfs => "ntfs",
+            ShrinkFs::Ext4 => "ext4",
         }
     }
 
@@ -369,19 +375,8 @@ fn title(dir: &str) -> String {
 }
 
 pub fn read_esp(root: &Path) -> Result<EspInfo> {
-    let c = CString::new(root.as_os_str().as_bytes()).context("mount point path")?;
-    // SAFETY: statvfs writes into the zeroed struct; the path is a valid C string.
-    let free = unsafe {
-        let mut s: libc::statvfs = std::mem::zeroed();
-        if libc::statvfs(c.as_ptr(), &mut s) != 0 {
-            bail!(
-                "reading the free space of {}: {}",
-                root.display(),
-                std::io::Error::last_os_error()
-            );
-        }
-        s.f_bavail as u64 * s.f_frsize as u64
-    };
+    let (free, _) =
+        fs_space(root).with_context(|| format!("reading the free space of {}", root.display()))?;
     if fs::read_dir(root).is_err() {
         bail!("{} cannot be read", root.display());
     }

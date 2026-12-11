@@ -66,14 +66,12 @@ in
   config = lib.mkMerge [
     {
       environment.systemPackages = [ cfg.packages.rot ];
+      environment.etc."rot/catalog.json".source = pkgs.writeText "rot-catalog.json" cfg.catalogJson;
     }
 
     (lib.mkIf (!cfg.installer.enable) {
-      # Installer images install their own copy of the catalog
-      # (images/installer-common.nix).
       environment.etc = {
         "rot/release.json".source = releaseJson;
-        "rot/catalog.json".source = pkgs.writeText "rot-catalog.json" cfg.catalogJson;
       }
       // lib.optionalAttrs (cfg.session.themeApply != null) {
         "rot/theme-apply".source = lib.getExe cfg.session.themeApply;

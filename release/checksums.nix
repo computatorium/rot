@@ -5,7 +5,8 @@
 #
 # Every regular file at the top level of the given directories is listed
 # (links are followed); file names must be unique across them. Each file is
-# served as <siteUrl>/<file name>. Values are computed from the built files,
+# a release download under its own name: a GitHub release asset, and on the
+# website when uploaded there. Values are computed from the built files,
 # never written by hand.
 {
   lib,

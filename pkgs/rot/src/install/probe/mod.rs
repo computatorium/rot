@@ -1,3 +1,4 @@
+pub mod amd;
 pub mod devices;
 pub mod inspect;
 pub mod nvidia;
@@ -5,12 +6,16 @@ pub mod storage;
 pub mod system;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use crate::common::cancel::CancelToken;
 
-pub use devices::{DisplayOut, Gpu, InputDev, InputKind, NetDev};
+pub use devices::{DisplayOut, InputDev, InputKind, NetDev, PciDevice};
 pub use storage::{BlockDev, Disk, Storage};
-pub use system::{CpuInfo, MachineInfo, Platform};
+pub use system::{CpuInfo, MachineInfo, Platform, Virt};
+
+/// USB IDs of the fingerprint readers libfprint supports (modules/hardware/fingerprint.nix).
+const FINGERPRINT_READERS: &str = "/etc/rot/fingerprint-readers";
 
 /// Where the installer runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -30,10 +35,12 @@ pub struct Probe {
     pub system: String,
     pub nix_system: Option<&'static str>,
     pub platform: Option<Platform>,
+    pub virt: Option<Virt>,
     pub uefi: bool,
     pub machine: MachineInfo,
     pub cpu: CpuInfo,
-    pub gpus: Vec<Gpu>,
+    pub gpus: Vec<PciDevice>,
+    pub unclaimed_net: Vec<PciDevice>,
     pub apple_gpu: Option<String>,
     pub storage: Storage,
     pub net: Vec<NetDev>,
@@ -44,6 +51,8 @@ pub struct Probe {
     pub displays: Vec<DisplayOut>,
     pub printers: Vec<String>,
     pub scanners: Vec<String>,
+    /// Supported fingerprint readers; `None` when the list of supported readers is missing.
+    pub fingerprint: Option<Vec<String>>,
     pub kvm: bool,
     pub asahi_esp: Option<String>,
     pub inspect: inspect::Inspection,
@@ -54,7 +63,8 @@ impl Probe {
     pub fn run(cancel: &CancelToken, run_mode: RunMode) -> Probe {
         let (system, nix_system) = system::system_string();
         let machine = system::machine_info();
-        let platform = system::platform(nix_system, &machine);
+        let virt = system::virtualization(cancel);
+        let platform = system::platform(nix_system, &machine, virt.as_ref());
         let cpu = system::cpu_info(&machine);
         let mut problems = Vec::new();
 
@@ -65,7 +75,9 @@ impl Probe {
                 Storage::default()
             }
         };
-        let usb = devices::usb_imaging();
+        let usb = devices::usb_devices();
+        let imaging = devices::usb_imaging(&usb);
+        let (gpus, unclaimed_net) = devices::pci(cancel);
         let inputs = devices::inputs();
         let lid = devices::acpi_lid() || inputs.iter().any(|i| i.kind == InputKind::LidSwitch);
         let apple = platform == Some(Platform::AppleSilicon);
@@ -78,15 +90,17 @@ impl Probe {
         Probe {
             run_mode,
             uefi: system::uefi_booted(),
-            gpus: devices::gpus(cancel),
+            gpus,
+            unclaimed_net,
             apple_gpu: if apple { devices::apple_gpu() } else { None },
             net: devices::network(),
             batteries: devices::batteries(),
             bluetooth: devices::bluetooth(),
             displays: devices::displays(),
-            printers: usb.printers,
-            scanners: usb.scanners,
-            kvm: system::kvm_available() || cpu.virt_flag.is_some(),
+            printers: imaging.printers,
+            scanners: imaging.scanners,
+            fingerprint: devices::fingerprint_readers(&usb, Path::new(FINGERPRINT_READERS)),
+            kvm: system::kvm_available() || (virt.is_none() && cpu.virt_flag.is_some()),
             asahi_esp: if apple {
                 system::asahi_esp_partuuid()
             } else {
@@ -99,6 +113,7 @@ impl Probe {
             system,
             nix_system,
             platform,
+            virt,
             machine,
             cpu,
             problems,
@@ -144,13 +159,17 @@ impl Probe {
     pub fn blocking_problem(&self) -> Option<String> {
         if self.nix_system.is_none() {
             return Some(format!(
-                "This computer's architecture ({}) is not supported. Rot supports x86-64 UEFI PCs and Apple Silicon Macs.",
+                "This computer's architecture ({}) is not supported. Rot supports x86-64 UEFI PCs, Apple Silicon Macs and x86-64 or ARM64 virtual machines.",
                 self.system
             ));
         }
         match self.platform {
             None => Some(
-                "This ARM64 machine is not an Apple Silicon Mac. Rot supports ARM64 only on Apple Silicon through the Asahi boot chain."
+                "This ARM64 machine is neither an Apple Silicon Mac nor a virtual machine. Rot supports ARM64 on Apple Silicon through the Asahi boot chain and in virtual machines."
+                    .to_string(),
+            ),
+            Some(Platform::Vm) if !self.uefi => Some(
+                "This virtual machine was started with BIOS firmware. Rot installs only on UEFI: switch the virtual machine's firmware to UEFI (virt-manager: Overview, Firmware, UEFI before the first start; VirtualBox: System, Enable EFI; UTM and GNOME Boxes use UEFI for new machines), then start the installer again."
                     .to_string(),
             ),
             Some(Platform::Pc) if !self.uefi => Some(

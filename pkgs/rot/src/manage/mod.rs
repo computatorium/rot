@@ -4,12 +4,14 @@
 //! `/run/lock/rot.lock` and elevate only the steps that need root, through
 //! `sudo` in the foreground so Ctrl-C reaches them.
 
+mod autoupdate;
 mod build;
 mod clean;
 mod doctor;
 mod edit;
 mod generations;
 mod lockfile;
+mod mcp;
 mod nix;
 mod packages;
 mod palettes;
@@ -90,10 +92,13 @@ enum Command {
     },
 
     /// Update Rot and Nixpkgs, build, and make the result the next-boot default
-    Update {
-        #[command(flatten)]
-        stage: StageArgs,
-    },
+    #[command(
+        after_help = "Shows the new Rot version, the Nixpkgs date, what the changelog says \
+                      since the installed version and the package changes. Automatic updates \
+                      (`rot set updates on|off`, /run/current-system/sw/share/doc/rot/updating.md) do the same in the \
+                      background and only ever prepare the next boot."
+    )]
+    Update(update::UpdateArgs),
 
     /// Build your edits of /etc/nixos and make them the next-boot default
     Apply {
@@ -121,12 +126,15 @@ enum Command {
     )]
     Clean(clean::CleanArgs),
 
-    /// Change a setting: desktop, theme, palette, accent, mode, splash, machine, nvidia or laptop
+    /// Change a setting: desktop, theme, mode, updates, … (`rot get` lists them all)
     #[command(
         after_help = "Values: desktop and theme take ids from `rot list desktops|themes`, \
                       palette an id from `rot theme list`, accent palette, a named accent or \
-                      #rrggbb, mode dark|light, splash and laptop on|off, machine an id from `rot list \
-                      machines`, nvidia none|open|proprietary.\n\n`rot set mode` changes the \
+                      #rrggbb, mode dark|light, font, mono-font, serif-font and emoji-font an id \
+                      from `rot theme fonts`, font-size points, font-coverage auto|basic|full, \
+                      splash and laptop on|off, machine an id from `rot list \
+                      machines`, nvidia none|open|proprietary, updates on|off, update-schedule \
+                      daily|weekly.\n\n`rot set mode` changes the \
                       system default (new sessions, login screen, boot splash); `rot theme` \
                       switches only your own session, at once."
     )]
@@ -165,7 +173,7 @@ enum Command {
         what: settings::ListWhat,
     },
 
-    /// Appearance: switch your session's mode at once, or choose palette and accent
+    /// Appearance: switch your session's mode at once, or choose palette, accent and fonts
     Theme {
         #[command(subcommand)]
         command: theme::ThemeCommand,
@@ -211,6 +219,25 @@ enum Command {
         json: bool,
     },
 
+    /// Show how to remove Rot from this computer
+    Uninstall,
+
+    /// Serve the Model Context Protocol on standard input and output, for AI agents
+    #[command(
+        after_help = "AI coding agents start this themselves: configure the command \
+                      `/run/current-system/sw/bin/rot mcp` (stdio transport) in the agent, or \
+                      run `rot agents setup`. Changes are previewed unless the agent asks to \
+                      write or apply; /etc/rot/agents/AGENTS.md and /run/current-system/sw/share/doc/rot/agents.md describe the \
+                      tools."
+    )]
+    Mcp,
+
+    /// Set up the AI coding agents and editors of the ai-tools and editors groups
+    Agents {
+        #[command(subcommand)]
+        command: mcp::AgentsCommand,
+    },
+
     /// Print a shell completion script
     Completions {
         #[arg(value_enum)]
@@ -237,6 +264,7 @@ impl From<CompletionShell> for Shell {
 
 /// Everything a subcommand needs: release metadata, the host flake and the
 /// cancellation token.
+#[derive(Clone)]
 pub struct Ctx {
     pub release: Option<ReleaseInfo>,
     release_error: Option<String>,
@@ -245,6 +273,9 @@ pub struct Ctx {
     /// Host flake input that follows the Rot release.
     pub input: String,
     pub cancel: CancelToken,
+    /// Only Rot's own progress lines and Nix's progress bar, not every
+    /// command line and build log.
+    pub quiet: bool,
 }
 
 impl Ctx {
@@ -273,6 +304,7 @@ impl Ctx {
             host,
             input,
             cancel,
+            quiet: false,
         })
     }
 
@@ -332,12 +364,15 @@ impl Ctx {
     /// that must run even after the user interrupted the operation.
     pub fn uncancellable(&self) -> Ctx {
         Ctx {
-            release: self.release.clone(),
-            release_error: self.release_error.clone(),
-            flake_dir: self.flake_dir.clone(),
-            host: self.host.clone(),
-            input: self.input.clone(),
             cancel: CancelToken::new(),
+            ..self.clone()
+        }
+    }
+
+    pub fn with_quiet(&self, quiet: bool) -> Ctx {
+        Ctx {
+            quiet,
+            ..self.clone()
         }
     }
 
@@ -419,12 +454,23 @@ fn dispatch(ctx: &Ctx, command: Option<Command>) -> Result<()> {
             Ok(())
         }
         Command::Apply { stage } => update::apply(ctx, stage),
-        Command::Update { stage } => update::update(ctx, stage),
+        Command::Update(args) => update::update(ctx, args),
         Command::Generations => generations::list(ctx),
         Command::Rollback { generation, stage } => generations::rollback(ctx, generation, stage),
         Command::Theme { command } => theme::command(ctx, command),
         Command::Pkg { command } => pkg::run(ctx, command),
         Command::Doctor { quick, json } => doctor::run(ctx, quick, json),
+        Command::Mcp => mcp::serve(ctx),
+        Command::Agents { command } => mcp::agents(ctx, command),
+        Command::Uninstall => {
+            println!(
+                "Rot cannot remove itself while it runs: start macOS (on a Mac) or the other \
+                 system or a Linux live USB (on a PC), and run Rot's install command there with \
+                 `sh -s -- --uninstall` in place of `sh`. Details: \
+                 /run/current-system/sw/share/doc/rot/uninstall.md"
+            );
+            Ok(())
+        }
         Command::Completions { .. } => Ok(()),
     }
 }

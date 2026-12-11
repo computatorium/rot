@@ -26,6 +26,17 @@
 # (Breeze GTK recoloured from the active colour scheme), so no GTK settings
 # are written here.
 #
+# Fonts: /etc/xdg/kdeglobals sets the interface, fixed, toolbar, menu,
+# window-title and smallest readable fonts from rot.appearance.fonts with
+# either theme (the Look-and-Feel packages set none, so these hold), and the
+# Xft rendering that Plasma hands to XWayland applications from the display
+# (themes/lib.nix fontRendering); Qt reads fontconfig.
+#
+# Konsole: rot-qt-colors ships the Rot Dark and Rot Light profiles (palette
+# colours, accent cursor; the font is the kdeglobals fixed font), and
+# /etc/xdg/konsolerc makes them the default and syncs them with Plasma's
+# light/dark switching. `native` keeps Konsole's built-in Breeze profile.
+#
 # /etc/rot/theme-apply runs plasma-apply-lookandfeel for the mode's package.
 {
   config,
@@ -59,6 +70,13 @@ let
       "org.rot.${modeOf mode}.desktop";
 
   wallpaperId = "Rot";
+
+  inherit (full.look) fonts;
+  # QFont::toString in Qt 5 form, which Qt 6 reads as well.
+  qtFont =
+    family: size: "${full.checkName "font" family},${toString size},-1,5,50,0,0,0,0,0";
+  uiFont = qtFont fonts.font fonts.fontSize;
+  rendering = full.themeLib.fontRendering cfg.hardware.internalDisplay;
 
   lookAndFeelMetadata =
     mode:
@@ -186,6 +204,19 @@ in
           LookAndFeelPackage=${lookAndFeelId systemMode}
           DefaultLightLookAndFeel=${lookAndFeelId "light"}
           DefaultDarkLookAndFeel=${lookAndFeelId "dark"}
+
+          [General]
+          font=${uiFont}
+          fixed=${qtFont fonts.monoFont fonts.fontSize}
+          menuFont=${uiFont}
+          toolBarFont=${uiFont}
+          smallestReadableFont=${qtFont fonts.font (lib.max 6 (fonts.fontSize - 2))}
+          XftAntialias=true
+          XftHintStyle=${rendering.xftHintStyle}
+          XftSubPixel=none
+
+          [WM]
+          activeFont=${uiFont}
         '';
 
         environment.etc."rot/theme".source = tree;
@@ -209,6 +240,17 @@ in
       }
 
       (lib.mkIf (!isNative) {
+        # Profiles are found by file name (DefaultProfile) and by name.
+        environment.etc."xdg/konsolerc".text = ''
+          [Desktop Entry]
+          DefaultProfile=Rot-${modeLabel systemMode}.profile
+
+          [LightDarkTheme]
+          SyncProfileWithSystemTheme=true
+          LightThemeProfile=Rot Light
+          DarkThemeProfile=Rot Dark
+        '';
+
         environment.systemPackages = [
           rotPlasmaTheme
           (cfg.packages.rot-qt-colors.override { appearance = cfg.appearance; })

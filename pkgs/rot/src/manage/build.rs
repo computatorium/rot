@@ -45,17 +45,14 @@ pub fn build(ctx: &Ctx, diff: bool) -> Result<Built> {
     let link = unique_link(&roots, &format!("system-{}", utc_stamp(now_unix())));
 
     note(format_args!("building {host} from {}", dir.display()));
-    // Progress comes from Lix itself on the terminal (`bar-with-logs`
-    // degrades to plain log lines when stderr is not a terminal). The out
-    // link both GC-roots the result and tells us its path, so stdout is not
-    // needed (`--print-out-paths` would only print it twice).
+    // The out link GC-roots the result and gives its path.
     let cmd = nix::cmd()?
         .arg("build")
         .arg(&installable)
         .args([
             "--no-update-lock-file",
             "--log-format",
-            "bar-with-logs",
+            if ctx.quiet { "bar" } else { "bar-with-logs" },
             "--out-link",
         ])
         .arg(&link);
@@ -63,11 +60,7 @@ pub fn build(ctx: &Ctx, diff: bool) -> Result<Built> {
         if e.downcast_ref::<Cancelled>().is_some() {
             e
         } else {
-            anyhow!(
-                "{e:#}\nhint: nothing was changed; fix the problem shown above in {} and run \
-                 the command again",
-                dir.display()
-            )
+            anyhow!("{e:#}\n{}", failure_hint(dir))
         }
     })?;
 
@@ -87,6 +80,15 @@ pub fn build(ctx: &Ctx, diff: bool) -> Result<Built> {
         show_diff(ctx, &path);
     }
     Ok(Built { path })
+}
+
+fn failure_hint(dir: &Path) -> String {
+    format!(
+        "hint: nothing was changed. If the error points into {}, fix it there and run the \
+         command again; if it comes from a new Rot or Nixpkgs release (`rot update`), keep \
+         the current system and try the update again later",
+        dir.display()
+    )
 }
 
 fn require_lock(dir: &Path) -> Result<()> {
@@ -313,12 +315,7 @@ pub fn preview(ctx: &Ctx, proposed: Proposed<'_>, mode: Mode) -> Result<()> {
     };
     note(format_args!("evaluating {host} from {}", dir.display()));
     let t: Toplevel = nix::eval_json(ctx, &installable, &apply, &extra, "evaluating the system")
-        .map_err(|e| {
-            anyhow!(
-                "{e:#}\nhint: nothing was changed; fix the problem in {}",
-                dir.display()
-            )
-        })?;
+        .map_err(|e| anyhow!("{e:#}\n{}", failure_hint(dir)))?;
 
     let state = SystemState::read()?;
     let id = |p: &Path| {

@@ -114,21 +114,9 @@ pub fn list(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
-/// `rot rollback [GENERATION] [--now]`.
-///
-/// Approach, after reading nixos-rebuild-ng:
-/// * the generation `nix-env --rollback` would pick (the newest one below
-///   the profile target, also the default) goes through
-///   `nixos-rebuild boot|switch --rollback`, which moves the profile back
-///   without creating a generation;
-/// * any other retained generation goes through the exact-store-path
-///   interface, `nixos-rebuild boot|switch --store-path <its closure>`.
-///   nixos-rebuild has no "select generation N" action; `--store-path`
-///   records the closure as a new generation (newest number), so no
-///   existing generation is renumbered or removed and the one rolled away
-///   from stays available as a fallback.
-///
-/// /etc/nixos is never touched.
+/// The generation `nix-env --rollback` would pick goes through
+/// `nixos-rebuild --rollback`; any other through `--store-path`, which records
+/// it as a new generation and renumbers nothing.
 pub fn rollback(ctx: &Ctx, generation: Option<u64>, args: StageArgs) -> Result<()> {
     let _lock = (!args.dry_run).then(take_lock).transpose()?;
     let state = SystemState::read()?;

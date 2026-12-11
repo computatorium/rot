@@ -7,7 +7,10 @@
 # /etc/rot/theme-apply:
 #
 #   org.gnome.desktop.interface   gtk-theme (GTK 3 applications), icon-theme,
-#                                 color-scheme, accent-color from the accent, fonts
+#                                 color-scheme, accent-color from the accent;
+#                                 fonts (rot.appearance.fonts, either theme)
+#                                 as system defaults only, so a font chosen
+#                                 in Settings survives mode switches
 #   org.gnome.desktop.background  plain colour from the palette
 #   org.gnome.desktop.screensaver plain colour from the palette
 #
@@ -15,8 +18,8 @@
 # top bar, overview and dialogs follow only GNOME's own light/dark style and
 # the slate accent. libadwaita applications ignore GTK themes and follow
 # color-scheme and accent-color, which Rot sets. `native` restores GNOME's
-# own interface values (Adwaita, Adwaita fonts, blue accent, upstream
-# wallpaper) and still switches dark/light.
+# own interface values (Adwaita, blue accent, upstream wallpaper) and still
+# switches dark/light.
 {
   config,
   lib,
@@ -40,26 +43,18 @@ let
       inherit key value;
     };
 
-  # GNOME's own interface values (gsettings-desktop-schemas defaults).
-  nativeFonts = {
-    font-name = "Adwaita Sans 11";
-    document-font-name = "Adwaita Sans 12";
-    monospace-font-name = "Adwaita Mono 11";
-  };
-
-  rotFonts =
-    mode:
+  # rot.appearance.fonts with either theme (its GNOME defaults are GNOME's
+  # own Adwaita Sans/Mono 11); documents one point larger, as GNOME does.
+  fonts =
     let
-      p = full.palette mode;
-      size = toString p.fontSize;
+      f = full.look.fonts;
+      ui = full.checkName "font" f.font;
     in
     {
-      font-name = "${full.checkName "font" p.font} ${size}";
-      document-font-name = "${full.checkName "font" p.font} ${size}";
-      monospace-font-name = "${full.checkName "monospace font" p.monoFont} ${size}";
+      font-name = "${ui} ${toString f.fontSize}";
+      document-font-name = "${ui} ${toString (f.fontSize + 1)}";
+      monospace-font-name = "${full.checkName "monospace font" f.monoFont} ${toString f.fontSize}";
     };
-
-  fonts = mode: if isNative then nativeFonts else rotFonts mode;
 
   plainBackground =
     schemaName: mode:
@@ -77,11 +72,7 @@ let
 
   # Settings this profile applies per mode. gtk-theme, icon-theme,
   # cursor and color-scheme are applied live by rot-gsettings-apply.
-  settings =
-    mode:
-    lib.mapAttrsToList interface (fonts mode)
-    ++ plainBackground "background" mode
-    ++ plainBackground "screensaver" mode;
+  settings = mode: plainBackground "background" mode ++ plainBackground "screensaver" mode;
 
   # System-mode interface defaults, above the shared appearance database so
   # that GNOME's own values win for `native`.
@@ -94,7 +85,8 @@ let
       (interface "icon-theme" n.iconTheme)
       (interface "color-scheme" n.colorScheme)
       (interface "accent-color" (if isNative then "blue" else full.look.gnomeAccent systemMode))
-    ];
+    ]
+    ++ lib.mapAttrsToList interface fonts;
 
   tree = full.mkTree {
     name = "gnome-${theme}";

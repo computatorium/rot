@@ -1,31 +1,35 @@
 # Making a Rot release
 
 A release is a Git commit of this repository with a complete `flake.lock`,
-the release files built from that commit and served from the site URL,
-Rot's own store paths in Rot's binary cache, and a tag (and optionally a
-branch) that installed hosts follow. The scripts in `release/` do each step
-and refuse to continue when something is missing.
+the release files built from that commit as the assets of the GitHub
+release `v<version>`, the website folder built from them on any PHP host,
+and (once a cache exists) Rot's own store paths in Rot's binary cache. The
+scripts in `release/` do each step and refuse to continue when something is
+missing.
 
 ## Release files
 
-Everything is served flat from `siteUrl` (`release/release.nix`):
-
 | File | What it is |
 |---|---|
-| `install` | The one-command installer, `curl -fsSL <siteUrl>/install \| sh` (installer/bootstrap). It embeds the SHA-256 of every file it downloads. |
-| `install.ps1` | The same for Windows, where it writes the PC installer to a USB stick. |
 | `rot-<v>-pc-x86_64-linux.iso` | PC installer: USB stick, and the source of the in-place installation. |
 | `rot-<v>-apple-silicon-aarch64-linux.zip` | Rot as an OS package for the Asahi installer (below). |
 | `installer_data.json` | The Asahi installer's data for that package, offering Rot only. |
 | `rot-<v>-apple-silicon-recovery-aarch64-linux.iso` | Recovery media for Apple Silicon Macs (`images/apple-iso.nix`, [recovery.md](recovery.md)); not part of installing. |
 | `checksums.json` | `{ "version": …, "files": { "<file>": { "sha256": …, "size": … } } }` for every file above. |
-| `index.html`, … | The website, built from `checksums.json` by `website/build.sh`; it prints each file's SHA-256 next to its link. |
+| `install` | The bootstrap template (installer/bootstrap). It embeds the SHA-256 of every file it downloads; the website fills in the addresses. |
 
-`nix build .#release` builds all files but the website into one directory
+`nix build .#release` builds them all into one directory
 (`release/default.nix`). The images are checksummed first
-(`release/checksums.nix`); the bootstrap scripts are built with those
-checksums; `checksums.json` then lists every file including the scripts.
+(`release/checksums.nix`), and the bootstrap is built with those checksums.
 Checksums and sizes are always computed from the built files.
+
+The files in `checksums.json` are the GitHub release's assets. The website
+(`website/`, see its README) is a folder of PHP that runs on any shared
+host without settings: it works out its own address on every request,
+prints each file with its SHA-256, and answers
+`curl -fsSL <site>/install | sh` with the bootstrap, its addresses filled
+in. Each file is downloaded from the site when it was uploaded there, and
+from the GitHub release otherwise.
 
 ## Generated metadata
 
@@ -35,7 +39,8 @@ These values are produced by tools, never written by hand.
 |---|---|---|
 | `flake.lock` | not yet generated | `nix flake lock` in the repository root (run by `release/prepare.sh`). It locks the revisions pinned in `flake.nix`: `nixpkgs` at `dd3cfcafd3168dacca0c76edcb40f60247041ade` (nixos-26.11) and `apple-silicon` at `63771ad9cbd476931681191c1b93cd9a8a497dc0` with `nixpkgs` following. |
 | `pkgs/rot/Cargo.lock` | present | Regenerate after changing dependencies in `Cargo.toml`: `cd pkgs/rot && cargo generate-lockfile`. The package reads it with `cargoLock.lockFile`; there is no separate vendor hash. |
-| `release/release.nix` `version`, `flakeUrl`, `siteUrl` | `flakeUrl`, `siteUrl` null | `release/prepare.sh VERSION FLAKE-URL SITE-URL`. Images refuse to build while `flakeUrl` is null; a release refuses to build or publish while either is null. |
+| `release/release.nix` `version` | set | `release/bump.sh VERSION` ([maintaining.md](maintaining.md)), which also turns the `[Unreleased]` notes of `CHANGELOG.md` into the version's dated section. `build.sh` and `publish.sh` refuse a version without one (`release/bump.sh --check`). |
+| `release/release.nix` `flakeUrl` | set | `release/prepare.sh [FLAKE-URL]`. Images and releases refuse to build while it is null. A `github:` `flakeUrl` also names the GitHub release that holds the files. |
 | `release/release.nix` `asahiInstaller` | null | `release/pin-asahi-installer.sh` (below). A release refuses to build or publish while any of its values is null. |
 | `release/release.nix` `cache` | empty | Edit by hand once a cache exists (below). |
 | Host lock seeds | built in | The catalog in each image (`/etc/rot/catalog.json`) carries the revision, NAR hash and modification time of Rot and its inputs (`lib.sourceInfo`); rot-install seeds each host's `flake.lock` from it. Nothing to do, but images must be built from a clean commit. |
@@ -153,32 +158,35 @@ Never add a key that was not produced by these commands.
 ### 1. Prepare
 
 ```
-release/prepare.sh 0.1.0 github:<owner>/<repo>/<branch> https://<site host>
+release/prepare.sh                       # or: release/prepare.sh github:<owner>/<repo>/<branch>
 release/pin-asahi-installer.sh
+release/bump.sh 0.1.0                    # the version and its CHANGELOG.md section
 git diff
-git commit -m "Release 0.1.0" release/release.nix flake.lock
+git commit -am "Rot 0.1.0"
+git push origin HEAD:rot-0.1.0
 ```
 
-`FLAKE-URL` is what every installed host follows with `rot update`: name the
-published repository and the branch (or tag) of this release line.
-`SITE-URL` is where the release files and the website are served, without a
-trailing slash; the bootstrap scripts and the website embed it. The script
-validates the values, edits `release/release.nix`, and runs
-`nix flake lock`.
+`FLAKE-URL` is what every installed host follows with `rot update`: the
+published repository and the branch (or tag) of this release line; without
+it the current value stays. `prepare.sh` validates it, edits
+`release/release.nix` and runs `nix flake lock`. Only `bump.sh` sets the
+version ([maintaining.md](maintaining.md)). The website needs no address.
 
 ### 2. Build
 
 ```
-release/build.sh               # or: release/build.sh --out <dir>
+release/build.sh                         # or: release/build.sh --out <dir> --with-images
 ```
 
 The script requires a committed tree (untracked files are ignored), a
-`flake.lock` and every release value, and builds into `release-out/`:
+`flake.lock`, a dated `CHANGELOG.md` section for the version and every
+release value, and builds into `release-out/`:
 
 | Result | Contents |
 |---|---|
-| `release/` | every release file and `checksums.json` |
-| `site/` | the website for this release (`website/build.sh`) |
+| `release/` | every release file, `checksums.json` and the bootstrap template |
+| `site/` | the website folder (`website/build.sh`); with `--with-images` it holds the images too |
+| `github/` | the GitHub release assets (links into `release/`) |
 | `closures/pc`, `closures/macbook-pro-m1` | the reference hosts |
 | `closures/installer-pc`, `closures/installer-apple`, `closures/asahi-package` | the systems inside the images |
 
@@ -198,12 +206,37 @@ nix build --impure --expr "((builtins.getFlake \"git+file://$PWD\").nixosConfigu
 ### 3. Publish
 
 ```
+release/publish.sh release-out
+```
+
+The script verifies that `release-out` is exactly what `HEAD` evaluates
+to, that `CHANGELOG.md` has the version's dated section, that every file
+matches `checksums.json`, that `site/` belongs to this
+release and that nothing private is in it. When `release/release.nix`
+lists a cache key it signs and uploads Rot's own store paths (below). It
+then prints the two remaining steps, which you do in this order:
+
+1. The `gh release create v<version> …` command that creates the GitHub
+   release at the release commit and attaches every file of `github/`
+   (the commit must be pushed). Or create the release on GitHub's web page
+   and drop the files of `github/` onto it.
+2. Upload the website: drag everything in `release-out/site/`, including
+   the hidden `.htaccess`, into the folder your host serves, replacing the
+   previous release's files (keep a `config.php` you made). Until this step
+   the site serves the previous release, whose files stay on its own GitHub
+   release.
+
+The page then shows `curl -fsSL <its address>/install | sh`. Check it once
+in a browser and with `curl -fsSL <address>/install | sh -s -- --help`.
+
+#### Binary cache upload
+
+Only when `cache.trustedPublicKeys` in `release/release.nix` is not empty:
+
+```
 export ROT_CACHE_URL='<Nix store URI to upload to, e.g. s3://<bucket>?region=<region>>'
 export ROT_CACHE_SIGNING_KEY=/path/to/rot-cache-1.secret
-export ROT_RELEASE_DEST='<rsync destination served as siteUrl, e.g. <host>:<directory>>'
-export ROT_RELEASE_REMOTE=<git remote name>
-export ROT_RELEASE_BRANCH=<branch named in flakeUrl>    # optional
-release/publish.sh --dry-run release-out
+release/publish.sh --dry-run release-out     # shows what would be uploaded
 release/publish.sh release-out
 ```
 
@@ -211,39 +244,17 @@ release/publish.sh release-out
 |---|---|
 | `ROT_CACHE_URL` | Store URI that `nix copy --to` uploads to. It may differ from the public URL in `release.nix` (for example an S3 bucket behind an HTTPS endpoint). |
 | `ROT_CACHE_SIGNING_KEY` | File with the secret key. Its public half must be in `cache.trustedPublicKeys`, or the script stops. |
-| `ROT_RELEASE_DEST` | The directory that `siteUrl` serves. Release files keep their versioned names, so earlier releases' images stay until you remove them. |
-| `ROT_RELEASE_REMOTE` | Git remote that receives the tag `v<version>`. |
-| `ROT_RELEASE_BRANCH` | Optional branch on that remote that is fast-forwarded to the release commit. Set it when `flakeUrl` follows a branch. |
 | `ROT_UPSTREAM_CACHE` | Optional; paths available there are not signed with Rot's key. Default `https://cache.nixos.org`. |
 
-`publish.sh` refuses to run while `flakeUrl`, `siteUrl` or a value of
-`asahiInstaller` is null, and works in this order, stopping at the first
-failure:
-
-1. Verifies that `release-out/release` and every closure are exactly what
-   `HEAD` evaluates to, that `checksums.json` matches every file and lists
-   all of them, and that the tag does not exist yet. Builds the website
-   from the release files.
-2. Lists the closures, drops what the upstream cache already has, signs
-   the rest with `nix store sign` and uploads it with `nix copy`. Signing
-   local store paths needs a trusted Nix user (root, or a member of
-   `trusted-users`). `nix copy` always copies complete closures, so the Rot
-   cache also receives the upstream dependencies of Rot-built paths that it
-   does not hold yet (with their upstream signatures). The first release
-   therefore uploads much of the closure; later releases upload only new
-   paths.
-3. Creates the annotated tag `v<version>` and pushes it, so the commit that
-   installed systems lock is on the remote.
-4. Copies the images and `installer_data.json` to `$ROT_RELEASE_DEST/`.
-5. Copies `install`, `install.ps1`, `checksums.json` and the website. Until
-   this step, the site still serves the previous release's scripts, which
-   download only the previous release's files.
-6. Fast-forwards `ROT_RELEASE_BRANCH` if set, which moves installed hosts.
-
-If a step fails, fix the cause and run the script again; uploads are
-idempotent. A failure after step 3 leaves the tag in place: delete it
-locally and on the remote (`git tag -d v<version>`,
-`git push <remote> :refs/tags/v<version>`) before running the script again.
+The script lists the closures, drops what the upstream cache already has,
+signs the rest with `nix store sign` and uploads it with `nix copy`.
+Signing local store paths needs a trusted Nix user (root, or a member of
+`trusted-users`). `nix copy` always copies complete closures, so the Rot
+cache also receives the upstream dependencies of Rot-built paths that it
+does not hold yet (with their upstream signatures). The first release
+therefore uploads much of the closure; later releases upload only new
+paths. Uploads are idempotent: after a failure, fix the cause and run the
+script again.
 
 ### What is never published
 

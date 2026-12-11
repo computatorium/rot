@@ -1,0 +1,10 @@
+# Optional, for Apache: gives the release files their MIME types where the
+# server's own list lacks them. The site works without this file, and on
+# nginx.
+
+<IfModule mod_mime.c>
+  AddType application/x-iso9660-image .iso
+  AddType application/zip .zip
+  AddType application/json .json
+  AddCharset utf-8 .css .json
+</IfModule>

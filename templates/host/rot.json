@@ -1,3 +1,4 @@
 {
+  "$schema": "file:///etc/rot/rot.schema.json",
   "desktop": "sway"
 }

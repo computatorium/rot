@@ -212,6 +212,7 @@ code { font-family: var(--mono); font-size: 0.875em; }
   font-size: 0.8125rem;
   text-wrap: balance;
 }
+.caption a { color: var(--fg); }
 
 .tags {
   display: flex;

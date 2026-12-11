@@ -67,7 +67,9 @@ pub fn take_lock() -> Result<Lock> {
 /// the cancellation.
 pub fn run_attached(ctx: &Ctx, cmd: &Cmd, what: &str) -> Result<()> {
     ctx.check_cancel()?;
-    note(format_args!("running {}", cmd.display()));
+    if !ctx.quiet {
+        note(format_args!("running {}", cmd.display()));
+    }
     let status = cmd.run_attached(&ctx.cancel)?;
     if ctx.cancel.is_cancelled() || status.signal() == Some(libc::SIGINT) {
         ctx.cancel.cancel();
@@ -188,31 +190,6 @@ pub fn current_system() -> String {
 pub fn pad(s: &str, width: usize) -> String {
     let n = s.chars().count();
     format!("{s}{}", " ".repeat(width.saturating_sub(n)))
-}
-
-pub fn human_bytes(n: u64) -> String {
-    const GIB: f64 = (1u64 << 30) as f64;
-    const MIB: f64 = (1u64 << 20) as f64;
-    let f = n as f64;
-    if f >= GIB {
-        format!("{:.1} GiB", f / GIB)
-    } else {
-        format!("{:.0} MiB", f / MIB)
-    }
-}
-
-/// Available and total bytes of the file system holding `path`.
-pub fn fs_space(path: &Path) -> std::io::Result<(u64, u64)> {
-    let c = CString::new(path.as_os_str().as_bytes())?;
-    let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
-    // SAFETY: `c` is a valid C string and `st` a writable statvfs buffer.
-    if unsafe { libc::statvfs(c.as_ptr(), st.as_mut_ptr()) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: statvfs succeeded and filled the structure.
-    let st = unsafe { st.assume_init() };
-    let unit = st.f_frsize;
-    Ok((st.f_bavail * unit, st.f_blocks * unit))
 }
 
 /// A private temporary file or directory of the invoking user, removed on drop.

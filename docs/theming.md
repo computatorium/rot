@@ -11,6 +11,7 @@ rot.appearance.theme   = "rot";          # or "native": the desktop's own look
 rot.appearance.palette = "rot-minimal";  # rot-contrast, or any base16/base24 scheme
 rot.appearance.accent  = "palette";      # a named accent (blue, teal, ...) or "#rrggbb"
 rot.appearance.mode    = "dark";         # default for new sessions, login screen, boot splash
+rot.appearance.fonts   = { ui = "inter"; monospace = "jetbrains-mono"; size = 10; };  # docs/fonts.md
 rot.boot.splash        = true;           # Plymouth splash (text boot when false)
 ```
 
@@ -21,7 +22,11 @@ The same from the command line (builds and stages the next boot like
 rot theme list [--mode dark|light]     rot theme search <term>...
 rot theme show                         rot theme set gruvbox --accent orange --mode dark
 rot theme dark | light | toggle        (your session only, at once)
+rot theme fonts [role]                 rot theme font ui ibm-plex-sans | size 11
 ```
+
+Fonts, their sizes and how they render on each display are described in
+[fonts.md](fonts.md).
 
 ## Palettes
 
@@ -57,7 +62,10 @@ on every Rot system, installer images included:
   "palettes": [{"id", "scheme", "name", "author", "source", "variant",
                 "license", "accent", "colors": {"base00" ... "base0F"}}],
   "accents": [{"id", "name", "color"}],
-  "schemes": {"repository", "rev", "license", "licenseFile"} }
+  "schemes": {"repository", "rev", "license", "licenseFile"},
+  "fonts": {"defaults": {"ui", "monospace", "serif", "emoji", "size"},
+            "sizes": {"min", "max"},
+            "families": [{"id", "name", "family", "category", "package", "note"}]} }
 ```
 
 An id appears once per variant. `accent` is the palette's own accent.
@@ -80,15 +88,16 @@ Templates use roles derived from the palette (`themes/palettes/default.nix`):
 | `accentFg` | | the accent made readable as text on the background |
 
 Rot's own palettes set every role exactly (gray selection, inverted urgent
-states), so Rot Minimal looks as before. `font` is Inter, `monoFont`
-JetBrains Mono, `fontSize` 10 (points).
+states), so Rot Minimal looks as before. The roles also carry the fonts of
+`rot.appearance.fonts`: `font`, `monoFont`, `serifFont`, `emojiFont` and
+`fontSize` (points).
 
-Terminals (foot, Alacritty, the Linux console) take ANSI 0–15 from the
-palette by the tinted-theming mapping (0 base00, 1 base08, 2 base0B, 3 base0A,
-4 base0D, 5 base0E, 6 base0C, 7 base05, 8 base03, bright colours from base12–
-base17 when present, else the normal ones, 15 base07); their cursor is the
-accent and their selection the `selection` role. Rot's own palettes keep the
-gray console ramp.
+Terminals take ANSI 0–15 from the palette by the tinted-theming mapping
+(0 base00, 1 base08, 2 base0B, 3 base0A, 4 base0D, 5 base0E, 6 base0C,
+7 base05, 8 base03, bright colours from base12–base17 when present, else the
+normal ones, 15 base07); their cursor is the accent and their selection the
+`selection` role where the terminal has those settings. Rot's own palettes
+keep the gray console ramp.
 
 GNOME's `accent-color` takes the named accent, or for a palette or hex
 accent the nearest of GNOME's nine (slate for grays).
@@ -116,15 +125,18 @@ Desktop profiles render their own small configuration templates (window
 manager colours, bar styles, ...) with `themes/lib.nix`, which substitutes
 `@token@` placeholders: every role, `@hexRole@` without `#`, `@base00@` ...,
 `@ansi0@` ... `@ansi15@`, the names `@gtkTheme@`, `@iconTheme@`,
-`@cursorTheme@`, `@kdeColors@`, `@qtColors@`, `@colorScheme@`, and `@mode@`,
-`@theme@`, `@palette@`, `@accentName@`. An unknown placeholder fails the
-build.
+`@cursorTheme@`, `@kdeColors@`, `@qtColors@`, `@colorScheme@`, the fonts
+(`@font@`, `@monoFont@`, `@serifFont@`, `@emojiFont@`, `@fontSize@`), the
+sizes that follow the font (`@barHeight@` and `@menuHeight@` in logical
+pixels, `@barHeightPt@` in points, `@barHeightPx@` and `@trayIconSizePx@` in
+device pixels at the X11 panel's scale), and `@mode@`, `@theme@`,
+`@palette@`, `@accentName@`. An unknown placeholder fails the build.
 
 Shared defaults (`modules/appearance`) for every graphical profile:
 
-- fonts Inter, JetBrains Mono, DejaVu and Noto Color Emoji, and fontconfig
-  defaults (sans: Inter; monospace: JetBrains Mono). Noto Sans/Serif (most
-  other scripts) and Noto Sans CJK come with the `appearance-extras` group;
+- the fonts of `rot.appearance.fonts` with DejaVu and, by locale, Noto as
+  fallbacks, the fontconfig defaults and rendering by display
+  ([fonts.md](fonts.md));
 - with the rot theme, the theme packages above (installed by the appearance
   module; desktops add only what their own settings need);
 - GTK theme, icon theme, cursor (Adwaita, 24 px), colour scheme, accent and
@@ -141,6 +153,38 @@ Shared defaults (`modules/appearance`) for every graphical profile:
 Each desktop overrides what its own settings system owns: Plasma uses the
 KDE colour schemes (through two Look-and-Feel packages, `org.rot.dark` and
 `org.rot.light`), LXQt its palettes, Xfce xfconf, and so on.
+
+## Toolkit matrix
+
+`themes/toolkits.nix` holds one row per desktop profile: where each toolkit
+reads its theme, how dark/light and the accent reach libadwaita, which Qt
+platform theme is used, the cursor, icons, fonts and the terminal.
+`modules/appearance` reads the row (Qt platform theme, cursor, the default
+font size and families) and asserts at evaluation that every catalog
+desktop has a complete row in the fixed vocabularies, that Qt's platform
+theme is set in one place only and never to `gtk3` where the desktop brings
+its own. It warns when `GTK_THEME` is set (it breaks libadwaita and
+dark/light switching) or when `qt.platformTheme`/`qt.style` would replace
+Plasma's or LXQt's own integration.
+
+| Desktop | GTK 3 / GTK 4 | libadwaita (portal, accent) | Qt 5 / Qt 6 | Cursor | Terminal colours |
+|---|---|---|---|---|---|
+| sway, Hyprland | gsettings | GTK portal, nearest named accent | GTK 3 platform theme | Adwaita | foot: palette |
+| niri | gsettings | GNOME portal, nearest named accent | GTK 3 platform theme | Adwaita | foot: palette |
+| i3, awesome, bspwm, Openbox | XSETTINGS (rot-xsettingsd) | GTK portal, nearest named accent | GTK 3 platform theme | Adwaita | Alacritty: palette |
+| GNOME | gsettings (gsd-xsettings for X11 clients) | GNOME portal, nearest named accent | GTK 3 platform theme | Adwaita | GNOME Console: libadwaita style |
+| Plasma | kde-gtk-config (Breeze GTK in the colour scheme) | KDE portal, the scheme's exact accent | KDE (kdeglobals) | Breeze | Konsole: Rot Dark/Light profiles |
+| Xfce | xfconf xsettings | XApp portal, the GTK theme's exact accent | GTK 3 platform theme | Adwaita | Xfce Terminal: palette (xfconf) |
+| MATE | org.mate.interface | GTK portal, nearest named accent | GTK 3 platform theme | Adwaita | MATE Terminal: palette (default profile) |
+| Cinnamon | org.cinnamon.desktop.interface | XApp portal, the GTK theme's exact accent | GTK 3 platform theme | Adwaita | GNOME Terminal: palette (default profile) |
+| LXQt | gtk settings.ini | GTK portal, nearest named accent | LXQt (lxqt.conf) | Adwaita | QTerminal: Rot-Dark/Rot-Light schemes |
+| console | | | | | Linux console: palette |
+
+Icons and fonts go through the same mechanism as the GTK theme, except on
+Plasma (`kdeglobals`) and LXQt (`lxqt.conf`). Terminal profiles follow the
+mode: Konsole switches profiles with Plasma's light/dark setting, the
+others are rewritten by `rot theme dark|light`. MATE Terminal has no cursor
+or selection colour setting and keeps its own.
 
 ## How switching works
 
@@ -257,9 +301,12 @@ colours:
 - libadwaita applications: their colours are part of the library; they
   follow light/dark and the accent colour (the nearest of GNOME's nine
   accents), not the GTK theme.
-- GNOME Console and the terminals of Plasma, Xfce, MATE, Cinnamon and LXQt
-  keep their own colour schemes; foot and Alacritty (the lean profiles)
-  follow the palette.
+- GNOME Console: it has no colour settings; it follows libadwaita's
+  dark/light style and accent. Every other profile's terminal follows the
+  palette (toolkit matrix above).
+- GNOME Shell, Plasma's panels and the panels of Xfce, MATE, Cinnamon and
+  LXQt: they follow the GTK theme or colour scheme where they read one, and
+  otherwise keep their own artwork (Cinnamon's shell stays Mint-Y).
 - Applications with their own themes or embedded web UIs (Firefox and
   Thunderbird content, Electron and Chromium applications, LibreOffice
   documents, Steam, games, Flatpak applications using their own runtime
