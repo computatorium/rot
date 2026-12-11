@@ -1588,6 +1588,10 @@ impl Rot {
     }
 
     pub fn run(&mut self, action: Action) -> Result<(), String> {
+        if action == Action::Lock {
+            self.spawn_lock();
+            return Ok(());
+        }
         if self.c.lock.is_locked() {
             return Err("session is locked".into());
         }
@@ -1658,7 +1662,7 @@ impl Rot {
                 return Ok(());
             }
             Action::Reload => return self.reload(),
-            Action::None => return Ok(()),
+            Action::None | Action::Lock => return Ok(()),
             Action::View(t) => o.map(|o| st.view(o, Tags::single(t))),
             Action::ToggleView(t) => o.map(|o| st.toggle_view(o, Tags::single(t))),
             Action::ViewPrevious => o.map(|o| st.view_previous(o)),

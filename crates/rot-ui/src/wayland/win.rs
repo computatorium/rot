@@ -6,6 +6,7 @@ use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::reexports::protocols::wp::fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1;
 use sctk::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use sctk::reexports::protocols::xdg::shell::client::{xdg_surface, xdg_toplevel};
+use sctk::session_lock::SessionLockSurface;
 use sctk::shell::WaylandSurface;
 use sctk::shell::wlr_layer::LayerSurface;
 use sctk::shell::xdg::XdgSurface as XdgSurfaceExt;
@@ -73,6 +74,7 @@ pub(super) enum Surf {
     Layer(LayerSurface),
     Popup(Popup),
     Dialog(Dialog),
+    Lock(SessionLockSurface),
 }
 
 impl Surf {
@@ -82,6 +84,7 @@ impl Surf {
             Surf::Layer(l) => l.wl_surface(),
             Surf::Popup(p) => p.wl_surface(),
             Surf::Dialog(d) => d.wl_surface(),
+            Surf::Lock(l) => l.wl_surface(),
         }
     }
 
@@ -89,7 +92,7 @@ impl Surf {
         match self {
             Surf::Window(w) => Some(w.xdg_toplevel()),
             Surf::Dialog(d) => Some(d.xdg_toplevel()),
-            Surf::Layer(_) | Surf::Popup(_) => None,
+            Surf::Layer(_) | Surf::Popup(_) | Surf::Lock(_) => None,
         }
     }
 
@@ -98,7 +101,7 @@ impl Surf {
             Surf::Window(w) => Some(XdgSurfaceExt::xdg_surface(w).clone()),
             Surf::Popup(p) => Some(p.xdg_surface().clone()),
             Surf::Dialog(d) => Some(d.xdg_surface().clone()),
-            Surf::Layer(_) => None,
+            Surf::Layer(_) | Surf::Lock(_) => None,
         }
     }
 }
@@ -139,6 +142,7 @@ impl Win {
             (Kind::Popup(_), _) => "popup",
             (Kind::Dialog(_), _) => "dialog",
             (Kind::Surface(_), Surf::Layer(_)) => "layer",
+            (Kind::Surface(_), Surf::Lock(_)) => "lock",
             (Kind::Surface(_), _) => "window",
         }
     }

@@ -64,6 +64,7 @@ mod app;
 mod data;
 mod dialogs;
 mod ime;
+mod lock;
 mod popups;
 mod protocols;
 mod sched;
@@ -74,6 +75,7 @@ mod video;
 mod win;
 
 pub use app::{App, Host, MultiApp, Wire};
+pub use lock::{KeyboardState, LockEvent};
 pub use spec::{Anchor, Extent, KeyboardMode, LayerSpec, SurfaceKind, WindowSize, WindowSpec};
 
 pub struct State {
@@ -95,6 +97,7 @@ pub struct State {
     videos: Vec<video::VideoSub>,
     app_id: String,
     layer_shell: Option<LayerShell>,
+    session_lock: Option<sctk::session_lock::SessionLock>,
     reg: Registry,
     qh: QueueHandle<State>,
     app: Option<Box<dyn MultiApp>>,
@@ -112,6 +115,9 @@ pub struct State {
     cursor_serial: u32,
     cursor: Option<CursorShape>,
     mods: Modifiers,
+    layouts: Vec<String>,
+    layout_index: u32,
+    keyboard_state: lock::KeyboardState,
     serial: u32,
     ddm: Option<DataDeviceManagerState>,
     data_device: Option<DataDevice>,
@@ -238,6 +244,7 @@ where
         videos: Vec::new(),
         app_id: String::new(),
         layer_shell: LayerShell::bind(&globals, &qh).ok(),
+        session_lock: None,
         reg: Registry::default(),
         qh: qh.clone(),
         app: None,
@@ -253,6 +260,9 @@ where
         cursor_serial: 0,
         cursor: None,
         mods: Modifiers::default(),
+        layouts: Vec::new(),
+        layout_index: 0,
+        keyboard_state: lock::KeyboardState::default(),
         serial: 0,
         ddm: DataDeviceManagerState::bind(&globals, &qh).ok(),
         data_device: None,

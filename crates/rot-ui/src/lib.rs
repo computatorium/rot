@@ -2,6 +2,7 @@
 mod a11y;
 mod about;
 mod anim;
+pub mod auth;
 mod clipboard;
 mod dialog;
 mod dirty_guard;
@@ -88,8 +89,8 @@ pub use ui::{AccessDelta, AccessNode, DropTarget, FrameTime, TimerId, Ui};
 pub use video::{NativeSurface, VideoSurface};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
-    Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,
-    WindowSize, WindowSpec, Wire, check_display, run, run_multi,
+    Anchor, App, Extent, Host, KeyboardMode, KeyboardState, LayerSpec, LockEvent, MultiApp,
+    State as WlState, SurfaceKind, WindowSize, WindowSpec, Wire, check_display, run, run_multi,
 };
 pub use widget::{
     Access, Avail, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Change, Chrome,

@@ -13,6 +13,8 @@ use crate::state::Rot;
 
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
 
+const RELOCK_WAIT: Duration = Duration::from_secs(2);
+
 const CLEAN_EVERY: Duration = Duration::from_secs(6 * 3600);
 
 const LOCATION_AGENT: &str = "/usr/lib/geoclue-2.0/demos/agent";
@@ -32,6 +34,7 @@ pub struct Startup {
     idle_timer: Option<RegistrationToken>,
     sleep: SleepLock,
     sleep_timer: Option<RegistrationToken>,
+    relock_timer: Option<RegistrationToken>,
     logind: Option<Logind>,
     reader_pid: Option<u32>,
     agent_pid: Option<u32>,
@@ -173,6 +176,9 @@ impl Rot {
 
     pub fn child_exited(&mut self, exited: Reaped) {
         let pid = exited.pid;
+        if self.c.lock.is_locked() {
+            self.arm_relock();
+        }
         if self.c.startup.greeter_pid == Some(pid) {
             info!(success = exited.success, "greeter exited");
             self.c.startup.greeter_failed = !exited.success;
@@ -310,6 +316,23 @@ impl Rot {
             info!("locking the session");
         }
         spawn::spawn(&self.c.config.lock_command, &self.c.child_env);
+    }
+
+    fn arm_relock(&mut self) {
+        if self.c.startup.relock_timer.is_some() {
+            return;
+        }
+        self.c.startup.relock_timer = self
+            .c
+            .handle
+            .insert_source(Timer::from_duration(RELOCK_WAIT), |_, _, rot| {
+                rot.c.startup.relock_timer = None;
+                if rot.c.lock.is_locked() && !rot.c.lock.has_live_locker() {
+                    rot.spawn_lock();
+                }
+                TimeoutAction::Drop
+            })
+            .ok();
     }
 
     pub fn sync_lock_hint(&self) {

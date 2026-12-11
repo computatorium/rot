@@ -1,0 +1,26 @@
+component = "lock"
+schema = 1
+title = "Lock screen"
+app = "rot-lock"
+
+[[group]]
+id = "lock"
+title = "Lock screen"
+
+[[key]]
+path = "lock.fingerprint"
+group = "lock"
+type = "bool"
+default = false
+label = "Unlock with a fingerprint"
+keywords = ["biometric", "fprintd", "finger", "touch"]
+help = "While the screen is locked, an enrolled finger on the reader unlocks it. The password field stays ready the whole time. Needs fprintd and an enrolled finger."
+
+[[key]]
+path = "lock.animation"
+group = "lock"
+type = "bool"
+default = false
+label = "Animated background"
+keywords = ["backdrop", "motion"]
+help = "Slowly drift the character-art backdrop behind the lock screen. When off, or when Motion is off in Appearance, a single still frame is drawn."

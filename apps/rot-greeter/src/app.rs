@@ -1,14 +1,10 @@
-use std::time::Duration;
-
-use jiff::Zoned;
 use rot_core::config::{LayerTexts, Loaded};
 use rot_core::greeter::{DEFAULT_SESSION, Session, read_sessions, session_dirs, split_words};
-use rot_core::locale::{self, CivilDate, DateStyle};
 use rot_sys::secret::Secret;
+use rot_ui::auth::{Stage, text_role};
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
-    Align, Ansi, App, Button, Canvas, ComboBox, Container, Edge, Event, FormFill, Id, Justify,
-    Label, Layout, LookOverride, Message, Space, TextInput, TextRole, Tone, Ui, Waker, form_row,
+    App, Button, ComboBox, Event, Id, Label, Layout, Message, TextInput, TextRole, Tone, Ui, Waker,
 };
 
 use crate::Config;
@@ -18,14 +14,11 @@ use crate::state::{self, Remembered};
 const PASSWORD: &str = "Password";
 
 struct Widgets {
-    canvas: Id<Canvas<Ansi>>,
-    time: Id<Label>,
-    date: Id<Label>,
+    stage: Stage,
     user: Id<TextInput>,
     prompt: Id<Label>,
     secret: Id<TextInput>,
     session: Id<ComboBox>,
-    note: Id<Label>,
     sign_in: Id<Button>,
     restart: Id<Button>,
     power_off: Id<Button>,
@@ -63,26 +56,6 @@ pub struct Greeter {
     notice: Option<String>,
 }
 
-fn role(ui: &mut Ui, id: impl Into<rot_ui::WidgetId>, text: TextRole) {
-    ui.set_look(
-        id,
-        LookOverride {
-            text: Some(text),
-            ..LookOverride::default()
-        },
-    );
-}
-
-fn field_row(ui: &mut Ui, form: Id<Container>, text: &str) -> (Id<Label>, Id<Container>) {
-    let row = form_row(ui, form, FormFill::Stacked);
-    let label = ui.add(
-        row.label,
-        Label::new(text).tone(Tone::Muted),
-        Layout::default(),
-    );
-    (label, row.control)
-}
-
 fn text_of(ui: &Ui, id: Id<TextInput>) -> String {
     ui.get(id)
         .map(|t| t.value().to_string())
@@ -91,13 +64,6 @@ fn text_of(ui: &Ui, id: Id<TextInput>) -> String {
 
 fn secret_of(ui: &Ui, id: Id<TextInput>) -> Secret {
     Secret::new(text_of(ui, id))
-}
-
-fn clock(at: &Zoned) -> (String, String) {
-    (
-        locale::format_time(at.hour().unsigned_abs(), at.minute().unsigned_abs(), None),
-        locale::format_date(CivilDate::from(at.date()), DateStyle::Long),
-    )
 }
 
 fn initial_session(sessions: &[Session], remembered: &str, wanted: Option<&str>) -> Option<usize> {
@@ -159,12 +125,7 @@ impl Greeter {
 
     fn say(&mut self, ui: &mut Ui, text: &str, urgent: bool) {
         let tone = if urgent { Tone::Urgent } else { Tone::Muted };
-        ui.update(self.w.note, |l| {
-            let a = l.set_tone(tone);
-            let b = l.set_text(text);
-            a | b
-        });
-        ui.set_hidden(self.w.note, text.is_empty());
+        self.w.stage.say(ui, text, tone);
     }
 
     fn lock(&mut self, ui: &mut Ui, locked: bool) {
@@ -365,13 +326,9 @@ impl Greeter {
     }
 
     fn tick(&mut self, ui: &mut Ui) {
-        let now = Zoned::now();
-        let (time, date) = clock(&now);
-        ui.update(self.w.time, |l| l.set_text(time));
-        ui.update(self.w.date, |l| l.set_text(date));
+        let wait = self.w.stage.tick(ui);
         if let Some(w) = &self.waker {
-            let wait = 60 - u64::try_from(now.second()).unwrap_or(0).min(59);
-            w.send_after(Duration::from_secs(wait), Msg::Tick);
+            w.send_after(wait, Msg::Tick);
         }
     }
 }
@@ -383,82 +340,32 @@ fn build(
     user: &str,
     animate: bool,
 ) -> Widgets {
-    let m = ui.theme().metrics;
-    let root = ui.root();
-    ui.set_layout(root, Layout::overlay());
-    let canvas = ui.add(root, Canvas::new(Ansi::new(animate)), Layout::default());
-    ui.update(canvas, |c| {
-        c.update(|_| ());
-        true
-    });
-    let shell = ui.add(
-        root,
-        Container::new(),
-        Layout::column()
-            .align(Align::Center)
-            .justify(Justify::Center)
-            .pad(Space::Xl),
-    );
-    let panel = ui.add(
-        shell,
-        Container::new(),
-        Layout::column()
-            .align(Align::Stretch)
-            .pad(Space::Lg)
-            .gap(Space::Lg)
-            .width(m.dialog_normal + 2.0 * m.lg),
-    );
-    ui.set_themed_look(panel, |t| LookOverride {
-        bg: Some(Some(t.tokens.colors.surface)),
-        edge: Some(Edge::Border),
-        border: Some(t.tokens.colors.separator),
-        ..LookOverride::default()
-    });
-    let (time, date) = clock(&Zoned::now());
-    let head = ui.add(
-        panel,
-        Container::new(),
-        Layout::column().align(Align::Center).gap(Space::Xs),
-    );
-    let time = ui.add(head, Label::new(time), Layout::default());
-    role(ui, time, TextRole::Title);
-    let date = ui.add(head, Label::new(date).tone(Tone::Muted), Layout::default());
-    let grid = ui.add(panel, Container::new(), Layout::column().gap(Space::Sm));
-    let (_, control) = field_row(ui, grid, "User");
+    let stage = Stage::build(ui, animate);
+    let (_, control) = stage.field(ui, "User");
     let user = ui.add(
         control,
         TextInput::new().with_value(user),
         Layout::default().grow(1.0),
     );
-    let (prompt, control) = field_row(ui, grid, PASSWORD);
+    let (prompt, control) = stage.field(ui, PASSWORD);
     let secret = ui.add(control, TextInput::password(), Layout::default().grow(1.0));
-    let (_, control) = field_row(ui, grid, "Session");
+    let (_, control) = stage.field(ui, "Session");
     let session = ui.add(
         control,
         ComboBox::new(sessions.iter().map(|s| s.name.clone()), chosen),
         Layout::default().grow(1.0),
     );
-    let note = ui.add(
-        panel,
-        Label::new("").wrap(true).tone(Tone::Urgent),
-        Layout::default(),
-    );
-    ui.set_hidden(note, true);
-    let foot = ui.add(panel, Container::new(), Layout::row().gap(Space::Sm));
-    let restart = ui.add(foot, Button::new("Restart"), Layout::default());
-    let power_off = ui.add(foot, Button::new("Shut down"), Layout::default());
-    ui.add(foot, Container::new(), Layout::default().grow(1.0));
-    let sign_in = ui.add(foot, Button::new("Sign in"), Layout::default());
-    role(ui, sign_in, TextRole::Strong);
+    let restart = ui.add(stage.foot, Button::new("Restart"), Layout::default());
+    let power_off = ui.add(stage.foot, Button::new("Shut down"), Layout::default());
+    stage.spacer(ui);
+    let sign_in = ui.add(stage.foot, Button::new("Sign in"), Layout::default());
+    text_role(ui, sign_in, TextRole::Strong);
     Widgets {
-        canvas,
-        time,
-        date,
+        stage,
         user,
         prompt,
         secret,
         session,
-        note,
         sign_in,
         restart,
         power_off,
@@ -471,11 +378,7 @@ impl App for Greeter {
             return;
         }
         let loaded = self.component.reload::<Config>(&texts);
-        let animate = loaded.value.greeter.animation;
-        ui.update(self.w.canvas, |c| {
-            c.update(|a| a.set_animate(animate));
-            true
-        });
+        self.w.stage.set_animate(ui, loaded.value.greeter.animation);
     }
 
     fn start(&mut self, ui: &mut Ui, waker: Waker) {

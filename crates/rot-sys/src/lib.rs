@@ -6,6 +6,8 @@ pub mod ipc;
 pub mod locale;
 pub mod lock;
 pub mod mem;
+#[cfg(feature = "pam")]
+pub mod pam;
 pub mod poll;
 pub mod process;
 pub mod secret;

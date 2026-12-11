@@ -146,6 +146,8 @@ pub enum Action {
 
     Dpms(Option<bool>),
 
+    Lock,
+
     Screenshot(Shot),
 
     Magnify(Magnify),
@@ -268,6 +270,7 @@ impl Action {
         "view_previous",
         "view_relative",
         "dpms",
+        "lock",
         "screenshot",
         "magnify",
         "move_to_tag",
@@ -511,6 +514,7 @@ impl FromStr for Action {
                 Some("toggle") => Ok(Action::Dpms(None)),
                 _ => Err(format!("{verb}: expected on, off or toggle")),
             }),
+            "lock" => no_args(Action::Lock),
             "screenshot" => one_arg(match arg {
                 Some("output") => Ok(Action::Screenshot(Shot::Output)),
                 Some("area") => Ok(Action::Screenshot(Shot::Area)),

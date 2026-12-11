@@ -15,6 +15,7 @@ use crate::waker::{Message, Waker};
 use crate::widget::{Event, KeyPress};
 
 use super::State;
+use super::lock::{KeyboardState, LockEvent};
 use super::spec::{LayerSpec, WindowSpec};
 
 pub trait MultiApp {
@@ -37,6 +38,10 @@ pub trait MultiApp {
     fn config_changed(&mut self, _host: &mut Host<'_>, _text: LayerTexts) {}
 
     fn scale_changed(&mut self, _host: &mut Host<'_>, _surface: SurfaceId, _scale: f32) {}
+
+    fn session_lock(&mut self, _host: &mut Host<'_>, _ev: LockEvent) {}
+
+    fn keyboard(&mut self, _host: &mut Host<'_>, _state: &KeyboardState) {}
 }
 
 pub struct Host<'a> {
@@ -88,6 +93,14 @@ impl Host<'_> {
 
     pub fn quit(&mut self) {
         self.st.exit = true;
+    }
+
+    pub fn lock_session(&mut self) -> Result<()> {
+        self.st.lock_session()
+    }
+
+    pub fn unlock_session(&mut self) {
+        self.st.unlock_session();
     }
 
     pub fn close_dialog(&mut self, surface: SurfaceId, id: DialogId) {

@@ -4475,7 +4475,6 @@ name = "rot-greeter"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff",
  "rot-core",
  "rot-sys",
  "rot-ui",
@@ -4571,6 +4570,19 @@ name = "rot-layout"
 version = "0.1.0"
 dependencies = [
  "rot-base",
+ "serde",
+]
+
+[[package]]
+name = "rot-lock"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures-lite",
+ "rot-core",
+ "rot-desktop",
+ "rot-sys",
+ "rot-ui",
  "serde",
 ]
 

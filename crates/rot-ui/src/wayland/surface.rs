@@ -57,6 +57,16 @@ impl State {
                 apply_layer(&l, ls);
                 Surf::Layer(l)
             }
+            SurfaceKind::Lock => {
+                let lock = self
+                    .session_lock
+                    .as_ref()
+                    .context("lock surfaces need a session lock")?;
+                let out = output
+                    .and_then(|o| self.wl_output(o))
+                    .context("a lock surface needs an output")?;
+                Surf::Lock(lock.create_lock_surface(wl, &out, &qh))
+            }
         };
         let is_layer = matches!(surf, Surf::Layer(_));
         self.wins.push(Win {
