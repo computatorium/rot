@@ -10,6 +10,7 @@ use rot_core::fmt;
 use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::MimeDb;
 use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Change, ClipData, Column, ColumnWidth, ComboBox,
@@ -685,12 +686,6 @@ impl Reader {
             v.set_night(night);
             v.set_fit(fit);
         });
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
     }
 
     fn with_view<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut View) -> R) -> Option<R> {
@@ -2231,65 +2226,8 @@ impl Reader {
             "page_delete" => self.confirm_delete_pages(ui),
             "undo" => self.undo_pages(ui),
             "redo" => self.redo_pages(ui),
-            "preferences" => {
-                if let Some(e) = self.component.open_preferences(ui, None) {
-                    self.problem(ui, e);
-                }
-            }
-            c if self.component.handle_help(
-                ui,
-                self.menu,
-                &rot_ui::about!("Reader", "x-office-document"),
-                c,
-            ) => {}
+            c if self.handle_standard(ui, c) => {}
             _ => {}
-        }
-    }
-
-    fn config_reloaded(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let problem = problem_line(&loaded.problems);
-        let old = std::mem::replace(&mut self.cfg, loaded.value);
-        self.bind_keys(ui);
-        if old.reader != self.cfg.reader {
-            if old.reader.cache_mb != self.cfg.reader.cache_mb {
-                let bytes = self.cfg.cache_bytes();
-                self.with_view(ui, |v| v.set_cache_bytes(bytes));
-            }
-            if (
-                old.reader.layout.as_str(),
-                old.reader.dual,
-                old.reader.dual_first_single,
-            ) != (
-                self.cfg.reader.layout.as_str(),
-                self.cfg.reader.dual,
-                self.cfg.reader.dual_first_single,
-            ) {
-                let mode = if self.cfg.paged() {
-                    Mode::Single
-                } else {
-                    Mode::Continuous
-                };
-                let (dual, first) = (self.cfg.reader.dual, self.cfg.reader.dual_first_single);
-                self.with_view(ui, |v| v.configure(mode, dual, first));
-            }
-            if old.reader.reflow_em != self.cfg.reader.reflow_em {
-                let em = self.cfg.reader.reflow_em;
-                self.set_em(ui, em);
-            }
-            if old.reader.night != self.cfg.reader.night {
-                let n = self.cfg.reader.night;
-                self.with_view(ui, |v| v.set_night(n));
-            }
-            if old.reader.sidebar != self.cfg.reader.sidebar {
-                let on = self.cfg.reader.sidebar;
-                self.set_sidebar(ui, on);
-            }
-        }
-        self.sync_all(ui);
-        match problem {
-            Some(p) => self.problem(ui, p),
-            None => self.say(ui, "Preferences reloaded."),
         }
     }
 
@@ -2395,9 +2333,7 @@ impl App for Reader {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: rot_core::config::LayerTexts) {
-        if self.component.owns(&texts) {
-            self.config_reloaded(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn key(&mut self, ui: &mut Ui, k: &KeyPress) -> bool {
@@ -2473,5 +2409,63 @@ impl App for Reader {
 impl StatusReport for Reader {
     fn status_bar(&self) -> Id<StatusBar> {
         self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Reader {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: rot_ui::about!("Reader", "x-office-document"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        self.bind_keys(ui);
+        if old.reader != self.cfg.reader {
+            if old.reader.cache_mb != self.cfg.reader.cache_mb {
+                let bytes = self.cfg.cache_bytes();
+                self.with_view(ui, |v| v.set_cache_bytes(bytes));
+            }
+            if (
+                old.reader.layout.as_str(),
+                old.reader.dual,
+                old.reader.dual_first_single,
+            ) != (
+                self.cfg.reader.layout.as_str(),
+                self.cfg.reader.dual,
+                self.cfg.reader.dual_first_single,
+            ) {
+                let mode = if self.cfg.paged() {
+                    Mode::Single
+                } else {
+                    Mode::Continuous
+                };
+                let (dual, first) = (self.cfg.reader.dual, self.cfg.reader.dual_first_single);
+                self.with_view(ui, |v| v.configure(mode, dual, first));
+            }
+            if old.reader.reflow_em != self.cfg.reader.reflow_em {
+                let em = self.cfg.reader.reflow_em;
+                self.set_em(ui, em);
+            }
+            if old.reader.night != self.cfg.reader.night {
+                let n = self.cfg.reader.night;
+                self.with_view(ui, |v| v.set_night(n));
+            }
+            if old.reader.sidebar != self.cfg.reader.sidebar {
+                let on = self.cfg.reader.sidebar;
+                self.set_sidebar(ui, on);
+            }
+        }
+        self.sync_all(ui);
+        match problem {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
+        }
     }
 }

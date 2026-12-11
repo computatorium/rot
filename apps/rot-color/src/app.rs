@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::undo::Undo;
 use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, ButtonRole, ClipData, ColorButton, ColorPicker, Column, ColumnWidth,
@@ -255,12 +256,6 @@ impl ColorApp {
         ui.accept_drops(root, &accepted);
         ui.set_focus(Some(picker.id()));
         app
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
     }
 
     fn style(&self) -> Style {
@@ -847,17 +842,10 @@ impl ColorApp {
         }
     }
 
-    fn open_preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
-    }
-
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => ui.quit(),
-            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
-            "preferences" => self.open_preferences(ui, None),
+            c if self.handle_standard(ui, c) => {}
             "pick" => self.start_pick(ui),
             "undo" => self.step(ui, false),
             "redo" => self.step(ui, true),
@@ -894,19 +882,6 @@ impl ColorApp {
         };
         if let Some(c) = color {
             self.set_color(ui, c, w != self.history_grid.id(), true);
-        }
-    }
-
-    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let problem = problem_line(&loaded.problems);
-        self.cfg = loaded.value;
-        self.history.truncate(self.cfg.color.history);
-        self.bind_keys(ui);
-        self.fill_history(ui);
-        self.refresh(ui);
-        if let Some(p) = problem {
-            self.problem(ui, p);
         }
     }
 }
@@ -949,7 +924,7 @@ impl App for ColorApp {
         self.waker = Some(waker);
         self.sync_undo(ui);
         if let Some(focus) = self.preferences.take() {
-            self.open_preferences(ui, focus.as_deref());
+            self.preferences(ui, focus.as_deref());
         }
     }
 
@@ -965,9 +940,7 @@ impl App for ColorApp {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.config_reloaded(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
@@ -1017,5 +990,29 @@ impl App for ColorApp {
 impl StatusReport for ColorApp {
     fn status_bar(&self) -> Id<StatusBar> {
         self.status
+    }
+}
+
+impl rot_ui::standard::Configured for ColorApp {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: ABOUT,
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        self.cfg = loaded.value;
+        self.history.truncate(self.cfg.color.history);
+        self.bind_keys(ui);
+        self.fill_history(ui);
+        self.refresh(ui);
+        if let Some(p) = problem {
+            self.problem(ui, p);
+        }
     }
 }

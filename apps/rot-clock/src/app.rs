@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::{
     App, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, JobFailed, Layout,
     MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator, SidebarStack,
@@ -187,12 +188,6 @@ impl Clock {
         }
         c.show_page(ui, page);
         c
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
     }
 
     fn now(&self) -> Zoned {
@@ -495,8 +490,7 @@ impl Clock {
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => ui.quit(),
-            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
-            "preferences" => self.preferences(ui, None),
+            c if self.handle_standard(ui, c) => {}
             "refresh" => {
                 if let Some(s) = &mut self.store {
                     match s.load() {
@@ -856,12 +850,6 @@ impl Clock {
         self.schedule();
     }
 
-    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
-    }
-
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, r: DialogResult) {
         let Some(p) = ui.take_dialog_tag::<Pending>(id) else {
             return;
@@ -971,30 +959,6 @@ impl Clock {
                 ),
             );
         }
-    }
-
-    fn apply_config(&mut self, ui: &mut Ui, texts: &LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let wake_changed = loaded.value.clock.wake_system != self.cfg.clock.wake_system;
-        self.cfg = loaded.value;
-        match problem_line(&loaded.problems) {
-            Some(p) => self.problem(ui, p),
-            None => self.say(ui, "Preferences reloaded."),
-        }
-        self.bind_keys(ui);
-        if wake_changed {
-            if self.cfg.clock.wake_system
-                && let Some(w) = self.waker.clone()
-            {
-                let _ = w.spawn_job("clock-wake-probe", || {
-                    WakeProbed(units::probe_wake_system().map_err(|e| format!("{e:#}")))
-                });
-            }
-            self.sync(false);
-        }
-        self.refresh_page(ui);
-        self.update_chrome(ui);
-        self.schedule();
     }
 }
 
@@ -1106,9 +1070,7 @@ impl App for Clock {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.apply_config(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
@@ -1172,5 +1134,40 @@ impl Clock {
 impl StatusReport for Clock {
     fn status_bar(&self) -> rot_ui::Id<rot_ui::StatusBar> {
         self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Clock {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: ABOUT,
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let wake_changed = loaded.value.clock.wake_system != self.cfg.clock.wake_system;
+        self.cfg = loaded.value;
+        match problem_line(&loaded.problems) {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
+        }
+        self.bind_keys(ui);
+        if wake_changed {
+            if self.cfg.clock.wake_system
+                && let Some(w) = self.waker.clone()
+            {
+                let _ = w.spawn_job("clock-wake-probe", || {
+                    WakeProbed(units::probe_wake_system().map_err(|e| format!("{e:#}")))
+                });
+            }
+            self.sync(false);
+        }
+        self.refresh_page(ui);
+        self.update_chrome(ui);
+        self.schedule();
     }
 }

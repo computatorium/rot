@@ -11,6 +11,7 @@ use rot_core::service;
 use rot_core::watch;
 use rot_ui::StatusReport;
 use rot_ui::standard::{Component, problem_line};
+use rot_ui::standard::{Configured, Standard};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Checkbox, ColorButton, Column, ComboBox, Container,
     DateEdit, DateGrid, DayItem, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec,
@@ -541,12 +542,6 @@ impl Calendar {
         app.build_sidebar(ui);
         app.refresh(ui);
         app
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
     }
 
     fn first(&self) -> Weekday {
@@ -1992,12 +1987,7 @@ impl Calendar {
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => ui.quit(),
-            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
-            "preferences" => {
-                if let Some(e) = self.component.open_preferences(ui, None) {
-                    self.problem(ui, e);
-                }
-            }
+            c if self.handle_standard(ui, c) => {}
             "refresh" => self.reload(ui),
             "undo" => self.step_history(ui, false),
             "redo" => self.step_history(ui, true),
@@ -2337,29 +2327,7 @@ impl App for Calendar {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            let loaded = self.component.reload::<Config>(&texts);
-            let problem = problem_line(&loaded.problems);
-            let reminders = loaded.value.calendar.reminders != self.cfg.calendar.reminders;
-            self.cfg = loaded.value;
-            if reminders {
-                self.apply_reminders(ui);
-            }
-            self.bind_keys(ui);
-            let (first, numbers) = (self.cfg.first_weekday(), self.cfg.calendar.week_numbers);
-            for grid in [self.mini, self.month] {
-                ui.update(grid, |g| {
-                    g.set_week_numbers(numbers) | g.set_first_weekday(first)
-                });
-            }
-            for grid in self.years.clone() {
-                ui.update(grid, |g| g.set_first_weekday(first));
-            }
-            if let Some(p) = problem {
-                self.problem(ui, p);
-            }
-            self.refresh(ui);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
@@ -2475,5 +2443,42 @@ impl App for Calendar {
 impl StatusReport for Calendar {
     fn status_bar(&self) -> Id<StatusBar> {
         self.status
+    }
+}
+
+impl Configured for Calendar {
+    fn standard(&self) -> Standard<'_> {
+        Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: ABOUT,
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        {
+            let loaded = self.component.reload::<Config>(texts);
+            let problem = problem_line(&loaded.problems);
+            let reminders = loaded.value.calendar.reminders != self.cfg.calendar.reminders;
+            self.cfg = loaded.value;
+            if reminders {
+                self.apply_reminders(ui);
+            }
+            self.bind_keys(ui);
+            let (first, numbers) = (self.cfg.first_weekday(), self.cfg.calendar.week_numbers);
+            for grid in [self.mini, self.month] {
+                ui.update(grid, |g| {
+                    g.set_week_numbers(numbers) | g.set_first_weekday(first)
+                });
+            }
+            for grid in self.years.clone() {
+                ui.update(grid, |g| g.set_first_weekday(first));
+            }
+            if let Some(p) = problem {
+                self.problem(ui, p);
+            }
+            self.refresh(ui);
+        }
     }
 }

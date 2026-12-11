@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
 use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::{
     Align, App, Column, ColumnWidth, Container, DialogId, DialogResult, Empty, Event, Id,
     JobFailed, Layout, List, MenuBar, Message, Separator, SplitPane, StatusBar, Table, Tabs,
@@ -279,12 +280,6 @@ impl Editor {
         ed
     }
 
-    pub fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
-    }
-
     pub fn index_of(&self, id: u64) -> Option<usize> {
         self.pages.iter().position(|p| p.id == id)
     }
@@ -388,9 +383,7 @@ impl App for Editor {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.reload_config(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
@@ -401,5 +394,47 @@ impl App for Editor {
 impl StatusReport for Editor {
     fn status_bar(&self) -> Id<StatusBar> {
         self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Editor {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: rot_ui::about!("Editor", "accessories-text-editor"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<crate::config::Config>(texts);
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        let (o, n) = (&old.editor, &self.cfg.editor);
+        if o.wrap != n.wrap {
+            self.view.wrap = n.wrap;
+            self.view.wrap_touched = true;
+        }
+        if o.line_numbers != n.line_numbers {
+            self.view.line_numbers = n.line_numbers;
+        }
+        if o.show_whitespace != n.show_whitespace {
+            self.view.whitespace = n.show_whitespace;
+        }
+        if o.side_panel != n.side_panel {
+            self.view.side = n.side_panel;
+            let collapsed = !self.view.side;
+            ui.update(self.side, |s| s.set_collapsed(collapsed));
+        }
+        match rot_ui::standard::problem_line(&loaded.problems) {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
+        }
+        self.bind_keys(ui);
+        for i in 0..self.pages.len() {
+            self.apply_options(ui, i);
+            self.apply_highlighter(ui, i);
+        }
+        self.refresh_status(ui);
     }
 }

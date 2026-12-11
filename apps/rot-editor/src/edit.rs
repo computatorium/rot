@@ -1,3 +1,4 @@
+use rot_ui::standard::Configured;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -434,13 +435,7 @@ impl Editor {
                 self.apply_options(ui, i);
                 self.refresh_status(ui);
             }
-            "preferences" => self.preferences(ui, None),
-            c if self.component.handle_help(
-                ui,
-                self.menu,
-                &rot_ui::about!("Editor", "accessories-text-editor"),
-                c,
-            ) => {}
+            c if self.handle_standard(ui, c) => {}
             _ => {}
         }
     }
@@ -1426,12 +1421,6 @@ impl Editor {
                     );
                 }
             }
-        }
-    }
-
-    pub fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
         }
     }
 

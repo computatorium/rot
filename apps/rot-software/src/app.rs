@@ -6,6 +6,7 @@ use rot_core::news;
 use rot_core::pacman::{self, Package, Recorded, Transaction};
 use rot_sys::cancel::CancelToken;
 use rot_ui::StatusReport;
+use rot_ui::standard::{Configured, Standard};
 use rot_ui::{
     Align, App, Button, Checkbox, Column, ColumnWidth, Container, Empty, Event, Field, Finder, Id,
     JobFailed, Label, Layout, MenuBar, MenuItem, MenuSpec, Message, Progress, SearchField,
@@ -620,18 +621,6 @@ impl Software {
             confirm,
             cancel,
             close,
-        }
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.config.keys)) {
-            self.problem(ui, msg);
-        }
-    }
-
-    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
         }
     }
 
@@ -1766,13 +1755,7 @@ impl Software {
                     });
                 }
             }
-            "preferences" => self.preferences(ui, None),
-            c if self.component.handle_help(
-                ui,
-                self.menu,
-                &rot_ui::about!("Software", "system-software-install"),
-                c,
-            ) => {}
+            c if self.handle_standard(ui, c) => {}
             "install" => {
                 if let Some(w) = self.page_button(false) {
                     self.clicked(ui, w);
@@ -1876,16 +1859,7 @@ impl App for Software {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if !self.component.owns(&texts) {
-            return;
-        }
-        let loaded = self.component.reload::<Config>(&texts);
-        self.config = loaded.value;
-        match problem_line(&loaded.problems) {
-            Some(p) => self.problem(ui, p),
-            None => self.say(ui, "Preferences reloaded."),
-        }
-        self.bind_keys(ui);
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
@@ -1947,5 +1921,26 @@ fn tools_menu() -> Vec<MenuItem> {
 impl StatusReport for Software {
     fn status_bar(&self) -> Id<StatusBar> {
         self.status
+    }
+}
+
+impl Configured for Software {
+    fn standard(&self) -> Standard<'_> {
+        Standard {
+            component: &self.component,
+            keys: &self.config.keys,
+            menu: self.menu,
+            about: rot_ui::about!("Software", "system-software-install"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        self.config = loaded.value;
+        match problem_line(&loaded.problems) {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
+        }
+        self.bind_keys(ui);
     }
 }

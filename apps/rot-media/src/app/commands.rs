@@ -1,3 +1,4 @@
+use rot_ui::standard::Configured;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -605,13 +606,7 @@ impl Media {
         }
         match c {
             "quit" | "close" => self.shutdown(ui),
-            "preferences" => self.preferences(ui, None),
-            c if self.component.handle_help(
-                ui,
-                self.ids.bar,
-                &rot_ui::about!("Media", "multimedia-player"),
-                c,
-            ) => {}
+            c if self.handle_standard(ui, c) => {}
             "properties" => self.properties(ui),
             "find" => ui.set_focus(Some(self.ids.search.id())),
             "select_all" => self.select_all(ui),

@@ -15,6 +15,7 @@ use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::MimeDb;
 use rot_desktop::thumbs::{self, Size};
 use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::{
     ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Align, App, Backdrop, ButtonRole, Cell,
     Change, ClipData, Column, ColumnWidth, Container, DialogBody, DialogButton, DialogId,
@@ -486,18 +487,6 @@ impl Viewer {
             let d = v.set_fit(fit);
             a | b | c | d
         });
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
-    }
-
-    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
     }
 
     fn spawn<F>(&mut self, ui: &mut Ui, name: &str, job: F) -> bool
@@ -2090,13 +2079,7 @@ impl Viewer {
             "copy" => self.copy_image(ui),
             "open_map" => self.open_map(ui),
             "delete" => self.delete_target(ui),
-            "preferences" => self.preferences(ui, None),
-            c if self.component.handle_help(
-                ui,
-                self.menu,
-                &rot_ui::about!("Image", "image-x-generic"),
-                c,
-            ) => {}
+            c if self.handle_standard(ui, c) => {}
             c if let Some(choice) = rot_ui::recent_choice(c) => self.recent_choice(ui, choice),
             "sort.name" => self.sort(ui, Some(Sort::Name), None),
             "sort.modified" => self.sort(ui, Some(Sort::Modified), None),
@@ -2199,38 +2182,6 @@ impl Viewer {
         if let Some(i) = row {
             self.set_browser(ui, false);
             self.goto(ui, i);
-        }
-    }
-
-    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let problem = problem_line(&loaded.problems);
-        let old = std::mem::replace(&mut self.cfg, loaded.value);
-        self.bind_keys(ui);
-        if old.image.cache_mb != self.cfg.image.cache_mb {
-            self.cache = Lru::new(self.cfg.cache_bytes());
-        }
-        if old.image.filmstrip != self.cfg.image.filmstrip {
-            self.strip_on = self.cfg.image.filmstrip;
-        }
-        if old.image.info != self.cfg.image.info {
-            self.info_on = self.cfg.image.info;
-        }
-        if (old.image.sort.as_str(), old.image.sort_desc)
-            != (self.cfg.image.sort.as_str(), self.cfg.image.sort_desc)
-        {
-            self.sort(
-                ui,
-                Some(Sort::parse(&self.cfg.image.sort)),
-                Some(self.cfg.image.sort_desc),
-            );
-        }
-        self.apply_view_config(ui);
-        self.sync_layout(ui);
-        self.sync_menu(ui);
-        match problem {
-            Some(p) => self.problem(ui, p),
-            None => self.say(ui, "Preferences reloaded."),
         }
     }
 
@@ -2478,9 +2429,7 @@ impl App for Viewer {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.config_reloaded(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn key(&mut self, _ui: &mut Ui, _k: &KeyPress) -> bool {
@@ -2537,5 +2486,48 @@ impl App for Viewer {
 impl StatusReport for Viewer {
     fn status_bar(&self) -> Id<StatusBar> {
         self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Viewer {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: rot_ui::about!("Image", "image-x-generic"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        self.bind_keys(ui);
+        if old.image.cache_mb != self.cfg.image.cache_mb {
+            self.cache = Lru::new(self.cfg.cache_bytes());
+        }
+        if old.image.filmstrip != self.cfg.image.filmstrip {
+            self.strip_on = self.cfg.image.filmstrip;
+        }
+        if old.image.info != self.cfg.image.info {
+            self.info_on = self.cfg.image.info;
+        }
+        if (old.image.sort.as_str(), old.image.sort_desc)
+            != (self.cfg.image.sort.as_str(), self.cfg.image.sort_desc)
+        {
+            self.sort(
+                ui,
+                Some(Sort::parse(&self.cfg.image.sort)),
+                Some(self.cfg.image.sort_desc),
+            );
+        }
+        self.apply_view_config(ui);
+        self.sync_layout(ui);
+        self.sync_menu(ui);
+        match problem {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
+        }
     }
 }

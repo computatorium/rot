@@ -10,6 +10,7 @@ use rot_core::fmt;
 use rot_core::watch::MountWatch;
 use rot_desktop::Entry as AppEntry;
 use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::{
     Align, App, Breadcrumbs, Container, DialogId, DialogResult, DragAction, DragActions, Event, Id,
     Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
@@ -844,18 +845,6 @@ impl Explorer {
         e.rebuild_places(ui);
         e.refresh_chrome(ui);
         e
-    }
-
-    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
     }
 
     fn trash_dir(&self) -> TrashDir {
@@ -1804,13 +1793,7 @@ impl Explorer {
             }
             "properties" => self.properties(ui),
             "bookmark" => self.toggle_bookmark(ui),
-            "preferences" => self.preferences(ui, None),
-            c if self.component.handle_help(
-                ui,
-                self.menu,
-                &rot_ui::about!("Explorer", "system-file-manager"),
-                c,
-            ) => {}
+            c if self.handle_standard(ui, c) => {}
             "sort.asc" | "sort.desc" => {
                 self.cur.sort.desc = cmd == "sort.desc";
                 self.resort(ui);
@@ -3506,28 +3489,6 @@ impl Explorer {
             self.resort(ui);
         }
     }
-
-    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let problem = problem_line(&loaded.problems);
-        let single_click = loaded.value.explorer.single_click != self.cfg.explorer.single_click;
-        let old = std::mem::replace(&mut self.cfg, loaded.value);
-        self.apply_view_defaults(ui, &old);
-        self.rebuild_places(ui);
-        self.thumbs_on.set(self.cfg.explorer.thumbnails);
-        self.sync_views(ui);
-        self.bind_keys(ui);
-        if single_click {
-            let keys = self.selected_keys(ui);
-            self.rebuild_table(ui, self.cur.mode);
-            self.select_keys(ui, &keys);
-            self.sync_views(ui);
-        }
-        match problem {
-            Some(p) => self.problem(ui, p),
-            None => self.say(ui, "Preferences reloaded."),
-        }
-    }
 }
 
 impl App for Explorer {
@@ -3675,9 +3636,7 @@ impl App for Explorer {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.config_reloaded(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn key(&mut self, ui: &mut Ui, k: &KeyPress) -> bool {
@@ -3818,5 +3777,38 @@ impl App for Explorer {
 impl StatusReport for Explorer {
     fn status_bar(&self) -> Id<StatusBar> {
         self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Explorer {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: rot_ui::about!("Explorer", "system-file-manager"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        let single_click = loaded.value.explorer.single_click != self.cfg.explorer.single_click;
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        self.apply_view_defaults(ui, &old);
+        self.rebuild_places(ui);
+        self.thumbs_on.set(self.cfg.explorer.thumbnails);
+        self.sync_views(ui);
+        self.bind_keys(ui);
+        if single_click {
+            let keys = self.selected_keys(ui);
+            self.rebuild_table(ui, self.cur.mode);
+            self.select_keys(ui, &keys);
+            self.sync_views(ui);
+        }
+        match problem {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
+        }
     }
 }
