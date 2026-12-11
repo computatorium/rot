@@ -123,7 +123,7 @@ impl Env {
                 cfg.rot_repo.as_deref(),
             ))
         }
-        .context("The package databases could not be refreshed, so the software cannot be checked against the repositories. Check the network and the mirrors in /etc/pacman.d/mirrorlist")
+        .context("The package databases could not be refreshed, so the selected software cannot be checked against the repositories")
     }
 }
 
