@@ -9,7 +9,7 @@ use rot_sys::cancel::CancelToken;
 use rot_core::cli::emit;
 use rot_core::fmt;
 use rot_core::usage;
-use rot_install::recovery::Machine;
+use rot_install::recovery::{self, Machine};
 
 use crate::ui;
 
@@ -169,6 +169,7 @@ pub fn run(json: bool, yes: bool, cmd: Option<SnapshotCmd>) -> Result<()> {
                 DEFAULT_CONFIG,
                 &numbers,
                 &existing.iter().map(|s| s.number).collect::<Vec<_>>(),
+                recovery::known_good_number(),
             )
             .map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
             for n in &numbers {
@@ -220,6 +221,11 @@ fn known_good(yes: bool) -> Result<()> {
     if !rot_sys::tools::is_root() {
         usage!("marking the known-good state needs root (sudo rot snapshot known-good)");
     }
+    if !recovery::rescue_safe()
+        && let Some(step) = recovery::rescue_withdrawal()
+    {
+        run_logged("rescue", &[step])?;
+    }
     let m = Machine::read().map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
     if let Some(why) = m.skip_reason() {
         eprintln!("Not marked: {why}.");
@@ -247,16 +253,20 @@ fn known_good(yes: bool) -> Result<()> {
     else {
         anyhow::bail!("snapshot {number} was created but cannot be read from /.snapshots");
     };
-    let steps = m.steps(&snap)?;
+    run_logged("known-good", &m.steps(&snap)?)?;
+    eprintln!(
+        "Snapshot {number} is the last known-good state; the boot menu entry \"Rot, last known-good state\" starts it."
+    );
+    Ok(())
+}
+
+fn run_logged(what: &str, steps: &[rot_storage::Step]) -> Result<()> {
     let mut log = TextLog::open(None)?;
     let cancel = CancelToken::new();
     cancel.install_signal_handler()?;
     let mut ex = Executor::new(&SystemRunner, &mut log);
     ex.cancel = cancel;
-    run_steps("known-good", &steps, &ex)?;
-    eprintln!(
-        "Snapshot {number} is the last known-good state; the boot menu entry \"Rot, last known-good state\" starts it."
-    );
+    run_steps(what, steps, &ex)?;
     Ok(())
 }
 

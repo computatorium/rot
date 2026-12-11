@@ -11,6 +11,61 @@ use crate::step::Step;
 
 pub const LOADER_GUID: &str = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
 const EFIVARS: &str = "/sys/firmware/efi/efivars";
+pub const ENTRIES: &str = "/boot/loader/entries";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KernelImage {
+    pub package: String,
+    pub image: String,
+    pub initramfs: String,
+}
+
+impl KernelImage {
+    pub fn for_package(package: &str) -> Option<KernelImage> {
+        if !package.starts_with("linux") || !crate::catalog::valid_package_name(package) {
+            return None;
+        }
+        let (image, initramfs) = match package {
+            "linux-aarch64" => ("Image".to_string(), "initramfs-linux".to_string()),
+            _ => (format!("vmlinuz-{package}"), format!("initramfs-{package}")),
+        };
+        Some(KernelImage {
+            package: package.into(),
+            image,
+            initramfs,
+        })
+    }
+
+    pub fn preset(&self) -> &str {
+        self.initramfs
+            .strip_prefix("initramfs-")
+            .unwrap_or(&self.initramfs)
+    }
+
+    fn suffix(fallback: bool) -> &'static str {
+        if fallback { "-fallback" } else { "" }
+    }
+
+    pub fn initrd(&self, fallback: bool) -> String {
+        format!("{}{}.img", self.initramfs, Self::suffix(fallback))
+    }
+
+    pub fn uki_name(&self, fallback: bool) -> String {
+        format!("rot-{}{}.efi", self.package, Self::suffix(fallback))
+    }
+
+    pub fn entry_name(&self, fallback: bool) -> String {
+        format!("rot-{}{}.conf", self.package, Self::suffix(fallback))
+    }
+
+    pub fn loader_entry(&self, title: &str, dir: &str, fallback: bool, options: &str) -> String {
+        format!(
+            "title   {title}\nlinux   {dir}/{}\ninitrd  {dir}/{}\noptions {options}\n",
+            self.image,
+            self.initrd(fallback)
+        )
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -241,10 +296,10 @@ pub fn preset_images(text: &str) -> (Option<String>, Vec<String>) {
 }
 
 pub fn entry_boots(e: &Entry, pkgbase: &str) -> bool {
-    let image = format!("vmlinuz-{pkgbase}");
+    let image = KernelImage::for_package(pkgbase).map(|k| k.image);
     if let Some(l) = &e.linux {
         let file = l.rsplit('/').next().unwrap_or(l);
-        if file == image {
+        if image.as_deref() == Some(file) {
             return true;
         }
         if l.ends_with(".efi") {

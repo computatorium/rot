@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use crate::discover::{Firmware, Snapshot};
 use crate::lsblk::Disk;
 use crate::plan::{DiskIdentity, Role};
-use crate::receipt::{OwnedResource, Receipt, ownership_check};
+use crate::receipt::{OwnedResource, RECOVERY_DIR, Receipt, ownership_check};
 use crate::refusal::Refusal;
 use crate::steps::Step;
 use crate::verify::{DeviceCheck, DiskCheck, PartCheck};
@@ -207,14 +207,27 @@ impl Removal {
                 )
                 .check(check.clone()),
             );
-            let mut rm = vec!["-f".to_string(), "--".into()];
-            rm.extend(e.paths.iter().map(|p| format!("{ESP_MOUNT}/{p}")));
-            v.push(Step::new(
-                "Delete Rot's files from the EFI system partition",
-                "rm",
-                rm,
-                note.as_str(),
-            ));
+            let (dirs, files): (Vec<&String>, Vec<&String>) =
+                e.paths.iter().partition(|p| p.as_str() == RECOVERY_DIR);
+            for (flag, paths, label) in [
+                (
+                    "-f",
+                    files,
+                    "Delete Rot's files from the EFI system partition",
+                ),
+                (
+                    "-rf",
+                    dirs,
+                    "Delete Rot's known-good kernel copies from the EFI system partition",
+                ),
+            ] {
+                if paths.is_empty() {
+                    continue;
+                }
+                let mut rm = vec![flag.to_string(), "--".into()];
+                rm.extend(paths.iter().map(|p| format!("{ESP_MOUNT}/{p}")));
+                v.push(Step::new(label, "rm", rm, note.as_str()));
+            }
             v.push(Step::new(
                 "Delete EFI/rot if it is empty",
                 "find",

@@ -2,17 +2,18 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use rot_core::boot::{ENTRIES, KernelImage};
 use rot_core::catalog::{Catalog, Repository, Selection, Source};
 use rot_core::greeter::{self, Greeter};
 use rot_storage::plan::{BootLocation, Plan, Role};
-use rot_storage::receipt::RECEIPT_PATH;
+use rot_storage::receipt::{RECEIPT_PATH, RECOVERY_DIR};
 use rot_storage::remove::EFI_ENTRY_PREFIX;
 use rot_storage::{
     DeviceCheck, Filesystem, Firmware, LUKS_SECRET, Receipt, Step, Swap, write_file_step,
 };
 
 use crate::config::{Facts, InstallConfig};
-use crate::files::{self, ConfRepo, FsEntry, Kernel, RootSpec};
+use crate::files::{self, ConfRepo, FsEntry, RootSpec};
 use crate::recovery;
 use crate::secure::{self, Op};
 
@@ -300,7 +301,7 @@ pub struct Install<'a> {
     pub boot: Bootloader,
 
     pub packages: BTreeSet<String>,
-    pub kernels: Vec<Kernel>,
+    pub kernels: Vec<KernelImage>,
 }
 
 fn read_proc(path: &str) -> String {
@@ -326,11 +327,11 @@ fn stop_gpg_agents(t: &str) -> Vec<Step> {
     .collect()
 }
 
-fn kernels(packages: &BTreeSet<String>) -> Vec<Kernel> {
+fn kernels(packages: &BTreeSet<String>) -> Vec<KernelImage> {
     KERNELS
         .iter()
         .filter(|k| packages.contains(**k))
-        .filter_map(|k| Kernel::for_package(k))
+        .filter_map(|k| KernelImage::for_package(k))
         .collect()
 }
 
@@ -561,6 +562,10 @@ impl<'a> Install<'a> {
         self.inputs.cfg.security.secure_boot
     }
 
+    fn rescue(&self) -> bool {
+        self.plan.luks.is_some() && !self.inputs.cfg.security.tpm2_unlock
+    }
+
     fn apply(&self, r: &Root, op: Op, v: &mut Vec<Step>) {
         v.push(match op {
             Op::Write {
@@ -640,7 +645,7 @@ impl<'a> Install<'a> {
             "the initramfs configuration is incomplete",
         ));
         v.push(r.note(
-            r.write("/etc/kernel/cmdline", &format!("{cmdline}\n"), 0o644),
+            r.write(secure::KERNEL_CMDLINE, &format!("{cmdline}\n"), 0o644),
             "the kernel command line file is missing",
         ));
         if !self.unified() {
@@ -666,6 +671,14 @@ impl<'a> Install<'a> {
         }
 
         self.bootloader_steps(&r, &cmdline, tf, &mut v)?;
+        if self.rescue() {
+            for path in recovery::SULOGIN_DROPINS {
+                v.push(r.note(
+                    r.write(path, recovery::SULOGIN_DROPIN, 0o644),
+                    "rescue mode asks for the root password, which is locked: start the installation medium to repair the system",
+                ));
+            }
+        }
         if self.shares_esp() {
             v.push(r.note(
                 r.cmd(
@@ -733,7 +746,7 @@ impl<'a> Install<'a> {
         })
     }
 
-    fn boot_entries(&self) -> Vec<(&Kernel, bool)> {
+    fn boot_entries(&self) -> Vec<(&KernelImage, bool)> {
         self.kernels
             .iter()
             .flat_map(|k| [(k, false), (k, true)])
@@ -889,19 +902,28 @@ impl<'a> Install<'a> {
                 }
                 if !self.unified() {
                     for (k, fallback) in self.boot_entries() {
+                        let title = format!(
+                            "Rot ({}){}",
+                            k.package,
+                            if fallback {
+                                " (fallback initramfs)"
+                            } else {
+                                ""
+                            }
+                        );
                         v.push(r.note(
                             r.write(
-                                &format!("{}/{}", recovery::ENTRIES, k.entry_name(fallback)),
-                                &files::loader_entry(k, cmdline, fallback),
+                                &format!("{ENTRIES}/{}", k.entry_name(fallback)),
+                                &k.loader_entry(&title, "", fallback, cmdline),
                                 0o644,
                             ),
                             "the boot menu lacks this entry",
                         ));
                     }
-                    if let Some(k) = self.kernels.first() {
+                    if let (true, Some(k)) = (self.rescue(), self.kernels.first()) {
                         v.push(r.note(
                             r.write(
-                                &format!("{}/{}", recovery::ENTRIES, recovery::RESCUE_ENTRY),
+                                &format!("{ENTRIES}/{}", recovery::RESCUE_ENTRY),
                                 &recovery::rescue_entry(k, cmdline),
                                 0o644,
                             ),
@@ -922,7 +944,10 @@ impl<'a> Install<'a> {
                 let gc = files::grub_cmdline(cmdline);
                 let mut vars = vec![
                     ("GRUB_CMDLINE_LINUX", gc.as_str()),
-                    ("GRUB_DISABLE_RECOVERY", "false"),
+                    (
+                        "GRUB_DISABLE_RECOVERY",
+                        if self.rescue() { "false" } else { "true" },
+                    ),
                 ];
 
                 if self.plan.luks.is_some() && self.plan.boot == BootLocation::RootFs {
@@ -1056,7 +1081,7 @@ impl<'a> Install<'a> {
                 }
             })
             .collect();
-        if !self.unified() && !self.boot.is_grub() {
+        if self.rescue() && !self.unified() && !self.boot.is_grub() {
             entries.push(recovery::RESCUE_ENTRY.into());
         }
         let mut esp_paths = Vec::new();
@@ -1068,6 +1093,8 @@ impl<'a> Install<'a> {
                     .collect();
                 if !self.unified() {
                     esp_paths.extend(entries.iter().map(|e| format!("loader/entries/{e}")));
+                    esp_paths.push(format!("loader/entries/{}", recovery::KNOWN_GOOD_ENTRY));
+                    esp_paths.push(RECOVERY_DIR.into());
                 }
             }
             Bootloader::SystemdBootShared => {

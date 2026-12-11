@@ -66,13 +66,23 @@ pub fn known_good_step(config: &str, userdata: &str) -> Result<Step> {
     .root())
 }
 
-pub fn delete_step(config: &str, numbers: &[u32], existing: &[u32]) -> Result<Step> {
+pub fn delete_step(
+    config: &str,
+    numbers: &[u32],
+    existing: &[u32],
+    known_good: Option<u32>,
+) -> Result<Step> {
     if numbers.is_empty() {
         bail!("give at least one snapshot number");
     }
     for n in numbers {
         if !existing.contains(n) {
             bail!("there is no snapshot {n} (see `rot snapshot list`)");
+        }
+        if known_good == Some(*n) {
+            bail!(
+                "snapshot {n} is the last known-good state that the boot menu offers; it is replaced after the next good boot"
+            );
         }
     }
     let mut a = base(config)?;

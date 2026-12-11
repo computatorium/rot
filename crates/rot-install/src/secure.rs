@@ -3,7 +3,9 @@ use std::path::Path;
 use rot_sys::fsutil;
 use serde::Serialize;
 
-use crate::files::{self, Kernel};
+use rot_core::boot::{ENTRIES, KernelImage};
+
+use crate::files;
 use crate::recovery;
 
 const EFIVARS: &str = "/sys/firmware/efi/efivars";
@@ -70,7 +72,7 @@ fn run(what: &str, program: &str, args: &[&str]) -> Op {
     }
 }
 
-pub fn uki_path(kernel: &Kernel, fallback: bool) -> String {
+pub fn uki_path(kernel: &KernelImage, fallback: bool) -> String {
     format!("{UKI_DIR}/{}", kernel.uki_name(fallback))
 }
 
@@ -98,7 +100,7 @@ pub fn key_ops(efi_arch: &str) -> Vec<Op> {
     ]
 }
 
-pub fn uki_ops(kernels: &[Kernel]) -> Vec<Op> {
+pub fn uki_ops(kernels: &[KernelImage]) -> Vec<Op> {
     let mut v = vec![
         Op::Write {
             path: UKI_CONF.into(),
@@ -135,7 +137,7 @@ pub fn uki_ops(kernels: &[Kernel]) -> Vec<Op> {
     v
 }
 
-pub fn sign_ops(kernels: &[Kernel]) -> Vec<Op> {
+pub fn sign_ops(kernels: &[KernelImage]) -> Vec<Op> {
     kernels
         .iter()
         .flat_map(|k| [(k, false), (k, true)])
@@ -149,20 +151,13 @@ pub fn sign_ops(kernels: &[Kernel]) -> Vec<Op> {
         .collect()
 }
 
-pub fn retire_entries(kernels: &[Kernel]) -> Op {
-    let mut argv: Vec<String> = vec!["rm".into(), "-rf".into(), "--".into()];
-    for name in [recovery::RESCUE_ENTRY, recovery::KNOWN_GOOD_ENTRY] {
-        argv.push(format!("{}/{name}", recovery::ENTRIES));
-    }
-    argv.push(recovery::KNOWN_GOOD_DIR.into());
+pub fn retire_entries(kernels: &[KernelImage]) -> Op {
+    let mut argv: Vec<String> = vec!["rm".into(), "-f".into(), "--".into()];
+    argv.push(format!("{ENTRIES}/{}", recovery::RESCUE_ENTRY));
     for k in kernels {
         for fallback in [false, true] {
-            argv.push(format!("{}/{}", recovery::ENTRIES, k.entry_name(fallback)));
-            argv.push(format!(
-                "/boot/{}{}.img",
-                k.initramfs,
-                if fallback { "-fallback" } else { "" }
-            ));
+            argv.push(format!("{ENTRIES}/{}", k.entry_name(fallback)));
+            argv.push(format!("/boot/{}", k.initrd(fallback)));
         }
     }
     Op::Run {

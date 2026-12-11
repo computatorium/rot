@@ -126,7 +126,6 @@ impl Facts {
             })
             .map(str::to_string)
             .collect();
-        let snapshots = rot_storage::snapshot::list(Path::new("/.snapshots")).unwrap_or_default();
         Ok(Facts {
             rot_packages,
             installed,
@@ -135,7 +134,7 @@ impl Facts {
             greetd_owners,
             enabled_units,
             keys,
-            recovery: recovery::removal_steps(&snapshots),
+            recovery: recovery::removal_steps(),
         })
     }
 }
@@ -241,8 +240,8 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
     }
     if !f.recovery.is_empty() {
         lines.push(format!(
-            "Delete Rot's last known-good boot entry, its kernel copy in {} and the known-good snapshots.",
-            recovery::KNOWN_GOOD_DIR
+            "Delete Rot's rescue and last known-good boot entries, the kernel copies in {}, the writable known-good copy and the known-good snapshots.",
+            recovery::known_good_dir()
         ));
         steps.extend(f.recovery.iter().cloned());
     }
