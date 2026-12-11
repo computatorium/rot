@@ -10,7 +10,7 @@ use rot_ui::{Cell, Image, SortDir, TableModel};
 use rot_core::fmt::clock;
 
 use crate::library::{Song, album_key};
-use crate::player::Entry;
+use rot_playback::player::Entry;
 
 pub fn file_title(path: &str) -> String {
     let name = path.rsplit('/').next().unwrap_or(path);

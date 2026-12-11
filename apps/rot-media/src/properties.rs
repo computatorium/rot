@@ -4,7 +4,7 @@ use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::tag::Accessor;
 use rot_core::fmt::{self, clock};
 
-use crate::player::{Lists, TrackKind};
+use rot_playback::player::{Lists, TrackKind};
 
 pub struct Live<'a> {
     pub duration: f64,

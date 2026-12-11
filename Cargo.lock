@@ -4613,6 +4613,8 @@ dependencies = [
  "rot-codec",
  "rot-core",
  "rot-desktop",
+ "rot-playback",
+ "rot-plex",
  "rot-sys",
  "rot-ui",
  "serde",
@@ -4637,6 +4639,54 @@ dependencies = [
  "serde",
  "serde_json",
  "zbus",
+]
+
+[[package]]
+name = "rot-music"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "lofty",
+ "rot-base",
+ "rot-codec",
+ "rot-core",
+ "rot-desktop",
+ "rot-playback",
+ "rot-plex",
+ "rot-search",
+ "rot-sys",
+ "rot-ui",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
+ "walkdir",
+]
+
+[[package]]
+name = "rot-playback"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "libmpv2",
+ "rot-desktop",
+ "rot-sys",
+ "rot-ui",
+ "zbus",
+]
+
+[[package]]
+name = "rot-plex"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "getrandom 0.3.4",
+ "rot-core",
+ "rot-desktop",
+ "rot-sys",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

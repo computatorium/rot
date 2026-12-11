@@ -1,0 +1,584 @@
+component = "music"
+schema = 1
+title = "Music player"
+app = "rot-music"
+include = ["standard"]
+
+[[group]]
+id = "library"
+title = "Library"
+
+[[group]]
+id = "view"
+title = "View"
+
+[[group]]
+id = "playback"
+title = "Playback"
+
+[[group]]
+id = "plex"
+title = "Plex"
+
+[[group]]
+id = "advanced"
+title = "Advanced"
+
+[[key]]
+path = "library.folders"
+group = "library"
+type = "list"
+item = { type = "path", kind = "dir" }
+default = []
+label = "Watched folders"
+help = "Folders scanned into the library. Empty uses the Music folder."
+
+[[key]]
+path = "library.watch"
+group = "library"
+type = "bool"
+default = true
+label = "Watch folders for changes"
+help = "Rescan automatically when files are added, removed or edited."
+
+[[key]]
+path = "library.write_ratings"
+group = "library"
+type = "bool"
+default = false
+label = "Write ratings into the files"
+help = "Also store a rating in the RATING tag of the file. Ratings and play counts are always kept in the library either way."
+
+[[key]]
+path = "library.rename_template"
+group = "library"
+type = "string"
+default = "%albumartist%/%album%/[%disc:2%-]%track:2% %title%"
+label = "Rename template"
+help = "Used by Rename and move files. %field% inserts a tag, %track:2% pads to two digits, and [ ... ] is dropped when a field inside is empty."
+
+[[key]]
+path = "view.columns"
+group = "view"
+type = "list"
+item = { type = "choice", choices = [["title", "Title"], ["artist", "Artist"], ["albumartist", "Album artist"], ["album", "Album"], ["genre", "Genre"], ["composer", "Composer"], ["year", "Year"], ["track", "Track number"], ["disc", "Disc"], ["length", "Length"], ["bitrate", "Bitrate"], ["samplerate", "Sample rate"], ["bitdepth", "Bit depth"], ["channels", "Channels"], ["format", "Format"], ["size", "File size"], ["rating", "Rating"], ["plays", "Play count"], ["lastplayed", "Last played"], ["added", "Date added"], ["modified", "Date modified"], ["gain", "ReplayGain"], ["comment", "Comment"], ["path", "Path"], ["folder", "Folder"], ["art", "Artwork"], ["mbid", "MusicBrainz ID"]] }
+default = ["track", "title", "artist", "album", "year", "genre", "length", "rating"]
+label = "Track list columns"
+help = "The columns shown, left to right. Drag a header to reorder and right-click a header to show or hide columns."
+
+[[key]]
+path = "view.facets"
+group = "view"
+type = "list"
+item = { type = "choice", choices = [["artist", "Artist"], ["albumartist", "Album artist"], ["album", "Album"], ["genre", "Genre"], ["composer", "Composer"], ["year", "Year"], ["format", "Format"], ["rating", "Rating"], ["folder", "Folder"]] }
+default = ["genre", "albumartist", "album"]
+label = "Facet browser"
+help = "The fields that filter the list, left to right, each narrowing the next."
+
+[[key]]
+path = "view.facets_shown"
+group = "view"
+type = "bool"
+default = true
+label = "Show the facet browser"
+
+[[key]]
+path = "view.sidebar_shown"
+group = "view"
+type = "bool"
+default = true
+label = "Show the sidebar"
+
+[[key]]
+path = "view.sort"
+group = "view"
+type = "choice"
+choices = [["title", "Title"], ["artist", "Artist"], ["albumartist", "Album artist"], ["album", "Album"], ["genre", "Genre"], ["composer", "Composer"], ["year", "Year"], ["track", "Track number"], ["disc", "Disc"], ["length", "Length"], ["bitrate", "Bitrate"], ["samplerate", "Sample rate"], ["bitdepth", "Bit depth"], ["channels", "Channels"], ["format", "Format"], ["size", "File size"], ["rating", "Rating"], ["plays", "Play count"], ["lastplayed", "Last played"], ["added", "Date added"], ["modified", "Date modified"], ["gain", "ReplayGain"], ["comment", "Comment"], ["path", "Path"], ["folder", "Folder"], ["art", "Artwork"], ["mbid", "MusicBrainz ID"]]
+default = "albumartist"
+label = "Default sort"
+help = "How the track list is ordered. Click a column header to change it for now."
+
+[[key]]
+path = "view.sort_descending"
+group = "view"
+type = "bool"
+default = false
+label = "Sort backwards"
+
+[[key]]
+path = "playback.volume"
+group = "playback"
+type = "int"
+min = 0
+max = 150
+unit = "%"
+default = 100
+label = "Start volume"
+control = "slider"
+
+[[key]]
+path = "playback.replaygain"
+group = "playback"
+type = "choice"
+choices = [["off", "Off"], ["track", "Track gain"], ["album", "Album gain"]]
+default = "track"
+label = "ReplayGain"
+help = "Level tracks from their ReplayGain tags. Plex tracks use the server's loudness analysis."
+
+[[key]]
+path = "playback.preamp"
+group = "playback"
+type = "float"
+min = -15.0
+max = 15.0
+unit = "dB"
+default = 0.0
+label = "ReplayGain pre-amp"
+
+[[key]]
+path = "playback.gapless"
+group = "playback"
+type = "choice"
+choices = [["off", "Off"], ["weak", "Gapless when the format matches"], ["always", "Always gapless"]]
+default = "weak"
+label = "Gapless playback"
+help = "Play consecutive tracks without a pause. mpv prepares the next track while the current one plays."
+
+[[key]]
+path = "playback.exclusive"
+group = "playback"
+type = "bool"
+default = false
+label = "Exclusive output"
+help = "Open the audio device exclusively so nothing else mixes into the stream. With a fixed device and ReplayGain off this is as close to bit-perfect as mpv gets."
+applies = "restart"
+
+[[key]]
+path = "playback.device"
+group = "playback"
+type = "string"
+default = ""
+label = "Audio device"
+help = "An mpv audio device name such as pipewire or alsa/hw:0,0. Empty uses the system default. mpv --audio-device=help lists them."
+applies = "restart"
+
+[[key]]
+path = "playback.count_after"
+group = "playback"
+type = "int"
+min = 10
+max = 100
+unit = "%"
+default = 90
+label = "Count a play after"
+help = "How much of a track must play before it counts as played, for play counts and Plex history."
+
+[[key]]
+path = "playback.seek_step"
+group = "playback"
+type = "int"
+min = 1
+max = 600
+unit = "s"
+default = 10
+label = "Seek step"
+
+[[key]]
+path = "playback.mpv"
+group = "advanced"
+type = "map"
+key_type = "string"
+value = { type = "string" }
+default = {}
+label = "mpv options"
+help = "Extra mpv options, one name and value per row."
+applies = "restart"
+
+[[key]]
+path = "plex.quality"
+group = "plex"
+type = "choice"
+choices = [["original", "Original (direct play)"], ["320", "320 kbps"], ["256", "256 kbps"], ["192", "192 kbps"], ["128", "128 kbps"], ["96", "96 kbps"], ["64", "64 kbps"]]
+default = "original"
+label = "Streaming quality"
+help = "Original plays the file as stored. Lower settings ask the server to transcode to MP3."
+
+[[key]]
+path = "plex.report_progress"
+group = "plex"
+type = "bool"
+default = true
+label = "Report progress to the server"
+help = "Tell Plex what you play so play counts, history and recent plays stay current."
+
+[[key]]
+path = "plex.allow_plain_http"
+group = "plex"
+type = "bool"
+default = false
+label = "Allow unencrypted connections on the home network"
+help = "Servers are reached over HTTPS. Turn this on only for a server that has no certificate and sits on your own network."
+
+[[key]]
+path = "plex.download_limit"
+group = "plex"
+type = "int"
+min = 1
+max = 2048
+unit = "GiB"
+default = 10
+label = "Offline download limit"
+help = "Downloaded albums and playlists are kept up to this size; the oldest are removed first."
+
+[[command]]
+name = "play_pause"
+chord = "Space"
+scope = "focused"
+label = "Play or pause"
+menu = "Playback"
+
+[[command]]
+name = "stop"
+chord = "Ctrl+."
+scope = "global"
+label = "Stop"
+menu = "Playback"
+
+[[command]]
+name = "next"
+chord = "Ctrl+Right"
+scope = "global"
+label = "Next track"
+menu = "Playback"
+
+[[command]]
+name = "previous"
+chord = "Ctrl+Left"
+scope = "global"
+label = "Previous track"
+menu = "Playback"
+
+[[command]]
+name = "seek_forward"
+chord = "Right"
+scope = "focused"
+label = "Seek forward"
+menu = "Playback"
+
+[[command]]
+name = "seek_back"
+chord = "Left"
+scope = "focused"
+label = "Seek back"
+menu = "Playback"
+
+[[command]]
+name = "seek_forward_large"
+chord = "Shift+Right"
+scope = "global"
+label = "Seek forward a lot"
+menu = "Playback"
+
+[[command]]
+name = "seek_back_large"
+chord = "Shift+Left"
+scope = "global"
+label = "Seek back a lot"
+menu = "Playback"
+
+[[command]]
+name = "volume_up"
+chord = "Ctrl+Up"
+scope = "global"
+label = "Volume up"
+menu = "Playback"
+
+[[command]]
+name = "volume_down"
+chord = "Ctrl+Down"
+scope = "global"
+label = "Volume down"
+menu = "Playback"
+
+[[command]]
+name = "mute"
+chord = "Ctrl+M"
+scope = "global"
+label = "Mute"
+menu = "Playback"
+
+[[command]]
+name = "shuffle"
+chord = "Ctrl+H"
+scope = "global"
+label = "Shuffle"
+menu = "Playback"
+
+[[command]]
+name = "repeat"
+chord = "Ctrl+J"
+scope = "global"
+label = "Repeat"
+menu = "Playback"
+
+[[command]]
+name = "play_now"
+chord = "Return"
+scope = "focused"
+label = "Play selected"
+menu = "Playback"
+
+[[command]]
+name = "enqueue"
+chord = "Shift+Return"
+scope = "focused"
+label = "Add selected to the queue"
+menu = "Playback"
+
+[[command]]
+name = "play_next"
+chord = "Ctrl+Return"
+scope = "focused"
+label = "Play selected next"
+menu = "Playback"
+
+[[command]]
+name = "clear_queue"
+chord = "Ctrl+Shift+Delete"
+scope = "global"
+label = "Clear the queue"
+menu = "Playback"
+
+[[command]]
+name = "remove"
+chord = "Delete"
+scope = "focused"
+label = "Remove from the queue"
+menu = "Edit"
+
+[[command]]
+name = "move_up"
+chord = "Alt+Up"
+scope = "focused"
+label = "Move up in the queue"
+menu = "Edit"
+
+[[command]]
+name = "move_down"
+chord = "Alt+Down"
+scope = "focused"
+label = "Move down in the queue"
+menu = "Edit"
+
+[[command]]
+name = "rate_0"
+chord = "Alt+0"
+scope = "global"
+label = "Clear rating"
+menu = "Edit"
+
+[[command]]
+name = "rate_1"
+chord = "Alt+1"
+scope = "global"
+label = "Rate one star"
+menu = "Edit"
+
+[[command]]
+name = "rate_2"
+chord = "Alt+2"
+scope = "global"
+label = "Rate two stars"
+menu = "Edit"
+
+[[command]]
+name = "rate_3"
+chord = "Alt+3"
+scope = "global"
+label = "Rate three stars"
+menu = "Edit"
+
+[[command]]
+name = "rate_4"
+chord = "Alt+4"
+scope = "global"
+label = "Rate four stars"
+menu = "Edit"
+
+[[command]]
+name = "rate_5"
+chord = "Alt+5"
+scope = "global"
+label = "Rate five stars"
+menu = "Edit"
+
+[[command]]
+name = "edit_tags"
+chord = "Ctrl+T"
+scope = "global"
+label = "Edit tags"
+menu = "Edit"
+
+[[command]]
+name = "rename_files"
+chord = "Ctrl+Shift+R"
+scope = "global"
+label = "Rename and move files"
+menu = "Edit"
+
+[[command]]
+name = "properties"
+chord = "Alt+Return"
+scope = "global"
+label = "Properties"
+menu = "File"
+
+[[command]]
+name = "open"
+chord = "Ctrl+O"
+scope = "global"
+label = "Open files"
+menu = "File"
+
+[[command]]
+name = "open_folder"
+chord = "Ctrl+Shift+O"
+scope = "global"
+label = "Open folder"
+menu = "File"
+
+[[command]]
+name = "save_queue"
+chord = "Ctrl+S"
+scope = "global"
+label = "Save the queue as a playlist"
+menu = "File"
+
+[[command]]
+name = "save_smart"
+chord = "Ctrl+Shift+S"
+scope = "global"
+label = "Save the search as a smart playlist"
+menu = "File"
+
+[[command]]
+name = "export_m3u"
+chord = "Ctrl+E"
+scope = "global"
+label = "Export as playlist file"
+menu = "File"
+
+[[command]]
+name = "export_csv"
+chord = "Ctrl+Shift+E"
+scope = "global"
+label = "Export the list as CSV"
+menu = "File"
+
+[[command]]
+name = "export_json"
+chord = "Ctrl+Alt+E"
+scope = "global"
+label = "Export the list as JSON"
+menu = "File"
+
+[[command]]
+name = "show_library"
+chord = "Ctrl+1"
+scope = "global"
+label = "Library"
+menu = "View"
+
+[[command]]
+name = "show_queue"
+chord = "Ctrl+2"
+scope = "global"
+label = "Queue"
+menu = "View"
+
+[[command]]
+name = "toggle_sidebar"
+chord = "F9"
+scope = "global"
+label = "Sidebar"
+menu = "View"
+
+[[command]]
+name = "toggle_facets"
+chord = "F8"
+scope = "global"
+label = "Facet browser"
+menu = "View"
+
+[[command]]
+name = "toggle_mini"
+chord = "Ctrl+F9"
+scope = "global"
+label = "Mini player"
+menu = "View"
+
+[[command]]
+name = "statistics"
+chord = "Ctrl+I"
+scope = "global"
+label = "Library statistics"
+menu = "Tools"
+
+[[command]]
+name = "duplicates"
+chord = "Ctrl+D"
+scope = "global"
+label = "Find duplicates"
+menu = "Tools"
+
+[[command]]
+name = "missing_art"
+chord = "Ctrl+Shift+A"
+scope = "global"
+label = "Tracks without artwork"
+menu = "Tools"
+
+[[command]]
+name = "missing_tags"
+chord = "Ctrl+Shift+T"
+scope = "global"
+label = "Tracks with missing tags"
+menu = "Tools"
+
+[[command]]
+name = "plex_sign_in"
+chord = "Ctrl+Shift+P"
+scope = "global"
+label = "Sign in to Plex"
+menu = "Plex"
+
+[[command]]
+name = "plex_sign_out"
+scope = "global"
+label = "Sign out of Plex"
+menu = "Plex"
+
+[[command]]
+name = "plex_radio"
+chord = "Ctrl+Shift+Y"
+scope = "global"
+label = "Start a radio from the selection"
+menu = "Plex"
+
+[[command]]
+name = "plex_similar"
+scope = "global"
+label = "Queue sonically similar tracks"
+menu = "Plex"
+
+[[command]]
+name = "plex_download"
+scope = "global"
+label = "Download for offline listening"
+menu = "Plex"
+
+[[command]]
+name = "plex_refresh"
+scope = "global"
+label = "Refresh Plex libraries"
+menu = "Plex"

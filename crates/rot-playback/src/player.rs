@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -7,9 +8,61 @@ use libmpv2::events::{Event, PropertyData};
 use libmpv2::{Format, Mpv};
 use rot_ui::Waker;
 
-use crate::config::Config;
+pub const PROPS_KEY: &str = "playback.props";
 
-pub const PROPS_KEY: &str = "media.props";
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReplayGain {
+    Off,
+    #[default]
+    Track,
+    Album,
+}
+
+impl ReplayGain {
+    pub fn mpv(self) -> &'static str {
+        match self {
+            ReplayGain::Off => "no",
+            ReplayGain::Track => "track",
+            ReplayGain::Album => "album",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Gapless {
+    Off,
+    #[default]
+    Weak,
+    Always,
+}
+
+impl Gapless {
+    pub fn mpv(self) -> &'static str {
+        match self {
+            Gapless::Off => "no",
+            Gapless::Weak => "weak",
+            Gapless::Always => "yes",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Options {
+    pub volume: u32,
+    pub hwdec: String,
+    pub resume: bool,
+    pub state_dir: PathBuf,
+    pub screenshot_dir: PathBuf,
+    pub mpv_config: bool,
+    pub extra: BTreeMap<String, String>,
+    pub replaygain: ReplayGain,
+    pub preamp_db: f64,
+    pub gapless: Gapless,
+    pub exclusive: bool,
+    pub device: String,
+    pub prefetch: bool,
+    pub option_prefix: &'static str,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Props {
@@ -160,13 +213,11 @@ fn done(r: libmpv2::Result<()>) -> Done {
 }
 
 impl Player {
-    pub fn new(cfg: &Config, waker: Waker) -> Result<(Player, Vec<String>), String> {
+    pub fn new(opts: &Options, waker: Waker) -> Result<(Player, Vec<String>), String> {
         let mut warnings: Vec<String> = Vec::new();
-        let state = rot_sys::fsutil::xdg_state_home()
-            .map(|s| s.join("rot/media/watch_later"))
-            .map_err(|e| format!("{e:#}"))?;
-        let shots = cfg.screenshot_dir();
-        let p = &cfg.player;
+        let state = opts.state_dir.join("watch_later");
+        let shots = &opts.screenshot_dir;
+        let p = opts;
         let mpv = Mpv::with_initializer(|init| {
             init.set_option("vo", "libmpv".to_string())?;
             init.set_option("idle", "yes".to_string())?;
@@ -175,8 +226,14 @@ impl Player {
             init.set_option("input-default-bindings", false)?;
             init.set_option("input-vo-keyboard", false)?;
             init.set_option("audio-display", "no".to_string())?;
-            init.set_option("gapless-audio", "weak".to_string())?;
-            init.set_option("replaygain", "track".to_string())?;
+            init.set_option("gapless-audio", p.gapless.mpv().to_string())?;
+            init.set_option("prefetch-playlist", p.prefetch)?;
+            init.set_option("replaygain", p.replaygain.mpv().to_string())?;
+            init.set_option("replaygain-preamp", p.preamp_db)?;
+            init.set_option("audio-exclusive", p.exclusive)?;
+            if !p.device.is_empty() {
+                init.set_option("audio-device", p.device.clone())?;
+            }
             init.set_option("keep-open", "no".to_string())?;
             init.set_option("vid", "no".to_string())?;
             init.set_option("sub-auto", "fuzzy".to_string())?;
@@ -193,9 +250,9 @@ impl Player {
                 }
                 init.set_option("config", true)?;
             }
-            for (k, v) in &p.mpv {
+            for (k, v) in &p.extra {
                 if let Err(e) = init.set_option(k, v.clone()) {
-                    warnings.push(format!("player.mpv.{k}: {}", mpv_error(&e)));
+                    warnings.push(format!("{}{k}: {}", p.option_prefix, mpv_error(&e)));
                 }
             }
             Ok(())
@@ -282,6 +339,31 @@ impl Player {
     pub fn load(&self, target: &str, how: Add) -> Done {
         self.enable_ytdl_for(target);
         self.cmd("loadfile", &[target, how.flag()])
+    }
+
+    pub fn load_with(&self, target: &str, how: Add, options: &[(&str, String)]) -> Done {
+        let joined = options
+            .iter()
+            .map(|(k, v)| format!("{k}=%{}%{v}", v.len()))
+            .collect::<Vec<_>>()
+            .join(",");
+        self.cmd("loadfile", &[target, how.flag(), "-1", &joined])
+    }
+
+    pub fn insert_at(&self, target: &str, index: usize, options: &[(&str, String)]) -> Done {
+        let joined = options
+            .iter()
+            .map(|(k, v)| format!("{k}=%{}%{v}", v.len()))
+            .collect::<Vec<_>>()
+            .join(",");
+        self.cmd(
+            "loadfile",
+            &[target, "insert-at", &index.to_string(), &joined],
+        )
+    }
+
+    pub fn set_replaygain(&self, mode: ReplayGain) -> Done {
+        self.set("replaygain", mode.mpv().to_string())
     }
 
     pub fn load_playlist(&self, target: &str, how: Add) -> Done {

@@ -27,6 +27,8 @@ rot-base.workspace = true
 rot-codec.workspace = true
 rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop" }
+rot-playback = { path = "../../crates/rot-playback" }
+rot-plex = { path = "../../crates/rot-plex" }
 rot-sys.workspace = true
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 serde.workspace = true

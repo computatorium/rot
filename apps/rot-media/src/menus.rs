@@ -1,8 +1,8 @@
 use rot_core::recent::Recent;
 use rot_ui::{FileActions, Menu, MenuBar, MenuItem, MenuSpec, recent_item};
 
-use crate::player::{Chapter, Lists, Track, TrackKind};
 use rot_core::fmt::clock;
+use rot_playback::player::{Chapter, Lists, Track, TrackKind};
 
 pub const PLAYBACK: usize = 2;
 pub const AUDIO: usize = 3;
@@ -29,6 +29,7 @@ pub fn bar(recent: &Recent) -> MenuBar {
             MenuItem::new("Open…", "open"),
             MenuItem::new("Open folder…", "open_folder"),
             MenuItem::new("Open URL…", "open_url"),
+            MenuItem::new("Plex…", "plex"),
             recent_item(recent.iter()),
             MenuItem::separator(),
             MenuItem::new("Save queue as…", "save_queue"),

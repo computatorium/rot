@@ -7,11 +7,21 @@ use rot_ui::Waker;
 use zbus::Connection;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
-const NAME: &str = "org.mpris.MediaPlayer2.rot_media";
+const NAME_PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const POLL: Duration = Duration::from_millis(400);
-const PROGRAM: &str = "rot-media";
 const SEEK_JUMP_US: i64 = 3_000_000;
+
+#[derive(Clone, Copy, Debug)]
+pub struct Identity {
+    pub bus_name: &'static str,
+    pub program: &'static str,
+    pub identity: &'static str,
+    pub desktop_entry: &'static str,
+    pub track_path: &'static str,
+    pub mime_types: &'static [&'static str],
+    pub rate_control: bool,
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
@@ -29,6 +39,8 @@ pub struct Snapshot {
     pub can_next: bool,
     pub can_prev: bool,
     pub loaded: bool,
+    pub track_id: u64,
+    pub can_seek: bool,
 }
 
 pub type Shared = Arc<Mutex<Snapshot>>;
@@ -57,6 +69,7 @@ fn read(s: &Shared) -> Snapshot {
 
 struct Root {
     waker: Waker,
+    id: Identity,
 }
 
 #[zbus::interface(name = "org.mpris.MediaPlayer2")]
@@ -84,12 +97,12 @@ impl Root {
 
     #[zbus(property)]
     fn identity(&self) -> &str {
-        "Rot Media"
+        self.id.identity
     }
 
     #[zbus(property)]
     fn desktop_entry(&self) -> &str {
-        "org.rot.Media"
+        self.id.desktop_entry
     }
 
     #[zbus(property)]
@@ -99,19 +112,14 @@ impl Root {
 
     #[zbus(property)]
     fn supported_mime_types(&self) -> Vec<&'static str> {
-        vec![
-            "audio/mpeg",
-            "audio/flac",
-            "audio/ogg",
-            "video/mp4",
-            "video/x-matroska",
-        ]
+        self.id.mime_types.to_vec()
     }
 }
 
 struct Player {
     state: Shared,
     waker: Waker,
+    id: Identity,
 }
 
 fn value(v: impl Into<Value<'static>>) -> Option<OwnedValue> {
@@ -148,8 +156,11 @@ impl Player {
         self.waker.send(Control::SeekBy(offset));
     }
 
-    fn set_position(&self, _track: ObjectPath<'_>, position: i64) {
-        self.waker.send(Control::SeekTo(position));
+    fn set_position(&self, track: ObjectPath<'_>, position: i64) {
+        let current = format!("{}/{}", self.id.track_path, read(&self.state).track_id);
+        if track.as_str() == current {
+            self.waker.send(Control::SeekTo(position));
+        }
     }
 
     fn open_uri(&self, uri: String) {
@@ -197,7 +208,9 @@ impl Player {
 
     #[zbus(property)]
     fn set_rate(&self, v: f64) {
-        self.waker.send(Control::Rate(v));
+        if self.id.rate_control {
+            self.waker.send(Control::Rate(v));
+        }
     }
 
     #[zbus(property)]
@@ -214,7 +227,7 @@ impl Player {
     fn metadata(&self) -> HashMap<String, OwnedValue> {
         let s = read(&self.state);
         let mut m = HashMap::new();
-        let id = ObjectPath::try_from("/org/rot/media/track").ok();
+        let id = ObjectPath::try_from(format!("{}/{}", self.id.track_path, s.track_id)).ok();
         if let Some(v) = id.and_then(|p| value(p.to_owned())) {
             m.insert("mpris:trackid".to_string(), v);
         }
@@ -257,12 +270,12 @@ impl Player {
 
     #[zbus(property)]
     fn minimum_rate(&self) -> f64 {
-        0.25
+        if self.id.rate_control { 0.25 } else { 1.0 }
     }
 
     #[zbus(property)]
     fn maximum_rate(&self) -> f64 {
-        4.0
+        if self.id.rate_control { 4.0 } else { 1.0 }
     }
 
     #[zbus(property)]
@@ -287,7 +300,7 @@ impl Player {
 
     #[zbus(property)]
     fn can_seek(&self) -> bool {
-        true
+        read(&self.state).can_seek
     }
 
     #[zbus(property)]
@@ -296,22 +309,30 @@ impl Player {
     }
 }
 
-pub fn spawn(waker: Waker, state: Shared) -> std::io::Result<()> {
+pub fn spawn(id: Identity, waker: Waker, state: Shared) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name("mpris".into())
         .spawn(move || {
             async_io::block_on(supervise_bus(
-                PROGRAM,
+                id.program,
                 "session bus",
                 false,
                 {
                     let (w, s) = (waker.clone(), state.clone());
                     move |b| {
-                        b.serve_at(PATH, Root { waker: w.clone() })?.serve_at(
+                        b.serve_at(
+                            PATH,
+                            Root {
+                                waker: w.clone(),
+                                id,
+                            },
+                        )?
+                        .serve_at(
                             PATH,
                             Player {
                                 state: s.clone(),
                                 waker: w.clone(),
+                                id,
                             },
                         )
                     }
@@ -319,17 +340,18 @@ pub fn spawn(waker: Waker, state: Shared) -> std::io::Result<()> {
                 |_| true,
                 {
                     let state = state.clone();
-                    move |conn| serve(conn, state.clone())
+                    move |conn| serve(id, conn, state.clone())
                 },
             ));
         })
         .map(|_| ())
 }
 
-async fn serve(conn: Connection, state: Shared) -> Result<(), String> {
-    let e = |e: zbus::Error| format!("{NAME}: {e}");
+async fn serve(id: Identity, conn: Connection, state: Shared) -> Result<(), String> {
+    let name = format!("{NAME_PREFIX}{}", id.bus_name);
+    let e = |e: zbus::Error| format!("{name}: {e}");
     let flags = zbus::fdo::RequestNameFlags::DoNotQueue;
-    conn.request_name_with_flags(NAME, flags.into())
+    conn.request_name_with_flags(name.as_str(), flags.into())
         .await
         .map_err(e)?;
     let iface = conn
