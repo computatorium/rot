@@ -1,7 +1,4 @@
-#![allow(
-    unsafe_code,
-    reason = "V4L2 ioctls and mmap behind this module's safe API"
-)]
+const ENUM_LIMIT: u32 = 256;
 
 use std::fmt;
 use std::io;
@@ -404,7 +401,7 @@ pub fn list() -> Listing {
 
 fn fps_of(fd: BorrowedFd<'_>, pixel: u32, width: u32, height: u32) -> u32 {
     let mut best = 0;
-    for index in 0.. {
+    for index in 0..ENUM_LIMIT {
         let mut iv: FrameInterval = zeroed();
         iv.index = index;
         iv.pixel_format = pixel;
@@ -423,7 +420,7 @@ fn fps_of(fd: BorrowedFd<'_>, pixel: u32, width: u32, height: u32) -> u32 {
 
 fn frame_sizes(fd: BorrowedFd<'_>, pixel: u32) -> Vec<(u32, u32)> {
     let mut out = Vec::new();
-    for size in 0.. {
+    for size in 0..ENUM_LIMIT {
         let mut s: FrameSize = zeroed();
         s.index = size;
         s.pixel_format = pixel;
@@ -450,7 +447,7 @@ fn frame_sizes(fd: BorrowedFd<'_>, pixel: u32) -> Vec<(u32, u32)> {
 
 fn modes_of(fd: BorrowedFd<'_>) -> Vec<Mode> {
     let mut out = Vec::new();
-    for index in 0.. {
+    for index in 0..ENUM_LIMIT {
         let mut d: FmtDesc = zeroed();
         d.index = index;
         d.kind = TYPE_CAPTURE;
