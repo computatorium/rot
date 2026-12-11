@@ -25,6 +25,7 @@ rot-core.workspace = true
 rot-desktop = { path = "../../crates/rot-desktop" }
 rot-install.workspace = true
 rot-storage.workspace = true
+rot-wm = { path = "../rot-wm", default-features = false }
 rot-sys.workspace = true
 rot-theme.workspace = true
 serde.workspace = true

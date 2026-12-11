@@ -10,7 +10,7 @@ use rot_ui::{
 use rot_wm::action::{Action, ArgKind, KeyCombo, MAX_TAGS};
 use toml::Value as Toml;
 
-use crate::store::{self, Env, Layers, Saved, Target};
+use rot_desktop::store::{self, Env, Layers, Saved, Target};
 
 const CLOSE: u32 = 0;
 const SAVE: u32 = 1;

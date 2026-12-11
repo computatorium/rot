@@ -5,12 +5,12 @@ mod bindings;
 mod config;
 mod debounce;
 mod dialogs;
+mod host;
 mod live;
 mod model;
 mod pages;
 mod programs;
 mod schemas;
-mod store;
 mod sys;
 
 use anyhow::Result;
@@ -62,14 +62,21 @@ fn main() {
     }
 }
 
+pub fn env() -> Result<rot_desktop::store::Env> {
+    rot_desktop::store::Env::system(schemas::all(), |layers| {
+        rot_wm::validate_layers(layers).map(|_| ())
+    })
+}
+
 fn run(page: Option<String>, preferences: Option<Option<String>>) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
-    let env = store::Env::system()?;
+    let env = env()?;
+    let host = host::Host::system();
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
             WindowSpec::toplevel("Settings", "org.rot.Settings", 960, 640),
-            app::Settings::build(ui, loaded, component, env, page, preferences),
+            app::Settings::build(ui, loaded, component, env, host, page, preferences),
         )
     })?;
     Ok(())

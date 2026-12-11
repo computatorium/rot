@@ -1,7 +1,7 @@
 use rot_sys::process::run_tool;
 use toml::Value;
 
-use crate::store::{Env, Layers, Target};
+use rot_desktop::store::{Env, Layers, Target};
 
 pub const MUTED_KEY: &str = "notifications.muted";
 

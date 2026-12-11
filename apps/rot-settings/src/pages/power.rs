@@ -1,6 +1,7 @@
-use crate::backends::power::{Battery, Profiles, battery_text, profile_label};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
+use rot_desktop::power::{Profiles, battery_text, profile_label};
+use rot_desktop::upower::Battery;
 
 pub const ID: &str = "power";
 

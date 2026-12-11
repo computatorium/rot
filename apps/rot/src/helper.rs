@@ -7,6 +7,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use rot_core::greeter;
 use rot_core::helper::{MAX_INPUT, UPDATE_TIMER};
 use rot_core::pacman::Transaction;
+use rot_core::service::{self, Manager};
 use rot_desktop::printers;
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::{Cmd, Stream};
@@ -37,6 +38,10 @@ enum Action {
         state: Switch,
     },
     FirewallRules,
+    DnsOverTls {
+        #[arg(value_parser = dns_mode)]
+        mode: rot_core::dns::Mode,
+    },
     FirewallSwitch {
         #[arg(value_enum)]
         state: Switch,
@@ -95,22 +100,12 @@ fn greeter_config() -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", dest.display()))
 }
 
+fn dns_mode(text: &str) -> Result<rot_core::dns::Mode, String> {
+    rot_core::dns::Mode::parse(text).ok_or_else(|| "use off, opportunistic or strict".to_string())
+}
+
 fn switch(unit: &str, state: Switch) -> Result<(), String> {
-    let verb = match state {
-        Switch::Enable => "enable",
-        Switch::Disable => "disable",
-    };
-    let cmd = Cmd::tool("systemctl")
-        .map_err(|e| format!("systemctl: {e:#}"))?
-        .args([verb, "--now", unit]);
-    let f = cmd
-        .capture(&CancelToken::new())
-        .map_err(|e| format!("systemctl: {e:#}"))?;
-    if f.success() {
-        Ok(())
-    } else {
-        Err(f.describe_failure(&format!("systemctl {verb} {unit}")))
-    }
+    service::set_enabled(Manager::System, unit, matches!(state, Switch::Enable))
 }
 
 fn firewall_rules() -> Result<(), String> {
@@ -155,6 +150,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Action::GreeterConfig => greeter_config()?,
         Action::UpdateTimer { state } => switch(UPDATE_TIMER, state)?,
         Action::FirewallRules => firewall_rules()?,
+        Action::DnsOverTls { mode } => rot_core::dns::apply(mode)?,
         Action::FirewallSwitch { state } => switch(rot_core::firewall::UNIT, state)?,
         Action::PacmanUpgrade => return pacman(&Transaction::install(Vec::new())),
         Action::PacmanInstall { packages } => return pacman(&Transaction::install(packages)),

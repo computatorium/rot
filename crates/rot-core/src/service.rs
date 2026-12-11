@@ -31,10 +31,16 @@ pub fn parse_failed(out: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn try_failed(m: Manager) -> Result<Vec<String>, String> {
+    match systemctl(m, &["--failed", "--plain", "--no-legend"]) {
+        Some((true, out)) => Ok(parse_failed(&out)),
+        Some((false, _)) => Err("systemctl could not list the failed units".to_string()),
+        None => Err("systemctl is not available".to_string()),
+    }
+}
+
 pub fn failed(m: Manager) -> Vec<String> {
-    systemctl(m, &["--failed", "--plain", "--no-legend"])
-        .map(|(_, out)| parse_failed(&out))
-        .unwrap_or_default()
+    try_failed(m).unwrap_or_default()
 }
 
 pub fn active_state(m: Manager, unit: &str) -> Option<String> {
@@ -65,11 +71,53 @@ pub fn is_active(m: Manager, unit: &str) -> bool {
     active_state(m, unit).is_some_and(|s| s == "active")
 }
 
-pub fn set_enabled(m: Manager, unit: &str, on: bool) -> Result<(), String> {
-    let verb = if on { "enable" } else { "disable" };
-    match systemctl(m, &[verb, "--now", "--", unit]) {
-        Some((true, _)) => Ok(()),
-        Some((false, _)) => Err(format!("systemctl {verb} {unit} failed")),
-        None => Err("systemctl is not available".to_string()),
+fn change(m: Manager, args: &[&str]) -> Result<(), String> {
+    let what = format!("systemctl {}", args.join(" "));
+    let mut c = Cmd::tool("systemctl").map_err(|e| format!("systemctl: {e:#}"))?;
+    if m == Manager::User {
+        c = c.arg("--user");
     }
+    let f = c
+        .args(["--no-pager"])
+        .args(args)
+        .capture(&CancelToken::new())
+        .map_err(|e| format!("{what}: {e:#}"))?;
+    if f.success() {
+        Ok(())
+    } else {
+        Err(f.describe_failure(&what))
+    }
+}
+
+pub fn set_enabled(m: Manager, unit: &str, on: bool) -> Result<(), String> {
+    change(
+        m,
+        &[if on { "enable" } else { "disable" }, "--now", "--", unit],
+    )
+}
+
+pub fn reload(m: Manager, unit: &str) -> Result<(), String> {
+    change(m, &["reload", "--", unit])
+}
+
+pub fn restart(m: Manager, unit: &str) -> Result<(), String> {
+    change(m, &["restart", "--", unit])
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum UnitState {
+    Enabled,
+    Disabled,
+    NotInstalled,
+    Other(String),
+}
+
+pub fn unit_state(m: Manager, unit: &str) -> Result<UnitState, String> {
+    let state = enabled_state(m, unit).ok_or_else(|| "systemctl is not available".to_string())?;
+    Ok(match state.as_str() {
+        "enabled" | "enabled-runtime" => UnitState::Enabled,
+        "disabled" => UnitState::Disabled,
+        "not-found" => UnitState::NotInstalled,
+        other => UnitState::Other(other.to_string()),
+    })
 }

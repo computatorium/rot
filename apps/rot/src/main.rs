@@ -1,20 +1,29 @@
+mod audio;
 mod backup;
+mod bluetooth;
 mod boot;
 mod care;
+mod defaults;
 mod display;
 mod doctor;
 mod encryption;
 mod firewall;
 mod hardware;
-mod live;
+mod login;
+mod network;
 mod pkg;
+mod power;
 mod privacy;
 mod profile;
 mod secureboot;
+mod service;
 mod snapshot;
+mod store;
 mod sys;
 mod theme;
+mod time;
 mod ui;
+mod user;
 
 use std::process::ExitCode;
 
@@ -28,24 +37,20 @@ Exit status:
   1  the command failed
   2  bad usage, or `doctor` found errors
 
-Other tools, not wrapped here because they already do the job well:
-  network, Wi-Fi, VPN   nmcli
-  audio                 wpctl
-  Bluetooth             bluetoothctl
-  power profile         powerprofilesctl
-  date, time zone       timedatectl
-  language, keyboard    localectl
-  host name             hostnamectl
-  users                 useradd, usermod, passwd
-  printers              lpadmin, lpstat
-  default applications  xdg-mime
-  disks                 udisksctl
-  firmware              fwupdmgr
-  services              systemctl
-  sessions, lock        loginctl
-  notifications, media  rot-shell msg
-  window manager        rot-wm msg
-  passwords             rot-secrets
+Other tools, for what `rot` does not cover:
+  join Wi-Fi, edit connections  nmcli, or Settings
+  pair Bluetooth devices        bluetoothctl, or Settings
+  language, keyboard            localectl
+  host name                     hostnamectl
+  passwords of users            passwd
+  printers                      lpadmin, lpstat
+  default applications          xdg-mime
+  disks                         udisksctl
+  firmware                      fwupdmgr
+  sessions, lock                loginctl
+  notifications, media          rot-shell msg
+  window manager                rot-wm msg
+  passwords vault               rot-secrets
 
 Run `rot help COMMAND` or `rot COMMAND --help` for the details of one command; `man rot-COMMAND` has the same text.";
 
@@ -280,7 +285,7 @@ enum Cmd {
 
     #[command(
         about = "Upgrade the system",
-        long_about = "Upgrade every package. Unread Arch news is shown first and needs confirmation, because some upgrades need manual steps. After the upgrade run `rot doctor` to look for .pacnew files and a pending reboot.\n\nWith --check nothing is installed: the pending upgrades are listed instead.",
+        long_about = "Upgrade every package. Unread Arch news is shown first and needs confirmation, because some upgrades need manual steps. After the upgrade run `rot doctor` to look for .pacnew files and a pending reboot.\n\nWith --check nothing is installed: the pending upgrades are listed instead.\n\nThe daily check runs from rot-update-check.timer; show or change it with `rot update-timer [on|off]`.",
         after_help = "Examples:\n  rot update\n  rot update --check\n  rot update --check --json"
     )]
     Update {
@@ -303,6 +308,17 @@ enum Cmd {
             help = "Only update Flatpak apps and, when enabled, AUR packages"
         )]
         extras: bool,
+    },
+
+    #[command(
+        name = "update-timer",
+        about = "Show or change the daily update check",
+        long_about = "Without an argument, show whether the daily update check (rot-update-check.timer) is on. With on or off, switch it; that asks for administrator authorization through rot-helper, the same way Settings does.",
+        after_help = "Examples:\n  rot update-timer\n  rot update-timer on"
+    )]
+    UpdateTimer {
+        #[arg(value_enum, help = "on or off; omit to show the current state")]
+        state: Option<ui::Switch>,
     },
 
     #[command(
@@ -447,6 +463,87 @@ enum Cmd {
     },
 
     #[command(
+        about = "Sound devices and volume",
+        long_about = "List the sound devices and change the volume, mute and the default device, the same way the Sound page of Settings does. Without a subcommand this is `rot audio status`."
+    )]
+    Audio {
+        #[command(subcommand)]
+        cmd: Option<audio::AudioCmd>,
+    },
+
+    #[command(
+        about = "Default applications",
+        long_about = "Show which application handles the web, mail, files, text, images, video, music, PDF and terminal roles, and choose another. Without a subcommand this is `rot defaults status`."
+    )]
+    Defaults {
+        #[command(subcommand)]
+        cmd: Option<defaults::DefaultsCmd>,
+    },
+
+    #[command(
+        about = "Login screen",
+        long_about = "Show and change the greetd login screen: the greeter program, the session it starts and the text greeter's options. Changes ask for administrator authorization. Without a subcommand this is `rot login status`."
+    )]
+    Login {
+        #[command(subcommand)]
+        cmd: Option<login::LoginCmd>,
+    },
+
+    #[command(
+        about = "Power profile and battery",
+        long_about = "Show or change the power profile and show the battery. `rot battery` sets the charge limit. Without a subcommand this is `rot power status`."
+    )]
+    Power {
+        #[command(subcommand)]
+        cmd: Option<power::PowerCmd>,
+    },
+
+    #[command(
+        about = "Network devices, Wi-Fi and VPN",
+        long_about = "Show what NetworkManager reports: devices, Wi-Fi networks in range and VPN connections, and connect or disconnect a VPN. Join Wi-Fi networks with Settings or `nmcli`. Without a subcommand this is `rot network status`."
+    )]
+    Network {
+        #[command(subcommand)]
+        cmd: Option<network::NetworkCmd>,
+    },
+
+    #[command(
+        about = "Bluetooth adapter and devices",
+        long_about = "Turn Bluetooth on or off and connect, trust or forget devices. Pair new devices in Settings. Without a subcommand this is `rot bluetooth status`."
+    )]
+    Bluetooth {
+        #[command(subcommand)]
+        cmd: Option<bluetooth::BluetoothCmd>,
+    },
+
+    #[command(
+        about = "Date, time and time zone",
+        long_about = "Show the time and synchronisation, choose the time zone and turn automatic time on or off. Without a subcommand this is `rot time status`."
+    )]
+    Time {
+        #[command(subcommand)]
+        cmd: Option<time::TimeCmd>,
+    },
+
+    #[command(
+        about = "Users who can sign in",
+        long_about = "List, add, rename and remove users and give or take away administrator rights, through AccountsService. Without a subcommand this is `rot user list`."
+    )]
+    User {
+        #[command(subcommand)]
+        cmd: Option<user::UserCmd>,
+    },
+
+    #[command(
+        about = "Failed, running and enabled services",
+        long_about = "Show failed services and the state of one, and enable, disable or restart it. Without a subcommand this is `rot service failed`."
+    )]
+    Service {
+        #[command(subcommand)]
+        cmd: Option<service::ServiceCmd>,
+    },
+
+    #[command(
         about = "Limit how far the battery charges",
         long_about = "Show or set the battery charge limit of this computer."
     )]
@@ -542,7 +639,18 @@ fn reports(cmd: &Cmd) -> bool {
         Cmd::Secureboot { cmd } => cmd.reports(),
         Cmd::Firewall { cmd } => cmd.reports(),
         Cmd::Display { cmd } => cmd.reports(),
-        Cmd::Battery { .. } | Cmd::Fingerprint { .. } => false,
+        Cmd::Battery { cmd } => cmd.reports(),
+        Cmd::Fingerprint { cmd } => cmd.reports(),
+        Cmd::UpdateTimer { state } => state.is_none(),
+        Cmd::Audio { cmd } => cmd.as_ref().is_none_or(audio::AudioCmd::reports),
+        Cmd::Defaults { cmd } => cmd.as_ref().is_none_or(defaults::DefaultsCmd::reports),
+        Cmd::Login { cmd } => cmd.as_ref().is_none_or(login::LoginCmd::reports),
+        Cmd::Power { cmd } => cmd.as_ref().is_none_or(power::PowerCmd::reports),
+        Cmd::Network { cmd } => cmd.as_ref().is_none_or(network::NetworkCmd::reports),
+        Cmd::Bluetooth { cmd } => cmd.as_ref().is_none_or(bluetooth::BluetoothCmd::reports),
+        Cmd::Time { cmd } => cmd.as_ref().is_none_or(time::TimeCmd::reports),
+        Cmd::User { cmd } => cmd.as_ref().is_none_or(user::UserCmd::reports),
+        Cmd::Service { cmd } => cmd.as_ref().is_none_or(service::ServiceCmd::reports),
         Cmd::Add { .. }
         | Cmd::Remove { .. }
         | Cmd::Info { .. }
@@ -607,6 +715,7 @@ fn run(cli: Cli) -> Result<()> {
             no_news,
             extras,
         } => pkg::update(json, yes, check, record, no_news, extras),
+        Cmd::UpdateTimer { state } => service::update_timer(json, state),
         Cmd::News { all } => pkg::news(json, all),
         Cmd::Clean { keep } => pkg::clean(keep, yes),
         Cmd::Orphans { cmd } => pkg::orphans(json, yes, cmd),
@@ -622,8 +731,25 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Encryption { cmd } => encryption::run(yes, cmd),
         Cmd::Firewall { cmd } => firewall::run(json, cmd),
         Cmd::Display { cmd } => display::run(json, cmd),
-        Cmd::Battery { cmd } => hardware::battery(cmd),
-        Cmd::Fingerprint { cmd } => hardware::fingerprint(cmd),
+        Cmd::Battery { cmd } => hardware::battery(json, cmd),
+        Cmd::Fingerprint { cmd } => hardware::fingerprint(json, cmd),
+        Cmd::Audio { cmd } => audio::run(json, cmd.unwrap_or(audio::AudioCmd::Status)),
+        Cmd::Defaults { cmd } => defaults::run(json, cmd.unwrap_or(defaults::DefaultsCmd::Status)),
+        Cmd::Login { cmd } => login::run(json, cmd.unwrap_or(login::LoginCmd::Status)),
+        Cmd::Power { cmd } => power::run(json, cmd.unwrap_or(power::PowerCmd::Status)),
+        Cmd::Network { cmd } => network::run(json, cmd.unwrap_or(network::NetworkCmd::Status)),
+        Cmd::Bluetooth { cmd } => {
+            bluetooth::run(json, cmd.unwrap_or(bluetooth::BluetoothCmd::Status))
+        }
+        Cmd::Time { cmd } => time::run(json, cmd.unwrap_or(time::TimeCmd::Status)),
+        Cmd::User { cmd } => user::run(json, yes, cmd.unwrap_or(user::UserCmd::Status)),
+        Cmd::Service { cmd } => service::run(
+            json,
+            cmd.unwrap_or(service::ServiceCmd::Status {
+                unit: None,
+                user: false,
+            }),
+        ),
         Cmd::Theme { cmd } => theme::run(json, cmd),
         Cmd::Uninstall { dry_run } => pkg::uninstall(yes, dry_run),
         Cmd::Manpage { dir } => {

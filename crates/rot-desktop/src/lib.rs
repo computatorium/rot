@@ -4,6 +4,8 @@ pub mod audio;
 pub mod backend;
 pub mod bluez;
 pub mod brightness;
+pub mod datetime;
+pub mod defaults;
 pub mod entry;
 pub mod icons;
 pub mod launch;
@@ -12,16 +14,19 @@ pub mod mpris;
 pub mod nm;
 pub mod notify;
 pub mod outputs;
+pub mod power;
 pub mod printers;
 pub mod privacy;
 pub mod region;
 pub mod secrets;
 pub mod session;
 pub mod sources;
+pub mod store;
 pub mod thumbnailer;
 pub mod thumbs;
 pub mod trash;
 pub mod upower;
+pub mod users;
 pub mod wm;
 
 pub use entry::{

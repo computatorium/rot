@@ -1,4 +1,5 @@
 use anyhow::Result;
+use clap::ValueEnum;
 use rot_core::cli::{self, confirm, terminal};
 use rot_core::step::Step;
 use rot_core::usage;
@@ -85,4 +86,16 @@ pub fn query(step: &Step) -> Result<String> {
         }
     }
     step.capture()
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Switch {
+    On,
+    Off,
+}
+
+impl Switch {
+    pub fn on(self) -> bool {
+        matches!(self, Switch::On)
+    }
 }

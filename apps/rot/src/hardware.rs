@@ -1,13 +1,9 @@
+use crate::ui::Switch;
 use anyhow::{Result, anyhow};
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
+use rot_core::cli::emit;
 use rot_core::{charge, fingerprint, helper};
-
-#[derive(Clone, Copy, ValueEnum)]
-pub enum Switch {
-    On,
-    Off,
-    Status,
-}
+use serde::Serialize;
 
 #[derive(Subcommand)]
 pub enum BatteryCmd {
@@ -24,21 +20,44 @@ pub enum FingerprintCmd {
     #[command(
         about = "Unlock the lock screen with a fingerprint",
         long_about = "Let the lock screen (swaylock) accept an enrolled finger after you press Enter on an empty password. Needs fprintd and administrator authorization. Enroll fingers with `fprintd-enroll`.",
-        after_help = "Examples:\n  rot fingerprint lock on\n  rot fingerprint lock status"
+        after_help = "Examples:\n  rot fingerprint lock on\n  rot fingerprint lock"
     )]
     Lock {
-        #[arg(value_enum)]
-        state: Switch,
+        #[arg(value_enum, help = "on or off; omit to show the current state")]
+        state: Option<Switch>,
     },
 }
 
-pub fn battery(cmd: BatteryCmd) -> Result<()> {
+#[derive(Serialize)]
+struct Limit {
+    limit: Option<u8>,
+}
+
+impl BatteryCmd {
+    pub fn reports(&self) -> bool {
+        matches!(self, BatteryCmd::Limit { percent: None })
+    }
+}
+
+impl FingerprintCmd {
+    pub fn reports(&self) -> bool {
+        matches!(self, FingerprintCmd::Lock { state: None })
+    }
+}
+
+pub fn battery(json: bool, cmd: BatteryCmd) -> Result<()> {
     let BatteryCmd::Limit { percent } = cmd;
     match percent {
-        None => match charge::current() {
-            Some(now) => println!("The battery charges up to {now}%."),
-            None => println!("This computer's battery does not support a charge limit."),
-        },
+        None => emit(
+            json,
+            &Limit {
+                limit: charge::current(),
+            },
+            |l| match l.limit {
+                Some(now) => println!("The battery charges up to {now}%."),
+                None => println!("This computer's battery does not support a charge limit."),
+            },
+        )?,
         Some(p) => {
             charge::request(p).map_err(|e| anyhow!(e))?;
             println!("The battery will charge up to {p}%.");
@@ -47,23 +66,28 @@ pub fn battery(cmd: BatteryCmd) -> Result<()> {
     Ok(())
 }
 
-pub fn fingerprint(cmd: FingerprintCmd) -> Result<()> {
+#[derive(Serialize)]
+struct Lock {
+    enabled: bool,
+}
+
+pub fn fingerprint(json: bool, cmd: FingerprintCmd) -> Result<()> {
     let FingerprintCmd::Lock { state } = cmd;
     match state {
-        Switch::Status => println!(
-            "Fingerprint unlock of the lock screen is {}.",
-            if fingerprint::lock_enabled() {
-                "on"
-            } else {
-                "off"
-            }
-        ),
-        Switch::On | Switch::Off => {
-            let verb = if matches!(state, Switch::On) {
-                "enable"
-            } else {
-                "disable"
-            };
+        None => emit(
+            json,
+            &Lock {
+                enabled: fingerprint::lock_enabled(),
+            },
+            |l| {
+                println!(
+                    "Fingerprint unlock of the lock screen is {}.",
+                    if l.enabled { "on" } else { "off" }
+                )
+            },
+        )?,
+        Some(state) => {
+            let verb = if state.on() { "enable" } else { "disable" };
             helper::run(&["fingerprint-lock", verb], None).map_err(|e| anyhow!(e))?;
         }
     }

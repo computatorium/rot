@@ -1,7 +1,7 @@
-use crate::backends::login::LoginState;
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind};
 use rot_core::greeter::{CONFIG, Flag, Kind as Greeters};
+use rot_core::login::LoginState;
 
 fn flip(id: &str, label: &str, flag: Flag, on: bool, why: &str) -> Item {
     Item::new(

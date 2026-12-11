@@ -1,12 +1,18 @@
 use std::path::{Path, PathBuf};
 
-use rot_core::greeter::{
-    CONFIG, Greeter, Session, command_of, read_sessions, validate, with_command,
-};
-use rot_core::helper;
 use toml::Table;
 
-use crate::live::Op;
+use crate::greeter::{
+    CONFIG, Flag, Greeter, Kind, Session, command_of, read_sessions, validate, with_command,
+};
+use crate::helper;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    Flag(Flag, bool),
+    Kind(Kind),
+    Session(String),
+}
 
 const HEADER: &str = "# greetd. Written by Rot Settings (Login). The greeter runs as the \
 unprivileged `greeter` user.\n";
@@ -42,19 +48,18 @@ pub fn read_state(path: &Path, dirs: &[PathBuf]) -> Result<LoginState, String> {
     parse_state(&text, read_sessions(dirs))
 }
 
-pub fn apply(text: &str, op: &Op) -> Result<String, String> {
+pub fn apply(text: &str, change: &Change) -> Result<String, String> {
     let t: Table = toml::from_str(text).map_err(|e| format!("{CONFIG}: {}", e.message()))?;
     let mut g = Greeter::parse(command_of(&t).ok_or("no default_session command")?)?;
-    match op {
-        Op::LoginFlag { flag, on } => g.set(*flag, *on),
-        Op::LoginKind { kind } => g = g.into_kind(*kind),
-        Op::LoginSession { command } => {
+    match change {
+        Change::Flag(flag, on) => g.set(*flag, *on),
+        Change::Kind(kind) => g = g.into_kind(*kind),
+        Change::Session(command) => {
             if command.trim().is_empty() || command.contains(['\n', '\r']) {
                 return Err("That session has no command.".into());
             }
             g.cmd = Some(command.clone());
         }
-        _ => return Err("not a login setting".into()),
     }
     let body = toml::to_string(&with_command(text, &g)?)
         .map_err(|e| format!("cannot write the file: {e}"))?;
@@ -63,11 +68,11 @@ pub fn apply(text: &str, op: &Op) -> Result<String, String> {
     Ok(out)
 }
 
-pub fn change(dest: &Path, op: &Op) -> Result<(), String> {
+pub fn change(dest: &Path, change: &Change) -> Result<(), String> {
     let old = rot_sys::fsutil::read_opt(dest)
         .map_err(|e| format!("{}: {e:#}", dest.display()))?
         .ok_or_else(|| format!("{} does not exist.", dest.display()))?;
-    let new = apply(&old, op)?;
+    let new = apply(&old, change)?;
 
     if toml::from_str::<Table>(&new).ok() == toml::from_str::<Table>(&old).ok() {
         return Ok(());
@@ -75,6 +80,6 @@ pub fn change(dest: &Path, op: &Op) -> Result<(), String> {
     helper::run(&["greeter-config"], Some(new.as_bytes())).map(|_| ())
 }
 
-pub fn act(op: &Op) -> Result<(), String> {
-    change(Path::new(CONFIG), op)
+pub fn set(change_to: &Change) -> Result<(), String> {
+    change(Path::new(CONFIG), change_to)
 }

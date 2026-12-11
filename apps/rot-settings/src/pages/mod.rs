@@ -24,23 +24,24 @@ pub mod users;
 pub mod wallpaper;
 
 use crate::backends::alerts::AlertState;
-use crate::backends::audio::AudioState;
-use crate::backends::login::LoginState;
-use crate::backends::mime::MimeState;
-use crate::backends::nm::NetState;
-use crate::backends::power::{Battery, Profiles};
-use crate::backends::users::UsersState;
 use crate::live::Feed;
 use crate::model::Page;
+use rot_core::login::LoginState;
+use rot_desktop::audio::AudioState;
 use rot_desktop::bluez::BtState;
+use rot_desktop::defaults::MimeState;
+use rot_desktop::nm::NetState;
+use rot_desktop::power::Profiles;
+use rot_desktop::upower::Battery;
+use rot_desktop::users::UsersState;
 
 #[derive(Default)]
 pub struct Data {
     pub updates: Option<Result<rot_core::pacman::Recorded, String>>,
-    pub timer: Option<Result<crate::sys::UnitState, String>>,
-    pub news: Option<Result<Vec<updates::NewsItem>, String>>,
+    pub timer: Option<Result<rot_core::service::UnitState, String>>,
+    pub news: Option<Result<Vec<rot_core::news::Item>, String>>,
     pub about: Option<Result<about::About, String>>,
-    pub time: Option<Result<crate::sys::TimeState, String>>,
+    pub time: Option<Result<rot_desktop::datetime::TimeState, String>>,
     pub displays: Feed<displays::DisplayState>,
 
     pub displays_busy: bool,
@@ -58,7 +59,7 @@ pub struct Data {
     pub printers: Feed<rot_desktop::printers::Overview>,
     pub found: Vec<rot_desktop::printers::Found>,
     pub alerts: Feed<AlertState>,
-    pub firewall: Option<Result<crate::sys::UnitState, String>>,
+    pub firewall: Option<rot_core::firewall::State>,
     pub wallpaper: wallpaper::Preview,
 }
 

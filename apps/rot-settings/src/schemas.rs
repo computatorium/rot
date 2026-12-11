@@ -5,7 +5,7 @@ use rot_core::schema::{Key, PathKind, Schema, Ty};
 use rot_ui::prefs::controls::NumberSpec;
 
 use crate::model::{Choice, Control, Group, Item, Kind, Link, Page, Setting};
-use crate::store::Target;
+use rot_desktop::store::Target;
 
 const OWN_APP: &str = "rot-settings";
 const SHORTCUTS: &str = "Shortcuts";
@@ -15,20 +15,7 @@ const RADIO_MAX: usize = 3;
 pub fn all() -> &'static [Schema] {
     static ALL: OnceLock<Vec<Schema>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let mut v: Vec<Schema> = rot_core::schema::shared()
-            .iter()
-            .filter(|s| !matches!(s.component(), "standard" | "platform"))
-            .cloned()
-            .collect();
-        for src in [rot_wm::config::SCHEMA, crate::config::SCHEMA] {
-            if let Ok(s) = Schema::parse(src)
-                && v.iter().all(|x| x.component() != s.component())
-            {
-                v.push(s);
-            }
-        }
-        v.sort_by(|a, b| a.title().cmp(b.title()));
-        v
+        rot_desktop::store::catalog(&[rot_wm::config::SCHEMA, crate::config::SCHEMA])
     })
 }
 
@@ -77,12 +64,6 @@ fn link_of(schema: &'static Schema, key: &str) -> Option<Link> {
     })
 }
 
-fn words(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split(['.', '_', '-', ' '])
-        .filter(|w| !w.is_empty())
-        .map(str::to_lowercase)
-}
-
 fn described(schema: &'static Schema, help: &str) -> String {
     match schema.app().filter(|a| *a != OWN_APP) {
         Some(_) => format!("In {} \u{203a} Preferences. {help}", schema.title()),
@@ -104,17 +85,7 @@ pub fn item(schema: &'static Schema, path: &str) -> Option<Item> {
             key: key.path.clone(),
         },
     };
-    let group = schema
-        .groups()
-        .iter()
-        .find(|g| g.id == key.group)
-        .map(|g| g.title.as_str())
-        .unwrap_or_default();
-    let keywords: Vec<String> = words(&key.path)
-        .chain(words(group))
-        .chain(words(schema.title()))
-        .chain(key.keywords.iter().cloned())
-        .collect();
+    let keywords = rot_desktop::store::key_keywords(schema, key);
     Some(
         Item::new(
             format!("{}.{}", schema.component(), key.path),
@@ -181,7 +152,7 @@ fn shortcut_items(schema: &'static Schema) -> Vec<Item> {
                 ["shortcut", "key", "binding", "hotkey"]
                     .map(String::from)
                     .into_iter()
-                    .chain(words(schema.title())),
+                    .chain(rot_desktop::store::words(schema.title())),
             )
             .link(link_of(schema, &path))
         })

@@ -4,9 +4,9 @@ use crate::arrange::Tile;
 use crate::backends::outputs::{Head, cfgs_of};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
-use crate::store::{self, Env, Layers, Target};
 use rot_base::round_step;
 use rot_desktop::outputs::{HeadCfg, Mode, Transform, merge};
+use rot_desktop::store::{self, Env, Layers, Target};
 use rot_ui::prefs::controls::NumberSpec;
 
 pub const ID: &str = "displays";

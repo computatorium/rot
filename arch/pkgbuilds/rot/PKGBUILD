@@ -61,7 +61,7 @@ _rot_ui_app() {
 package_rot-cli() {
   pkgdesc='Rot system management command'
   install=rot-cli.install
-  depends=(gcc-libs glibc pacman pacman-contrib fakeroot sudo curl systemd rot-data)
+  depends=(gcc-libs glibc libxkbcommon xkeyboard-config pacman pacman-contrib fakeroot sudo curl systemd rot-data)
   optdepends=('polkit: rot-helper, the administrator actions of Rot Settings and Software (pkexec)'
               'cups: printer verbs of rot-helper (lpadmin, lpinfo)'
               'paru: AUR packages in groups and profiles'
@@ -148,7 +148,7 @@ package_rot-tuning() {
 }
 
 package_rot-network() {
-  pkgdesc='Rot network defaults: NetworkManager with iwd, systemd-resolved with opportunistic DNS over TLS'
+  pkgdesc='Rot network defaults: NetworkManager with iwd, systemd-resolved'
   arch=(any)
   depends=(networkmanager iwd systemd)
   install=rot-network.install

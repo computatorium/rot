@@ -1,6 +1,6 @@
-use crate::backends::mime::{MimeState, ROLES, TERMINAL, choices};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
+use rot_desktop::defaults::{MimeState, ROLES, TERMINAL, choices};
 
 pub const ID: &str = "default-applications";
 

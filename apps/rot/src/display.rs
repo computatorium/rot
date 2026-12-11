@@ -1,8 +1,9 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use clap::{Args, Subcommand, ValueEnum};
 use rot_core::cli::emit;
-use rot_core::{config, fmt, schema, usage};
+use rot_core::{fmt, usage};
 use rot_desktop::outputs::{self, HeadCfg, Transform};
+use rot_desktop::store::{Env, Layers, Scope, Target};
 use serde::Serialize;
 use toml::{Table, Value};
 
@@ -23,7 +24,7 @@ impl Vrr {
     }
 }
 
-#[derive(Args)]
+#[derive(Args, Default)]
 pub struct Edit {
     #[arg(
         long,
@@ -55,12 +56,6 @@ pub struct Edit {
         help = "Variable refresh rate: off, on or only for fullscreen windows"
     )]
     vrr: Option<Vrr>,
-
-    #[arg(long, conflicts_with = "off", help = "Switch the display on")]
-    on: bool,
-
-    #[arg(long, help = "Switch the display off")]
-    off: bool,
 }
 
 #[derive(Subcommand)]
@@ -73,8 +68,8 @@ pub enum DisplayCmd {
 
     #[command(
         about = "Change one display",
-        long_about = "Change the mode, scale, position, rotation or variable refresh rate of one display, or switch it on or off. The change is written to ~/.config/rot/wm.toml, so it is kept for next time, and rot-wm picks it up at once. Only the options you give are changed. Use `rot display list` for the names.",
-        after_help = "Examples:\n  rot display set DP-1 --mode 2560x1440@144\n  rot display set eDP-1 --scale 1.5\n  rot display set HDMI-A-1 --position 2560,0 --transform 90\n  rot display set HDMI-A-1 --off"
+        long_about = "Change the mode, scale, position, rotation or variable refresh rate of one display, The change is written to ~/.config/rot/wm.toml, so it is kept for next time, and rot-wm picks it up at once. Only the options you give are changed. Use `rot display list` for the names.",
+        after_help = "Examples:\n  rot display set DP-1 --mode 2560x1440@144\n  rot display set eDP-1 --scale 1.5\n  rot display set HDMI-A-1 --position 2560,0 --transform 90\n  rot display power HDMI-A-1 off"
     )]
     Set {
         #[arg(help = "Output name from `rot display list`, e.g. DP-1")]
@@ -82,6 +77,18 @@ pub enum DisplayCmd {
 
         #[command(flatten)]
         edit: Edit,
+    },
+
+    #[command(
+        about = "Switch a display on or off",
+        long_about = "Switch one display on or off. The change is written to ~/.config/rot/wm.toml and applied at once.",
+        after_help = "Example:\n  rot display power HDMI-A-1 off"
+    )]
+    Power {
+        #[arg(help = "Output name from `rot display list`, e.g. DP-1")]
+        name: String,
+        #[arg(value_enum)]
+        state: crate::ui::Switch,
     },
 
     #[command(
@@ -112,28 +119,23 @@ fn running() -> Result<Vec<HeadCfg>> {
     outputs::running().map_err(|e| anyhow!("{e}; start a rot-wm session first"))
 }
 
-fn wm_schema() -> Result<schema::Schema> {
-    schema::find("wm").context("the rot-wm schema is not installed (package rot-wm)")
-}
-
-fn existing(schema: &schema::Schema) -> Vec<Value> {
-    let loaded = config::load_component::<Table>(schema, &[]);
-    match config::lookup(&loaded.value, "output") {
-        Some(Value::Array(a)) => a.clone(),
+fn existing(env: &Env) -> Result<Vec<Value>> {
+    let layers = Layers::load(env, Target::WM).map_err(|e| anyhow!(e))?;
+    Ok(match layers.effective("output") {
+        Some(Value::Array(a)) => a,
         _ => Vec::new(),
-    }
+    })
 }
 
-fn write(schema: &schema::Schema, records: Vec<Value>) -> Result<()> {
-    let file = config::user_file("wm")?;
-    config::set_key(
-        &file,
+fn write(env: &Env, records: Vec<Value>) -> Result<()> {
+    let saved = crate::store::write(
+        env,
+        Scope::User,
+        Target::WM,
         "output",
-        Value::Array(records),
-        schema.version(),
-        &config::schema_validator(schema, &[]),
+        &Value::Array(records),
     )?;
-    eprintln!("Saved to {}", file.display());
+    crate::store::report(env, Scope::User, Target::WM, "output", &saved);
     Ok(())
 }
 
@@ -169,32 +171,31 @@ pub fn run(json: bool, cmd: DisplayCmd) -> Result<()> {
                 crate::ui::print_table(&t);
             })
         }
-        DisplayCmd::Set { name, edit } => set(&name, edit),
+        DisplayCmd::Set { name, edit } => set(&name, edit, None),
+        DisplayCmd::Power { name, state } => set(&name, Edit::default(), Some(state.on())),
         DisplayCmd::Save => {
-            let schema = wm_schema()?;
+            let env = crate::store::env()?;
             let heads = running()?;
             if heads.is_empty() {
                 usage!("rot-wm reports no displays");
             }
-            write(&schema, outputs::merge(&existing(&schema), &heads))
+            write(&env, outputs::merge(&existing(&env)?, &heads))
         }
     }
 }
 
-fn set(name: &str, args: Edit) -> Result<()> {
+fn set(name: &str, args: Edit, power: Option<bool>) -> Result<()> {
     let Edit {
         mode,
         scale,
         position,
         transform,
         vrr,
-        on,
-        off,
     } = args;
     let running = outputs::running().ok();
     let heads = running.as_deref().unwrap_or_default();
     let head = heads.iter().find(|h| h.name == name || h.key == name);
-    if !on && running.is_some() && head.is_none() {
+    if power != Some(true) && running.is_some() && head.is_none() {
         let names: Vec<&str> = heads.iter().map(|h| h.name.as_str()).collect();
         usage!("no display {name:?}; connected: {}", names.join(", "));
     }
@@ -221,20 +222,15 @@ fn set(name: &str, args: Edit) -> Result<()> {
     if let Some(v) = vrr {
         edit.insert("vrr".into(), Value::String(v.name().into()));
     }
-    if on || off {
+    if let Some(on) = power {
         edit.insert(
             "enable".into(),
             Value::String(if on { "yes" } else { "no" }.into()),
         );
     }
     if edit.len() == 1 {
-        usage!(
-            "nothing to change; give --mode, --scale, --position, --transform, --vrr, --on or --off"
-        );
+        usage!("nothing to change; give --mode, --scale, --position, --transform or --vrr");
     }
-    let schema = wm_schema()?;
-    write(
-        &schema,
-        outputs::upsert(&existing(&schema), edit, connector),
-    )
+    let env = crate::store::env()?;
+    write(&env, outputs::upsert(&existing(&env)?, edit, connector))
 }
