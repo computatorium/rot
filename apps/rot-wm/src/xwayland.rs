@@ -1,4 +1,6 @@
+use std::borrow::Cow;
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::path::Path;
 use std::process::Stdio;
 
 use rot_layout::{Rect, WindowId, WindowKind, WindowProps};
@@ -24,7 +26,7 @@ use tracing::{error, info, warn};
 
 use crate::focus::KbTarget;
 use crate::ipc::EventKind;
-use crate::state::Rot;
+use crate::state::{Core, Rot};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum X11Class {
@@ -266,9 +268,9 @@ fn spawn(rot: &mut Rot) {
                 x11_socket,
                 display_number: _,
             } => {
-                let scale = rot.c.config.raw.xwayland.scale;
                 rot.c.x_client = Some(client.clone());
                 apply_scale(rot);
+                let scale = rot.c.x_scale;
                 let dh = rot.c.dh.clone();
                 match X11Wm::start_wm(rot.c.handle.clone(), &dh, x11_socket, client.clone()) {
                     Ok(mut wm) => {
@@ -341,11 +343,108 @@ pub fn reconfigure(rot: &mut Rot) -> Result<(), String> {
     Ok(())
 }
 
-fn apply_scale(rot: &mut Rot) {
-    let scale = rot.c.config.raw.xwayland.scale;
-    if let Some(client) = rot.c.x_client.clone() {
-        rot.client_compositor_state(&client).set_client_scale(scale);
+pub fn effective_scale(c: &Core) -> f64 {
+    let s = c.config.raw.xwayland.scale;
+    if s >= 1.0 {
+        return s;
     }
+    c.space
+        .outputs()
+        .map(|o| o.current_scale().fractional_scale())
+        .fold(1.0, f64::max)
+}
+
+const SCALED: [&str; 4] = [
+    "GDK_SCALE",
+    "GDK_DPI_SCALE",
+    "QT_SCALE_FACTOR",
+    "STEAM_FORCE_DESKTOPUI_SCALING",
+];
+
+pub fn spawn_env<'a>(c: &'a Core, argv: &[String]) -> Cow<'a, [(String, String)]> {
+    let Some(scale) = argv
+        .first()
+        .and_then(|p| Path::new(p).file_name())
+        .and_then(|n| n.to_str())
+        .and_then(|n| c.config.raw.xwayland.app_scale.get(n))
+        .copied()
+    else {
+        return Cow::Borrowed(&c.child_env);
+    };
+    let whole = rot_base::round_step(scale, 1.0).max(1.0);
+    let mut env: Vec<(String, String)> = c
+        .child_env
+        .iter()
+        .filter(|(k, _)| !SCALED.contains(&k.as_str()))
+        .cloned()
+        .collect();
+    for (k, v) in SCALED.iter().zip([whole, scale / whole, scale, scale]) {
+        env.push(((*k).to_string(), v.to_string()));
+    }
+    Cow::Owned(env)
+}
+
+pub fn scale_changed(rot: &mut Rot) {
+    apply_scale(rot);
+    rot.update_child_env();
+}
+
+fn apply_scale(rot: &mut Rot) {
+    let scale = effective_scale(&rot.c);
+    let Some(client) = rot.c.x_client.clone() else {
+        return;
+    };
+    if rot.c.x_scale == scale {
+        return;
+    }
+    rot.c.x_scale = scale;
+    rot.client_compositor_state(&client).set_client_scale(scale);
+    rot.c.x11_conf.clear();
+    if let Some(d) = rot.c.x_display {
+        publish_resources(d, scale, rot.c.config.raw.input.cursor.size);
+    }
+    rot.apply();
+}
+
+fn publish_resources(display: u32, scale: f64, cursor: u32) {
+    let text = format!(
+        "Xft.dpi:\t{}\nXcursor.size:\t{}\n",
+        rot_base::px(96.0, scale),
+        rot_base::px(cursor, scale)
+    );
+    let spawned = std::thread::Builder::new()
+        .name("rot-wm-xresources".into())
+        .spawn(move || {
+            if let Err(e) = write_resources(display, &text) {
+                warn!(error = %e, "X resources (Xft.dpi) not set");
+            }
+        });
+    if let Err(e) = spawned {
+        warn!(error = %e, "X resources: cannot start the worker");
+    }
+}
+
+fn write_resources(display: u32, text: &str) -> Result<(), String> {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::{AtomEnum, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+    let (conn, screen) = x11rb::connect(Some(&format!(":{display}"))).map_err(|e| e.to_string())?;
+    let root = conn
+        .setup()
+        .roots
+        .get(screen)
+        .map(|s| s.root)
+        .ok_or("the X server has no screen")?;
+    conn.change_property8(
+        PropMode::REPLACE,
+        root,
+        AtomEnum::RESOURCE_MANAGER,
+        AtomEnum::STRING,
+        text.as_bytes(),
+    )
+    .map_err(|e| e.to_string())?
+    .check()
+    .map_err(|e| e.to_string())
 }
 
 pub fn settle_disabled(rot: &mut Rot) {
@@ -440,6 +539,7 @@ impl Rot {
 
         forget_server(self);
         self.c.x_client = None;
+        self.c.x_scale = 0.0;
         self.c.xwayland_running = false;
         self.c.x11_or.clear();
         let ids: Vec<WindowId> = self

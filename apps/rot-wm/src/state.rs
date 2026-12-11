@@ -256,6 +256,7 @@ pub struct Core {
     pub x_display: Option<u32>,
     pub xwayland_running: bool,
     pub x_client: Option<smithay::reexports::wayland_server::Client>,
+    pub x_scale: f64,
     pub xwm_retired: Vec<smithay::xwayland::X11Wm>,
 
     pub x_source: Option<smithay::reexports::calloop::RegistrationToken>,
@@ -837,6 +838,7 @@ impl Rot {
                 x_display: None,
                 xwayland_running: false,
                 x_client: None,
+                x_scale: 0.0,
                 xwm_retired: Vec::new(),
                 x_source: None,
                 xwayland_failed: 0,
@@ -917,6 +919,7 @@ impl Rot {
 
     pub fn outputs_changed(&mut self) {
         self.lid_sync();
+        crate::xwayland::scale_changed(self);
         let v = self.c.outputs_json();
         self.c.broadcast(EventKind::Outputs, v);
         crate::outman::refresh(self);
@@ -1740,7 +1743,7 @@ impl Rot {
                 }
             }),
             Action::Spawn(argv) => {
-                crate::spawn::spawn(&argv, &self.c.child_env);
+                crate::spawn::spawn(&argv, &crate::xwayland::spawn_env(&self.c, &argv));
                 return Ok(());
             }
             Action::Close => {

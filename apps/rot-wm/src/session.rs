@@ -54,6 +54,13 @@ impl Rot {
             cursor_theme: &cur.theme,
             cursor_size: cur.size,
             x_display: self.c.x_display,
+            x_scale: self
+                .c
+                .config
+                .raw
+                .xwayland
+                .enable
+                .then(|| crate::xwayland::effective_scale(&self.c)),
             input_method: self.c.config.raw.input.method,
         });
         if env != self.c.child_env {

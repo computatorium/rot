@@ -176,6 +176,7 @@ pub struct EnvInputs<'a> {
     pub cursor_size: u32,
 
     pub x_display: Option<u32>,
+    pub x_scale: Option<f64>,
     pub input_method: InputMethod,
 }
 
@@ -200,6 +201,9 @@ pub fn session_env(i: &EnvInputs<'_>) -> Vec<(String, String)> {
     }
     if let Some(d) = i.x_display {
         env.push(("DISPLAY".into(), format!(":{d}")));
+    }
+    if let Some(s) = i.x_scale {
+        env.push(("STEAM_FORCE_DESKTOPUI_SCALING".into(), s.to_string()));
     }
     env.extend(
         i.input_method

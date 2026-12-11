@@ -718,14 +718,25 @@ help = "Run XWayland so X11 programs work."
 path = "xwayland.scale"
 group = "startup"
 type = "float"
-min = 1.0
+min = 0.0
 max = 4.0
-default = 1.0
+default = 0.0
 label = "X11 application scale"
-keywords = ["x11", "blurry", "hidpi", "scaling"]
+keywords = ["x11", "blurry", "hidpi", "scaling", "steam", "xft.dpi"]
 control = "slider"
 step = 0.25
-help = "Integer scale for X11 programs."
+help = "The scale X11 programs draw at; 0 follows the sharpest display. X11 programs share one scale, so with displays of different scales they are drawn for the sharpest one and scaled down on the others, which looks a little softer there. Rot also sets Xft.dpi, Xcursor.size and Steam's scaling to match."
+
+[[key]]
+path = "xwayland.app_scale"
+group = "startup"
+type = "map"
+key_type = "string"
+value = { type = "float", min = 1.0, max = 4.0 }
+default = {}
+label = "Scale per X11 program"
+keywords = ["x11", "tiny", "hidpi", "steam", "gdk_scale", "qt_scale_factor"]
+help = "For X11 programs that ignore Xft.dpi and come out tiny: the program's name, as it is started, and the factor to tell it to draw at (GDK_SCALE, QT_SCALE_FACTOR and STEAM_FORCE_DESKTOPUI_SCALING). It applies to programs started from Rot's launcher, bindings and file manager."
 
 [[key]]
 path = "night_light.enable"

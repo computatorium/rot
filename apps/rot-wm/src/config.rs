@@ -315,6 +315,7 @@ pub struct Xwayland {
     pub enable: bool,
 
     pub scale: f64,
+    pub app_scale: BTreeMap<String, f64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
