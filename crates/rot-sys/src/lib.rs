@@ -17,3 +17,4 @@ pub mod sysconf;
 pub mod term;
 pub mod tools;
 pub mod user;
+pub mod v4l2;
