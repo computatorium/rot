@@ -80,6 +80,7 @@ enum Tag {
 struct Scanned {
     generation: u32,
     items: Vec<(String, Traits)>,
+    unsaved: Option<String>,
 }
 
 struct NameSearch {
@@ -538,15 +539,22 @@ impl Fonts {
                     .map(|f| (e.family.name.clone(), f.path.clone(), f.index))
             })
             .collect();
-        let _ = w.spawn_job("fonts-scan", move || Scanned {
-            generation,
-            items: cache::scan(work),
+        let _ = w.spawn_job("fonts-scan", move || {
+            let (items, unsaved) = cache::scan(work);
+            Scanned {
+                generation,
+                items,
+                unsaved,
+            }
         });
     }
 
     fn scanned(&mut self, ui: &mut Ui, s: Scanned) {
         if s.generation != self.generation {
             return;
+        }
+        if let Some(e) = &s.unsaved {
+            self.problem(ui, format!("The font details cache was not saved: {e}"));
         }
         for (name, t) in s.items {
             if let Some(e) = self.entries.iter_mut().find(|e| e.family.name == name) {

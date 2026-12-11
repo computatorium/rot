@@ -284,10 +284,13 @@ impl Music {
             let report = |p| {
                 progress.send_latest("music.plex.progress", crate::msg::ScanProgress(p));
             };
+            let mut unsaved = None;
             let result = plexlib::fetch(&session, &lib, album_gain, &report)
                 .map_err(|e| e.to_string())
                 .map(|mut l| {
-                    let _ = crate::library::save(&name, &mut l);
+                    unsaved = crate::library::save(&name, &mut l)
+                        .err()
+                        .map(|e| format!("{e:#}"));
                     let ranks = base_ranks(&l);
                     (l, ranks)
                 });
@@ -295,6 +298,7 @@ impl Music {
                 machine,
                 library: key,
                 result,
+                unsaved,
             }
         });
     }
@@ -342,6 +346,12 @@ impl Music {
                 self.set_corpus(ui, at, lib, ranks);
             }
             Err(e) => self.problem(ui, format!("Plex library: {e}")),
+        }
+        if let Some(e) = f.unsaved {
+            self.problem(
+                ui,
+                format!("Plex library: the offline copy was not saved: {e}"),
+            );
         }
     }
 
