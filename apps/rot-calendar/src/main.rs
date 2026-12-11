@@ -17,7 +17,7 @@ use rot_ui::standard;
 use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
-Usage: rot-calendar [OPTIONS] [FILE.ics...]
+Usage: rot-calendar [OPTIONS] [FILE.ics | webcal://URL...]
        rot-calendar --reminders
 
 Day, week, month, year, agenda and task views, events and tasks with time
@@ -30,6 +30,7 @@ copy. The
 password is kept in the Secret Service.
 
   FILE.ics        Import the file into a calendar of your choice.
+  webcal://URL    Download the feed and import it into a calendar of your choice.
   --date DATE     Open on DATE (YYYY-MM-DD).
   --reminders     Show reminders while no window is open (what
                   rot-calendar-reminders.service runs).
@@ -39,6 +40,7 @@ password is kept in the Secret Service.
 
 pub struct Start {
     pub files: Vec<PathBuf>,
+    pub feeds: Vec<String>,
     pub date: Option<jiff::civil::Date>,
     pub preferences: Option<Option<String>>,
 }
@@ -47,6 +49,7 @@ fn main() -> ExitCode {
     let argv = standard::argv(std::env::args_os().skip(1));
     let mut start = Start {
         files: Vec::new(),
+        feeds: Vec::new(),
         date: None,
         preferences: argv.preferences,
     };
@@ -70,7 +73,13 @@ fn main() -> ExitCode {
                 eprintln!("rot-calendar: unknown option {o:?}\n\n{USAGE}");
                 return ExitCode::from(2);
             }
-            _ => start.files.push(PathBuf::from(a)),
+            o if o.starts_with("webcal://") || o.starts_with("webcals://") => {
+                start.feeds.push(o.to_string());
+            }
+            _ => start.files.push(
+                rot_core::uri::file_uri_path(&a.to_string_lossy())
+                    .unwrap_or_else(|| PathBuf::from(&a)),
+            ),
         }
     }
     let result = if reminders {

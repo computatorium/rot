@@ -16,6 +16,7 @@ Install, remove and update packages (pacman, AUR through paru).
 
   VIEW            Open this view: groups, search, installed, updates.
   --search TERM   Search the repositories for TERM.
+  appstream:ID    Search for the application with this AppStream id.
   --preferences [KEY]  Open the preferences, at KEY.
   -V, --version   Show the version.
   -h, --help      Show this help.
@@ -40,6 +41,13 @@ fn main() {
                 return;
             }
             v if app::VIEWS.contains(&v) && view.is_none() => view = Some(v.to_string()),
+            v if v.starts_with("appstream:") => {
+                query = Some(
+                    v.trim_start_matches("appstream:")
+                        .trim_start_matches('/')
+                        .to_string(),
+                );
+            }
             o => {
                 eprintln!("rot-software: unknown argument {o:?}\n\n{USAGE}");
                 std::process::exit(2);

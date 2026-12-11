@@ -64,6 +64,7 @@ struct Tick;
 struct StoreChanged;
 struct SyncTick;
 struct SyncDone(Result<Report, String>);
+struct FeedFetched(Result<std::path::PathBuf, String>);
 struct RemindersUnit(Result<(), String>);
 
 struct StoreLoaded {
@@ -2231,6 +2232,14 @@ impl Calendar {
             if let Some(p) = start.files.first() {
                 self.import_path(ui, p);
             }
+            if let (Some(feed), Some(w)) = (start.feeds.first().cloned(), self.waker.clone()) {
+                self.say(ui, "Downloading the calendar\u{2026}");
+                if let Err(e) = w.spawn_job("feed", move || {
+                    FeedFetched(caldav::fetch_feed(&feed).map_err(|e| format!("{e:#}")))
+                }) {
+                    self.problem(ui, format!("Cannot start a worker thread: {e}"));
+                }
+            }
         }
     }
 
@@ -2290,6 +2299,16 @@ impl App for Calendar {
         };
         let msg = match msg.downcast::<SyncDone>() {
             Ok(d) => return self.synced(ui, *d),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<FeedFetched>() {
+            Ok(fetched) => {
+                match fetched.0 {
+                    Ok(path) => self.import_path(ui, &path),
+                    Err(e) => self.problem(ui, format!("Cannot download the calendar: {e}")),
+                }
+                return;
+            }
             Err(m) => m,
         };
         let msg = match msg.downcast::<RemindersUnit>() {

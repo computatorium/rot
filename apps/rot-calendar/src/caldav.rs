@@ -213,8 +213,6 @@ impl Http {
         let mut cmd = Cmd::tool("curl")?
             .args([
                 "-sS",
-                "-K",
-                "-",
                 "-L",
                 "--max-redirs",
                 "5",
@@ -248,15 +246,15 @@ impl Http {
             arg.push(&tmp.inp);
             cmd = cmd.arg("--data-binary").arg(arg);
         }
-        let config = format!(
-            "user = \"{}:{}\"\n",
-            config_quote(&self.user),
-            config_quote(self.password.expose())
-        );
-        let done = cmd
-            .arg(url)
-            .stdin_secret(Secret::new(config))
-            .capture(&CancelToken::new())?;
+        if !self.user.is_empty() {
+            let config = format!(
+                "user = \"{}:{}\"\n",
+                config_quote(&self.user),
+                config_quote(self.password.expose())
+            );
+            cmd = cmd.args(["-K", "-"]).stdin_secret(Secret::new(config));
+        }
+        let done = cmd.arg(url).capture(&CancelToken::new())?;
         if !done.success() {
             bail!("{}", done.describe_failure("The server request"));
         }
@@ -939,6 +937,25 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
         }
     }
     Ok(report)
+}
+
+pub fn fetch_feed(address: &str) -> Result<PathBuf> {
+    let url = address
+        .strip_prefix("webcals://")
+        .or_else(|| address.strip_prefix("webcal://"))
+        .map_or_else(|| address.to_string(), |rest| format!("https://{rest}"));
+    require_secure(&url)?;
+    let http = Http {
+        user: String::new(),
+        password: Secret::new(String::new()),
+    };
+    let response = http.request("GET", &url, &[("Accept", "text/calendar")], None)?;
+    if !ok_status(response.status) {
+        bail!("the server answered {}", response.status);
+    }
+    let file = work_dir()?.join(format!("feed-{}.ics", &digest(&url)[..16]));
+    fsutil::atomic_write(&file, response.body.as_bytes(), 0o600)?;
+    Ok(file)
 }
 
 fn client(account: &Account) -> Result<Http> {
