@@ -321,11 +321,12 @@ help = "Start an input method for Chinese, Japanese, Korean and other scripts wi
 [[key]]
 path = "input.super_tap"
 group = "keyboard"
-type = "string"
+type = "choice"
+choices = [["spawn rot-launch", "Open the launcher"], ["spawn rot-shell msg bindings", "Show the key bindings"], ["spawn rot-shell msg session", "Open the session menu"], ["none", "Nothing"]]
 default = "spawn rot-launch"
 label = "Tap Super alone"
 keywords = ["windows key", "logo key", "super", "launcher", "start menu", "overview"]
-help = "The action run when Super is pressed and released with no other key, button or scroll in between, written like a key binding action. none turns it off."
+help = "What happens when Super is pressed and released with no other key, button, touch or gesture in between. Off while sticky keys is on."
 
 [[key]]
 path = "input.keyboard.rules"

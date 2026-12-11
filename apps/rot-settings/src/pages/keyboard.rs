@@ -59,7 +59,13 @@ pub fn page() -> Page {
                 ),
             ),
             Group::new("Devices", schemas::items(wm, &["input.keyboard_device"])),
-            Group::new("Shortcuts", vec![shortcuts, granted]),
+            Group::new(
+                "Shortcuts",
+                [shortcuts, granted]
+                    .into_iter()
+                    .chain(schemas::items(wm, &["input.super_tap"]))
+                    .collect(),
+            ),
         ],
     }
 }
