@@ -60,6 +60,8 @@ pub struct Options {
     pub gapless: Gapless,
     pub exclusive: bool,
     pub device: String,
+    pub prefetch: bool,
+    pub option_prefix: &'static str,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -225,7 +227,7 @@ impl Player {
             init.set_option("input-vo-keyboard", false)?;
             init.set_option("audio-display", "no".to_string())?;
             init.set_option("gapless-audio", p.gapless.mpv().to_string())?;
-            init.set_option("prefetch-playlist", true)?;
+            init.set_option("prefetch-playlist", p.prefetch)?;
             init.set_option("replaygain", p.replaygain.mpv().to_string())?;
             init.set_option("replaygain-preamp", p.preamp_db)?;
             init.set_option("audio-exclusive", p.exclusive)?;
@@ -250,7 +252,7 @@ impl Player {
             }
             for (k, v) in &p.extra {
                 if let Err(e) = init.set_option(k, v.clone()) {
-                    warnings.push(format!("{k}: {}", mpv_error(&e)));
+                    warnings.push(format!("{}{k}: {}", p.option_prefix, mpv_error(&e)));
                 }
             }
             Ok(())

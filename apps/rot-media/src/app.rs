@@ -469,7 +469,11 @@ impl Media {
 
 impl App for Media {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
-        match Player::new(&self.cfg.player_options(), waker.clone()) {
+        match self
+            .cfg
+            .player_options()
+            .and_then(|o| Player::new(&o, waker.clone()))
+        {
             Ok((p, warnings)) => {
                 self.player = Some(p);
                 for w in warnings {

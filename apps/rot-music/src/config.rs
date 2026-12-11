@@ -178,15 +178,16 @@ impl Config {
         self.plex.download_limit << 30
     }
 
-    pub fn player_options(&self) -> Options {
+    pub fn player_options(&self) -> Result<Options, String> {
         let p = &self.playback;
-        Options {
+        let state_dir = rot_sys::fsutil::xdg_state_home()
+            .map(|s| s.join("rot/music"))
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(Options {
             volume: p.volume,
             hwdec: "no".to_owned(),
             resume: false,
-            state_dir: rot_sys::fsutil::xdg_state_home()
-                .map(|s| s.join("rot/music"))
-                .unwrap_or_default(),
+            state_dir,
             screenshot_dir: PathBuf::new(),
             mpv_config: false,
             extra: p.mpv.clone(),
@@ -195,7 +196,9 @@ impl Config {
             gapless: p.gapless.engine(),
             exclusive: p.exclusive,
             device: p.device.clone(),
-        }
+            prefetch: true,
+            option_prefix: "playback.mpv.",
+        })
     }
 
     pub fn library_folders(&self) -> Vec<PathBuf> {

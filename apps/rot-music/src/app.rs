@@ -91,6 +91,7 @@ pub enum Scope {
     All,
     Expr(Expr),
     Ids(Vec<u32>),
+    Duplicates,
 }
 
 #[derive(Clone, Debug)]

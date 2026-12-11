@@ -27,6 +27,14 @@ pub fn compute(lib: &Library, ranks: &[u32], b: &Browse) -> Computed {
     let base: Vec<u32> = match scope {
         Scope::All => view::select(lib, query, &[]),
         Scope::Expr(e) => view::select(lib, &Expr::And(vec![e.clone(), query.clone()]), &[]),
+        Scope::Duplicates => {
+            let all: Vec<u32> = (0..lib.len() as u32).collect();
+            dupes::find(lib, &all)
+                .into_iter()
+                .flatten()
+                .filter(|id| lib.track(TrackId(*id)).is_some_and(|t| query.matches(&t)))
+                .collect()
+        }
         Scope::Ids(ids) => ids
             .iter()
             .copied()
@@ -398,11 +406,6 @@ impl Music {
     }
 
     pub(super) fn open_builtin(&mut self, ui: &mut Ui, b: Builtin) {
-        let lib = self
-            .corpora
-            .first()
-            .map(|c| c.lib.clone())
-            .unwrap_or_default();
         match b {
             Builtin::Recent => self.open_scope(
                 ui,
@@ -426,26 +429,16 @@ impl Music {
             Builtin::MissingTags => {
                 self.open_scope(ui, 0, Scope::Expr(expr(MISSING_TAGS)), None, None)
             }
-            Builtin::Duplicates => {
-                let all: Vec<u32> = (0..lib.len() as u32).collect();
-                let groups = dupes::find(&lib, &all);
-                let n = groups.len();
-                let ids: Vec<u32> = groups.into_iter().flatten().collect();
-                self.open_scope(
-                    ui,
-                    0,
-                    Scope::Ids(ids),
-                    Some(Sort {
-                        field: Field::Title,
-                        descending: false,
-                    }),
-                    None,
-                );
-                self.say(
-                    ui,
-                    format!("{} of duplicates found.", count(n, "group", "groups")),
-                );
-            }
+            Builtin::Duplicates => self.open_scope(
+                ui,
+                0,
+                Scope::Duplicates,
+                Some(Sort {
+                    field: Field::Title,
+                    descending: false,
+                }),
+                None,
+            ),
         }
     }
 

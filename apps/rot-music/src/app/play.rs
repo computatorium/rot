@@ -75,7 +75,11 @@ pub fn bare_item(target: &str, title: &str, artist: &str) -> Staged {
 
 impl Music {
     pub(super) fn start_player(&mut self, ui: &mut Ui, waker: &Waker) {
-        match Player::new(&self.cfg.player_options(), waker.clone()) {
+        match self
+            .cfg
+            .player_options()
+            .and_then(|o| Player::new(&o, waker.clone()))
+        {
             Ok((p, warnings)) => {
                 self.player = Some(p);
                 for w in warnings {
