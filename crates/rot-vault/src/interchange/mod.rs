@@ -144,10 +144,13 @@ impl Record {
             draft.custom.push((unique, value));
         }
         if draft.title.trim().is_empty() {
-            draft.title = [host(&draft.url), draft.username.clone()]
-                .into_iter()
-                .find(|t| !t.is_empty())
-                .unwrap_or_else(|| UNTITLED.to_string());
+            draft.title = [
+                crate::sites::host(&draft.url).unwrap_or_default(),
+                draft.username.clone(),
+            ]
+            .into_iter()
+            .find(|t| !t.is_empty())
+            .unwrap_or_else(|| UNTITLED.to_string());
         }
         Record {
             folder,
@@ -166,14 +169,6 @@ fn normalize_otp(text: &str) -> Option<String> {
                 .map(otp::Spec::new)
         })
         .map(|spec| otp::to_otpauth(&spec))
-}
-
-fn host(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    rest.split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .to_string()
 }
 
 pub(crate) fn tool_error(e: impl std::fmt::Display) -> VaultError {

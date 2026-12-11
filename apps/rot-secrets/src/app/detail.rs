@@ -368,6 +368,16 @@ impl Secrets {
             (f.reused, "Used by other items", Tone::Warning),
             (f.old, "Not changed in a long time", Tone::Warning),
             (f.expiring, "Expires soon", Tone::Warning),
+            (
+                f.insecure,
+                "The site address is not encrypted (http)",
+                Tone::Warning,
+            ),
+            (
+                f.no_2fa,
+                "The site offers two-factor sign-in, but no one-time code is stored",
+                Tone::Warning,
+            ),
         ] {
             if on {
                 ui.add(

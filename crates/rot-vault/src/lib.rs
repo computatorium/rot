@@ -14,6 +14,7 @@ pub mod pwned;
 pub mod refs;
 pub mod search;
 pub mod session;
+pub mod sites;
 pub mod strength;
 pub mod transport;
 pub mod unlock;

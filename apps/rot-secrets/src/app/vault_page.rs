@@ -192,6 +192,10 @@ fn status_of(e: &EntrySummary) -> (&'static str, Tone) {
         ("Reused", Tone::Warning)
     } else if f.weak {
         ("Weak", Tone::Warning)
+    } else if f.insecure {
+        ("Insecure", Tone::Warning)
+    } else if f.no_2fa {
+        ("No 2FA", Tone::Warning)
     } else if f.old {
         ("Old", Tone::Warning)
     } else if f.expiring {

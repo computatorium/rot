@@ -36,6 +36,8 @@ struct Counts {
     expired: usize,
     expiring: usize,
     pwned: usize,
+    insecure: usize,
+    no_2fa: usize,
 }
 
 #[derive(Serialize)]
@@ -53,6 +55,8 @@ fn problems(f: &HealthFlags) -> Vec<&'static str> {
         (f.expired, "expired"),
         (f.expiring, "expiring"),
         (f.pwned, "pwned"),
+        (f.insecure, "insecure"),
+        (f.no_2fa, "no-2fa"),
     ]
     .into_iter()
     .filter_map(|(on, name)| on.then_some(name))
@@ -69,6 +73,8 @@ fn output(r: &HealthReport) -> Out {
             expired: r.counts.expired,
             expiring: r.counts.expiring,
             pwned: r.counts.pwned,
+            insecure: r.counts.insecure,
+            no_2fa: r.counts.no_2fa,
         },
         issues: r
             .items
@@ -98,8 +104,16 @@ pub fn run(ctx: &Ctx, a: &Health) -> Result<()> {
     emit(ctx.json(), &output(&report), |o| {
         let c = &o.counts;
         println!(
-            "{} entries checked: {} weak, {} reused, {} old, {} expired, {} expiring, {} pwned",
-            c.checked, c.weak, c.reused, c.old, c.expired, c.expiring, c.pwned
+            "{} entries checked: {} weak, {} reused, {} old, {} expired, {} expiring, {} pwned, {} insecure, {} without 2FA",
+            c.checked,
+            c.weak,
+            c.reused,
+            c.old,
+            c.expired,
+            c.expiring,
+            c.pwned,
+            c.insecure,
+            c.no_2fa
         );
         if let Some(e) = &o.pwned_error {
             eprintln!("{e}");

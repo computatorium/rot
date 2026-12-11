@@ -47,6 +47,8 @@ pub struct HealthCounts {
     pub expired: usize,
     pub expiring: usize,
     pub pwned: usize,
+    pub insecure: usize,
+    pub no_2fa: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -113,6 +115,9 @@ pub fn analyse(
     let mut pwned_ok = opts.pwned;
     for row in &rows {
         let mut flags = view::expiry_flags(row.entry, now, i64::from(opts.expiring_days));
+        let site = view::site_flags(row.entry);
+        flags.insecure = site.insecure;
+        flags.no_2fa = site.no_2fa;
         let mut score = 4;
         let mut pwned_count = 0;
         if !row.password.is_empty() {
@@ -150,6 +155,8 @@ pub fn analyse(
             report.counts.expired += usize::from(flags.expired);
             report.counts.expiring += usize::from(flags.expiring);
             report.counts.pwned += usize::from(flags.pwned);
+            report.counts.insecure += usize::from(flags.insecure);
+            report.counts.no_2fa += usize::from(flags.no_2fa);
             report.items.push(HealthItem {
                 id: row.id,
                 path: row.path.clone(),
