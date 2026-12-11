@@ -4785,6 +4785,7 @@ dependencies = [
  "serde_json",
  "smithay-client-toolkit",
  "thiserror 2.0.21",
+ "toml 0.9.12+spec-1.1.0",
  "zbus",
 ]
 

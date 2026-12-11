@@ -6,6 +6,38 @@ use serde::Deserialize;
 
 pub const SCHEMA: &str = include_str!("../data/capture.schema.toml");
 
+const LEGACY_COMPONENT: &str = "wm";
+const LEGACY_TABLE: &str = "screenshot";
+const LEGACY_KEYS: [&str; 2] = ["folder", "copy"];
+
+fn table_at(path: &std::path::Path) -> anyhow::Result<toml::Table> {
+    Ok(match rot_sys::fsutil::read_opt(path)? {
+        Some(text) => toml::from_str(&text)?,
+        None => toml::Table::new(),
+    })
+}
+
+pub fn adopt_legacy() -> anyhow::Result<()> {
+    let wm = rot_core::config::user_file(LEGACY_COMPONENT)?;
+    let Some(toml::Value::Table(old)) = table_at(&wm)?.remove(LEGACY_TABLE) else {
+        return Ok(());
+    };
+    let mine = rot_core::config::user_file("capture")?;
+    let current = table_at(&mine)?;
+    let schema = rot_core::schema::Schema::parse(SCHEMA).map_err(anyhow::Error::from)?;
+    let validate = rot_core::config::schema_validator(&schema, &[]);
+    for key in LEGACY_KEYS {
+        let path = format!("{LEGACY_TABLE}.{key}");
+        if let Some(v) = old.get(key)
+            && rot_core::config::lookup(&current, &path).is_none()
+        {
+            rot_core::config::set_key(&mine, &path, v.clone(), schema.version(), &validate)?;
+        }
+    }
+    rot_core::config::unset_key(&wm, LEGACY_TABLE, &|_| Ok(()))?;
+    Ok(())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {

@@ -39,6 +39,9 @@ impl From<&Target> for Want {
 }
 
 pub fn config() -> Loaded<Config> {
+    if let Err(e) = crate::config::adopt_legacy() {
+        eprintln!("rot-capture: moving the old screenshot settings: {e:#}");
+    }
     let loaded = standard::load_blocking::<Config>(SCHEMA, &[]).unwrap_or_else(|e| {
         eprintln!("rot-capture: {e:#}");
         Loaded {
