@@ -1,6 +1,5 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -16,13 +15,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::app::Secrets;
 use crate::config::Config;
-use crate::service::{self, Ask, Event as Change, Hub};
+use crate::service::approve::{self, Approver};
+use crate::service::{self, Ask, Event as Change, Hub, ServiceError};
 use crate::worker::{Msg, Req, Worker};
 
 const CONTROL: &str = "control.sock";
 const MAX_LINE: u64 = 16 << 10;
 const IDLE_TICK: Duration = Duration::from_secs(15);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_CONTROL_CLIENTS: usize = 8;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Show {
@@ -38,7 +39,7 @@ pub enum Call {
     Session(SessionEvent),
 }
 
-fn control_path() -> Result<PathBuf, String> {
+fn control_path() -> Result<PathBuf, ServiceError> {
     Ok(service::runtime_dir()?.join(CONTROL))
 }
 
@@ -66,10 +67,6 @@ pub fn forward(show: &Show) -> bool {
         .is_ok_and(|_| reply.trim() == "ok")
 }
 
-fn same_user(s: &UnixStream) -> bool {
-    rot_sys::ipc::peer_uid(s).is_ok_and(|uid| uid == rot_sys::user::euid())
-}
-
 fn answer(stream: &UnixStream, waker: &Waker) {
     let _ = stream.set_read_timeout(Some(CONTROL_TIMEOUT));
     let _ = stream.set_write_timeout(Some(CONTROL_TIMEOUT));
@@ -84,29 +81,14 @@ fn answer(stream: &UnixStream, waker: &Waker) {
     let _ = writeln!(out, "{reply}");
 }
 
-fn serve_control(waker: Waker) -> Result<(), String> {
+fn serve_control(waker: Waker) -> Result<(), ServiceError> {
     let path = control_path()?;
-    if path.exists() {
-        if UnixStream::connect(&path).is_ok() {
-            return Err("another rot-secrets is already running".into());
-        }
-        let _ = std::fs::remove_file(&path);
-    }
-    let listener = UnixListener::bind(&path)
-        .map_err(|e| format!("cannot listen on {}: {e}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("cannot protect {}: {e}", path.display()))?;
-    std::thread::Builder::new()
-        .name("secrets-control".into())
-        .spawn(move || {
-            for stream in listener.incoming().flatten() {
-                if same_user(&stream) {
-                    answer(&stream, &waker);
-                }
-            }
+    rot_sys::ipc::Listener::bind(&path)
+        .map_err(|e| ServiceError::Socket(path, e))?
+        .serve("secrets-control", MAX_CONTROL_CLIENTS, move |stream, _| {
+            answer(&stream, &waker);
         })
-        .map(drop)
-        .map_err(|e| format!("cannot start the control socket: {e}"))
+        .map_err(ServiceError::Thread)
 }
 
 fn watch_session(waker: &Waker) {
@@ -148,6 +130,7 @@ pub struct Resident {
     agent: Option<service::agent::Handle>,
     browser: Option<service::browser::Handle>,
     waker: Option<Waker>,
+    approvals: approve::Dialogs,
     window: Option<(SurfaceId, Secrets)>,
     first: Option<Show>,
     open: bool,
@@ -174,6 +157,7 @@ impl Resident {
             agent: None,
             browser: None,
             waker: None,
+            approvals: approve::Dialogs::default(),
             window: None,
             first,
             open: false,
@@ -310,6 +294,9 @@ impl Resident {
             }
             Msg::Locked => {
                 self.open = false;
+                if let Some(a) = &self.agent {
+                    a.forget();
+                }
                 if let Some(b) = &self.browser {
                     b.forget_sites();
                 }
@@ -323,7 +310,8 @@ impl Resident {
 impl MultiApp for Resident {
     fn start(&mut self, host: &mut Host<'_>, waker: Waker) {
         let keys = rot_vault::agent::Agent::default();
-        match service::agent::start(keys.clone(), self.policy()) {
+        let approver = Approver::new(waker.clone());
+        match service::agent::start(keys.clone(), approver.clone(), self.policy()) {
             Ok(handle) => self.agent = Some(handle),
             Err(e) => eprintln!("rot-secrets: {e}"),
         }
@@ -351,7 +339,7 @@ impl MultiApp for Resident {
                 },
             );
         }
-        match service::browser::start(worker.clone(), waker.clone()) {
+        match service::browser::start(worker.clone(), waker.clone(), approver) {
             Ok(handle) => self.browser = Some(handle),
             Err(e) => eprintln!("rot-secrets: {e}"),
         }
@@ -373,6 +361,12 @@ impl MultiApp for Resident {
     }
 
     fn event(&mut self, host: &mut Host<'_>, surface: SurfaceId, e: Event) {
+        if self.approvals.owns(surface) {
+            if let Some(waker) = self.waker.clone() {
+                self.approvals.event(host, &self.tokens, &waker, &e);
+            }
+            return;
+        }
         self.activity = Instant::now();
         if let Some((id, app)) = &mut self.window
             && *id == surface
@@ -385,6 +379,24 @@ impl MultiApp for Resident {
     fn message(&mut self, host: &mut Host<'_>, msg: Message) {
         let msg = match msg.downcast::<Call>() {
             Ok(c) => return self.call(host, *c),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<approve::Request>() {
+            Ok(request) => {
+                if let Some(waker) = self.waker.clone() {
+                    self.approvals.push(host, &self.tokens, &waker, *request);
+                }
+                return;
+            }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<approve::Timeout>() {
+            Ok(t) => {
+                if let Some(waker) = self.waker.clone() {
+                    self.approvals.timeout(host, &self.tokens, &waker, &t);
+                }
+                return;
+            }
             Err(m) => m,
         };
         let msg = match msg.downcast::<Ask>() {
@@ -412,7 +424,13 @@ impl MultiApp for Resident {
         self.app(host, |app, ui| app.message(ui, msg));
     }
 
-    fn surface_closed(&mut self, _host: &mut Host<'_>, surface: SurfaceId) {
+    fn surface_closed(&mut self, host: &mut Host<'_>, surface: SurfaceId) {
+        if self.approvals.owns(surface) {
+            if let Some(waker) = self.waker.clone() {
+                self.approvals.closed(host, &self.tokens, &waker, surface);
+            }
+            return;
+        }
         if self.window.as_ref().is_some_and(|(id, _)| *id == surface) {
             self.closed();
         }

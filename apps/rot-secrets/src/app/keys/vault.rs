@@ -86,11 +86,10 @@ impl VaultTab {
 }
 
 fn automatic(e: &SshEntry) -> &'static str {
-    match (e.settings.add_at_open, e.settings.remove_at_close) {
-        (true, true) => "Loads at unlock, unloads at lock",
-        (true, false) => "Loads at unlock",
-        (false, true) => "Unloads at lock",
-        (false, false) => "",
+    if e.settings.add_at_open {
+        "Loads at unlock"
+    } else {
+        ""
     }
 }
 

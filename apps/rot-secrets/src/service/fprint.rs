@@ -13,6 +13,24 @@ const RETRY: [&str; 4] = [
     "verify-remove-and-retry",
 ];
 
+#[derive(Debug, thiserror::Error)]
+pub enum FprintError {
+    #[error("the system bus cannot be reached: {0}")]
+    Bus(zbus::Error),
+    #[error("no fingerprint reader is available")]
+    NoReader,
+    #[error("the fingerprint reader is busy: {0}")]
+    Busy(zbus::Error),
+    #[error("the fingerprint reader cannot start: {0}")]
+    Start(zbus::Error),
+    #[error("the fingerprint did not match")]
+    NoMatch,
+    #[error("the fingerprint reader stopped answering")]
+    Silent,
+    #[error("no finger was scanned in time")]
+    Timeout,
+}
+
 #[proxy(
     interface = "net.reactivated.Fprint.Manager",
     default_service = "net.reactivated.Fprint",
@@ -35,15 +53,15 @@ trait Device {
     fn verify_status(&self, result: &str, done: bool) -> zbus::Result<()>;
 }
 
-async fn outcome(device: &DeviceProxy<'_>) -> Result<(), String> {
+async fn outcome(device: &DeviceProxy<'_>) -> Result<(), FprintError> {
     let mut status = device
         .receive_verify_status()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(FprintError::Start)?;
     device
         .verify_start("any")
         .await
-        .map_err(|e| format!("the fingerprint reader cannot start: {e}"))?;
+        .map_err(FprintError::Start)?;
     let watch = async {
         while let Some(signal) = status.next().await {
             let Ok(args) = signal.args() else { continue };
@@ -51,44 +69,39 @@ async fn outcome(device: &DeviceProxy<'_>) -> Result<(), String> {
                 return Ok(());
             }
             if args.done && !RETRY.contains(&args.result) {
-                return Err("the fingerprint did not match".to_string());
+                return Err(FprintError::NoMatch);
             }
         }
-        Err("the fingerprint reader stopped answering".to_string())
+        Err(FprintError::Silent)
     };
     let timeout = async {
         async_io::Timer::after(WAIT).await;
-        Err("no finger was scanned in time".to_string())
+        Err(FprintError::Timeout)
     };
     let result = future::or(watch, timeout).await;
     let _ = device.verify_stop().await;
     result
 }
 
-async fn verify_async() -> Result<(), String> {
-    let conn = Connection::system()
-        .await
-        .map_err(|e| format!("the system bus cannot be reached: {e}"))?;
-    let manager = ManagerProxy::new(&conn).await.map_err(|e| e.to_string())?;
+async fn verify_async() -> Result<(), FprintError> {
+    let conn = Connection::system().await.map_err(FprintError::Bus)?;
+    let manager = ManagerProxy::new(&conn).await.map_err(FprintError::Bus)?;
     let path = manager
         .get_default_device()
         .await
-        .map_err(|_| "no fingerprint reader is available".to_string())?;
+        .map_err(|_| FprintError::NoReader)?;
     let device = DeviceProxy::builder(&conn)
         .path(path)
-        .map_err(|e| e.to_string())?
+        .map_err(FprintError::Bus)?
         .build()
         .await
-        .map_err(|e| e.to_string())?;
-    device
-        .claim("")
-        .await
-        .map_err(|e| format!("the fingerprint reader is busy: {e}"))?;
+        .map_err(FprintError::Bus)?;
+    device.claim("").await.map_err(FprintError::Busy)?;
     let result = outcome(&device).await;
     let _ = device.release().await;
     result
 }
 
-pub fn verify() -> Result<(), String> {
+pub fn verify() -> Result<(), FprintError> {
     async_io::block_on(verify_async())
 }

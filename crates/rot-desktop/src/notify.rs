@@ -152,27 +152,45 @@ async fn close_on(conn: &Connection, id: u32) -> Result<()> {
     Ok(())
 }
 
+async fn server(conn: &Connection) -> Result<zbus::names::OwnedUniqueName> {
+    zbus::fdo::DBusProxy::new(conn)
+        .await
+        .context("connecting to the bus daemon")?
+        .get_name_owner(zbus::names::BusName::try_from(NAME)?)
+        .await
+        .context("finding the notification server (is one running?)")
+}
+
 async fn signals(conn: &Connection) -> Result<Signals> {
+    let owner = server(conn).await?;
     let rule = |member: &'static str| -> Result<MatchRule<'static>> {
         Ok(MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
+            .sender(owner.to_string())?
             .interface(NAME)?
             .path(PATH)?
             .member(member)?
             .build())
     };
+    let expected = owner.to_string();
+    let from_server = move |m: &zbus::Message| {
+        m.header()
+            .sender()
+            .is_some_and(|s| s.as_str() == expected)
+    };
+    let from_server_too = from_server.clone();
     let stream = |r| async move {
         MessageStream::for_match_rule(r, conn, None)
             .await
             .context("subscribing to notification signals")
     };
-    let actions = stream(rule("ActionInvoked")?).await?.filter_map(|m| {
-        let m = m.ok()?;
+    let actions = stream(rule("ActionInvoked")?).await?.filter_map(move |m| {
+        let m = m.ok().filter(|m| from_server(m))?;
         let (id, key): (u32, String) = m.body().deserialize().ok()?;
         Some(Signal::Action(id, key))
     });
-    let closed = stream(rule("NotificationClosed")?).await?.filter_map(|m| {
-        let m = m.ok()?;
+    let closed = stream(rule("NotificationClosed")?).await?.filter_map(move |m| {
+        let m = m.ok().filter(|m| from_server_too(m))?;
         let (id, _reason): (u32, u32) = m.body().deserialize().ok()?;
         Some(Signal::Closed(id))
     });

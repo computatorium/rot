@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -10,10 +9,12 @@ use pkcs8::DecodePrivateKey;
 use rot_kdbx::keeagent::{self, Location, Settings};
 use rot_kdbx::limits::KEY_FILE_MAX_BYTES;
 use rot_kdbx::{Entry, Uuid};
+use rot_sys::ipc::{self, Order};
 use rot_sys::secret::{self, LockedBytes};
-use signature::Signer;
+use signature::{Signer, Verifier};
 use ssh_key::encoding::{Decode, Decoder, Encode};
 use ssh_key::private::{KeypairData, RsaKeypair};
+use ssh_key::public::KeyData;
 use ssh_key::{HashAlg, PrivateKey, PublicKey, Signature};
 use zeroize::Zeroizing;
 
@@ -37,6 +38,11 @@ const REMOVE_ALL_IDENTITIES: u8 = 19;
 const ADD_ID_CONSTRAINED: u8 = 25;
 const CONSTRAIN_LIFETIME: u8 = 1;
 const CONSTRAIN_CONFIRM: u8 = 2;
+const EXTENSION: u8 = 27;
+const SESSION_BIND: &str = "session-bind@openssh.com";
+const MAX_HOST_NAMES: usize = 8;
+const KNOWN_HOSTS_MAX: u64 = 4 << 20;
+const LEGACY: &str = "the key uses the old OpenSSL PEM encryption, which Secrets does not read. Convert it once with ssh-keygen -p -f FILE, entering the same passphrase, and attach the converted file";
 const RSA_SHA2_256: u32 = 2;
 const RSA_SHA2_512: u32 = 4;
 
@@ -55,7 +61,7 @@ pub fn default_settings(attachment: &str) -> Settings {
     Settings {
         allow_use: true,
         add_at_open: false,
-        remove_at_close: false,
+        remove_at_close: true,
         confirm: false,
         lifetime: None,
         save_to_temp_file: false,
@@ -108,9 +114,7 @@ fn parse(text: &str, passphrase: Option<&str>) -> Result<Parsed> {
     }
     if trimmed.starts_with("-----BEGIN RSA PRIVATE KEY-----") {
         if text.contains("ENCRYPTED") {
-            return Err(invalid(
-                "this key uses the old OpenSSL encryption; convert it with ssh-keygen -p -f KEY",
-            ));
+            return Err(invalid(LEGACY));
         }
         return rsa::PrivateKey::from_pkcs1_pem(text)
             .map(|k| Parsed::Rsa(Box::new(k)))
@@ -206,15 +210,10 @@ pub struct Key {
     confirm: bool,
     lifetime: Option<u32>,
     source: Option<Uuid>,
-    remove_at_close: bool,
 }
 
 impl Key {
-    fn seal(
-        key: &PrivateKey,
-        constraints: Constraints,
-        source: Option<(Uuid, bool)>,
-    ) -> Result<Key> {
+    fn seal(key: &PrivateKey, constraints: Constraints, source: Option<Uuid>) -> Result<Key> {
         let public = key.public_key().key_data().encode_vec().map_err(invalid)?;
         let bytes = key.to_bytes().map_err(invalid)?;
         Ok(Key {
@@ -223,12 +222,21 @@ impl Key {
             private: LockedBytes::copy_of(&bytes)?,
             confirm: constraints.confirm,
             lifetime: constraints.lifetime,
-            source: source.map(|(id, _)| id),
-            remove_at_close: source.is_some_and(|(_, r)| r),
+            source,
         })
     }
 
     pub fn from_entry(id: Uuid, entry: &Entry) -> Result<Key> {
+        Key::read_entry(id, entry).map_err(|e| {
+            let name = match title(entry) {
+                "" => "An SSH key item",
+                t => t,
+            };
+            invalid(format!("{name}: {e}"))
+        })
+    }
+
+    fn read_entry(id: Uuid, entry: &Entry) -> Result<Key> {
         let settings =
             settings_of(entry).ok_or_else(|| invalid("the entry has no KeeAgent settings"))?;
         if !settings.allow_use {
@@ -251,7 +259,7 @@ impl Key {
                 confirm: settings.confirm,
                 lifetime: settings.lifetime,
             },
-            Some((id, settings.remove_at_close)),
+            Some(id),
         )
     }
 
@@ -352,7 +360,7 @@ impl Agent {
     }
 
     pub fn vault_closed(&self) {
-        self.held().retain(|h| !h.key.remove_at_close);
+        self.held().retain(|h| h.key.source.is_none());
     }
 
     pub fn clear(&self) {
@@ -391,7 +399,67 @@ pub enum Request {
     Add(Key),
     Remove(Vec<u8>),
     RemoveAll,
+    Bind(Binding),
     Unsupported,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub host_key: Vec<u8>,
+    pub forwarding: bool,
+}
+
+impl Binding {
+    pub fn fingerprint(&self) -> String {
+        fingerprint_of_blob(&self.host_key).unwrap_or_default()
+    }
+
+    pub fn host_names(&self) -> Vec<String> {
+        let Some(home) = std::env::var_os("HOME") else {
+            return Vec::new();
+        };
+        let path = Path::new(&home).join(".ssh/known_hosts");
+        let Ok(text) = rot_sys::fsutil::read_capped(&path, KNOWN_HOSTS_MAX) else {
+            return Vec::new();
+        };
+        let Some(wanted) = Decoder::from_bytes(&self.host_key)
+            .ok()
+            .and_then(|mut d| KeyData::decode(&mut d).ok())
+        else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        for entry in ssh_key::known_hosts::KnownHosts::new(&text).flatten() {
+            if entry.public_key().key_data() != &wanted {
+                continue;
+            }
+            if let ssh_key::known_hosts::HostPatterns::Patterns(list) = entry.host_patterns() {
+                names.extend(list.iter().filter(|p| !p.starts_with('!')).cloned());
+            }
+            if names.len() >= MAX_HOST_NAMES {
+                break;
+            }
+        }
+        names.truncate(MAX_HOST_NAMES);
+        names
+    }
+}
+
+fn bind(reader: &mut Decoder<&[u8]>) -> Result<Binding> {
+    let host_key = Vec::<u8>::decode(reader).map_err(decode_error)?;
+    let session_id = Vec::<u8>::decode(reader).map_err(decode_error)?;
+    let signature = Vec::<u8>::decode(reader).map_err(decode_error)?;
+    let forwarding = u8::decode(reader).map_err(decode_error)? != 0;
+    let key = KeyData::decode(&mut Decoder::from_bytes(&host_key).map_err(decode_error)?)
+        .map_err(decode_error)?;
+    let signature = Signature::decode(&mut Decoder::from_bytes(&signature).map_err(decode_error)?)
+        .map_err(decode_error)?;
+    key.verify(&session_id, &signature)
+        .map_err(|_| invalid("the host key did not sign this session"))?;
+    Ok(Binding {
+        host_key,
+        forwarding,
+    })
 }
 
 fn decode_error(e: impl std::fmt::Display) -> VaultError {
@@ -440,15 +508,17 @@ pub fn parse_request(message: &[u8]) -> Result<Request> {
         ADD_ID_CONSTRAINED => Request::Add(added(&mut reader, true)?),
         REMOVE_IDENTITY => Request::Remove(Vec::<u8>::decode(&mut reader).map_err(decode_error)?),
         REMOVE_ALL_IDENTITIES => Request::RemoveAll,
+        EXTENSION => match String::decode(&mut reader).map_err(decode_error)?.as_str() {
+            SESSION_BIND => Request::Bind(bind(&mut reader)?),
+            _ => Request::Unsupported,
+        },
         _ => return Ok(Request::Unsupported),
     };
     Ok(request)
 }
 
 fn frame(kind: u8, body: &[u8]) -> Vec<u8> {
-    let len = u32::try_from(body.len() + 1).unwrap_or(u32::MAX);
-    let mut out = Vec::with_capacity(body.len() + 5);
-    out.extend_from_slice(&len.to_be_bytes());
+    let mut out = Vec::with_capacity(body.len() + 1);
     out.push(kind);
     out.extend_from_slice(body);
     out
@@ -479,22 +549,6 @@ pub fn sign_response(signature: &[u8]) -> Result<Vec<u8>> {
     Ok(frame(SIGN_RESPONSE, &body))
 }
 
-pub fn read_message(stream: &mut impl Read) -> Result<Option<Zeroizing<Vec<u8>>>> {
-    let mut len = [0u8; 4];
-    match stream.read_exact(&mut len) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(e) => return Err(e.into()),
-    }
-    let len = usize::try_from(u32::from_be_bytes(len)).map_err(invalid)?;
-    if len == 0 || len > MAX_MESSAGE {
-        return Err(invalid("agent message too large"));
-    }
-    let mut message = Zeroizing::new(vec![0u8; len]);
-    stream.read_exact(&mut message)?;
-    Ok(Some(message))
-}
-
 pub struct Client {
     stream: UnixStream,
 }
@@ -509,8 +563,9 @@ impl Client {
     }
 
     fn call(&mut self, request: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
-        self.stream.write_all(request)?;
-        read_message(&mut self.stream)?.ok_or_else(|| invalid("the SSH agent hung up"))
+        ipc::write_frame(&mut self.stream, request, Order::Big)?;
+        ipc::read_frame(&mut self.stream, MAX_MESSAGE, Order::Big)?
+            .ok_or_else(|| invalid("the SSH agent hung up"))
     }
 
     fn expect_success(&mut self, request: &[u8]) -> Result<()> {

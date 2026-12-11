@@ -15,7 +15,7 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Type, Value};
 use zbus::{Connection, ObjectServer, interface};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{Ask, Event, Fdo, Reply};
+use super::{Ask, Event, Fdo, Reply, ServiceError};
 use crate::worker::{Req, Worker};
 
 pub const NAME: &str = "org.freedesktop.secrets";
@@ -1060,28 +1060,28 @@ async fn forget_peer(conn: &Connection, shared: &Shared, name: &str) {
     }
 }
 
-async fn watch_peers(conn: Connection, shared: Arc<Shared>) -> std::result::Result<(), String> {
-    let proxy = zbus::fdo::DBusProxy::new(&conn)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut changes = proxy
-        .receive_name_owner_changed()
-        .await
-        .map_err(|e| e.to_string())?;
+async fn watch_peers(
+    conn: Connection,
+    shared: Arc<Shared>,
+) -> std::result::Result<(), ServiceError> {
+    let proxy = zbus::fdo::DBusProxy::new(&conn).await?;
+    let mut changes = proxy.receive_name_owner_changed().await?;
     while let Some(change) = changes.next().await {
         let Ok(args) = change.args() else { continue };
         if args.new_owner().is_none() {
             forget_peer(&conn, &shared, args.name().as_str()).await;
         }
     }
-    Err("the bus stopped reporting departed clients".into())
+    Err(ServiceError::Stream(
+        "the bus stopped reporting departed clients",
+    ))
 }
 
 async fn follow(
     conn: Connection,
     shared: Arc<Shared>,
     events: async_channel::Receiver<Event>,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), ServiceError> {
     refresh(&conn, &shared).await;
     while let Ok(event) = events.recv().await {
         match event {
@@ -1110,7 +1110,7 @@ async fn follow(
 async fn serve(
     shared: Arc<Shared>,
     events: async_channel::Receiver<Event>,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<(), ServiceError> {
     let conn = zbus::connection::Builder::session()
         .and_then(|b| {
             b.serve_at(
@@ -1120,15 +1120,12 @@ async fn serve(
                 },
             )
         })
-        .and_then(|b| b.name(NAME))
-        .map_err(|e| e.to_string())?
+        .and_then(|b| b.name(NAME))?
         .build()
         .await
         .map_err(|e| match e {
-            zbus::Error::NameTaken => {
-                format!("another program already provides {NAME}, so the vault is not served")
-            }
-            other => other.to_string(),
+            zbus::Error::NameTaken => ServiceError::NameTaken(NAME),
+            other => ServiceError::Bus(other),
         })?;
     future::or(
         follow(conn.clone(), shared.clone(), events),

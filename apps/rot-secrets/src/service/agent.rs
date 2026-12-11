@@ -1,18 +1,18 @@
 use std::collections::HashMap;
-use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rot_vault::agent::{self, Agent, Key, Request};
+use rot_sys::ipc::{self, Listener, Order, Peer};
+use rot_vault::agent::{self, Agent, Binding, Key, MAX_MESSAGE, Request};
 
-use super::approve;
+use super::approve::{self, Approver};
+use super::{ServiceError, runtime_dir};
 
 const SOCKET: &str = "agent.sock";
 const MAX_CLIENTS: usize = 64;
+const MAX_BINDINGS: usize = 16;
 const IDLE: Duration = Duration::from_secs(300);
 const MAX_REMEMBERED: usize = 256;
 
@@ -22,11 +22,18 @@ pub struct Policy {
     pub remember: Duration,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Remembered {
+    exe: PathBuf,
+    key: Vec<u8>,
+    host: Vec<u8>,
+}
+
 struct Shared {
     agent: Agent,
+    approver: Approver,
     policy: Mutex<Policy>,
-    approved: Mutex<HashMap<(PathBuf, Vec<u8>), Instant>>,
-    clients: AtomicUsize,
+    approved: Mutex<HashMap<Remembered, Instant>>,
 }
 
 #[derive(Clone)]
@@ -41,6 +48,10 @@ impl Handle {
             .policy
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = policy;
+        self.forget();
+    }
+
+    pub fn forget(&self) {
         self.shared
             .approved
             .lock()
@@ -49,8 +60,19 @@ impl Handle {
     }
 }
 
-pub fn socket() -> Result<PathBuf, String> {
-    Ok(super::runtime_dir()?.join(SOCKET))
+struct Client {
+    exe: Option<PathBuf>,
+    bindings: Vec<Binding>,
+}
+
+impl Client {
+    fn forwarded(&self) -> bool {
+        self.bindings.iter().any(|b| b.forwarding)
+    }
+
+    fn destination(&self) -> Option<&Binding> {
+        self.bindings.first()
+    }
 }
 
 impl Shared {
@@ -58,58 +80,94 @@ impl Shared {
         *self.policy.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn remembered(&self, exe: &Path, key: &Key) -> bool {
+    fn remembered(&self, which: &Remembered) -> bool {
         let mut approved = self.approved.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
         approved.retain(|_, until| *until > now);
-        approved.contains_key(&(exe.to_path_buf(), key.public().to_vec()))
+        approved.contains_key(which)
     }
 
-    fn remember(&self, exe: PathBuf, key: &Key, policy: Policy) {
+    fn remember(&self, which: Remembered, policy: Policy) {
         if policy.remember.is_zero() {
             return;
         }
         let mut approved = self.approved.lock().unwrap_or_else(PoisonError::into_inner);
         if approved.len() < MAX_REMEMBERED {
-            approved.insert(
-                (exe, key.public().to_vec()),
-                Instant::now() + policy.remember,
-            );
+            approved.insert(which, Instant::now() + policy.remember);
         }
     }
 
-    fn approve(&self, exe: Option<&Path>, key: &Key) -> bool {
+    fn approve(&self, client: &Client, key: &Key) -> bool {
         let policy = self.policy();
-        if !policy.every_key && !key.confirm() {
+        let forwarded = client.forwarded();
+        if !policy.every_key && !key.confirm() && !forwarded {
             return true;
         }
-        if let Some(exe) = exe
-            && !key.confirm()
-            && self.remembered(exe, key)
-        {
+        let which = client.exe.as_ref().map(|exe| Remembered {
+            exe: exe.clone(),
+            key: key.public().to_vec(),
+            host: client
+                .destination()
+                .map(|b| b.host_key.clone())
+                .unwrap_or_default(),
+        });
+        let may_remember = !forwarded && !key.confirm();
+        if may_remember && which.as_ref().is_some_and(|w| self.remembered(w)) {
             return true;
         }
-        let program = approve::program_name(exe);
         let name = if key.comment().is_empty() {
             key.fingerprint()
         } else {
             key.comment().to_string()
         };
-        let mut body = format!("{program} wants to sign in with the SSH key {name}.");
-        if let Some(path) = exe {
-            body.push_str(&format!("\n{}", path.display()));
+        let mut details = vec![
+            (
+                "Program".to_string(),
+                match &client.exe {
+                    Some(exe) => format!(
+                        "{} ({})",
+                        approve::program_name(Some(exe)),
+                        exe.display()
+                    ),
+                    None => approve::program_name(None),
+                },
+            ),
+            ("Key".to_string(), name),
+        ];
+        match client.destination() {
+            Some(b) => {
+                let names = b.host_names();
+                let host = if names.is_empty() {
+                    format!("an unknown host, key {}", b.fingerprint())
+                } else {
+                    names.join(", ")
+                };
+                details.push(("Signing in to".to_string(), host));
+            }
+            None => details.push((
+                "Signing in to".to_string(),
+                "not stated by the program".to_string(),
+            )),
         }
-        let allowed = approve::ask("Allow use of an SSH key?", &body);
+        if forwarded {
+            details.push((
+                "Forwarded".to_string(),
+                "Yes: a remote machine is using your agent through this connection".to_string(),
+            ));
+        }
+        let allowed = self
+            .approver
+            .ask("Allow use of an SSH key?", "Allow", details);
         if allowed
-            && let Some(exe) = exe
-            && !key.confirm()
+            && may_remember
+            && let Some(which) = which
         {
-            self.remember(exe.to_path_buf(), key, policy);
+            self.remember(which, policy);
         }
         allowed
     }
 
-    fn answer(&self, request: Request, exe: Option<&Path>) -> Vec<u8> {
+    fn answer(&self, request: Request, client: &mut Client) -> Vec<u8> {
         match request {
             Request::Identities => agent::identities_answer(&self.agent.identities())
                 .unwrap_or_else(|_| agent::failure()),
@@ -121,7 +179,7 @@ impl Shared {
                 let Some(key) = self.agent.find(&public) else {
                     return agent::failure();
                 };
-                if !self.approve(exe, &key) {
+                if !self.approve(client, &key) {
                     return agent::failure();
                 }
                 key.sign(&data, flags)
@@ -143,84 +201,51 @@ impl Shared {
                 self.agent.clear();
                 agent::success()
             }
+            Request::Bind(binding) => {
+                if client.bindings.len() >= MAX_BINDINGS {
+                    return agent::failure();
+                }
+                client.bindings.push(binding);
+                agent::success()
+            }
             Request::Unsupported => agent::failure(),
         }
     }
 
-    fn serve(&self, mut stream: UnixStream) {
-        let Ok(peer) = rot_sys::ipc::peer(&stream) else {
-            return;
+    fn serve(&self, mut stream: UnixStream, _peer: Peer) {
+        let mut client = Client {
+            exe: ipc::process(&stream).ok().map(|p| p.exe),
+            bindings: Vec::new(),
         };
-        if peer.uid != rot_sys::user::euid() {
-            return;
-        }
-        let exe = peer.exe();
         let _ = stream.set_read_timeout(Some(IDLE));
-        while let Ok(Some(message)) = agent::read_message(&mut stream) {
+        while let Ok(Some(message)) = ipc::read_frame(&mut stream, MAX_MESSAGE, Order::Big) {
             let reply = match agent::parse_request(&message) {
-                Ok(request) => self.answer(request, exe.as_deref()),
+                Ok(request) => self.answer(request, &mut client),
                 Err(_) => agent::failure(),
             };
-            if stream.write_all(&reply).is_err() {
+            if ipc::write_frame(&mut stream, &reply, Order::Big).is_err() {
                 return;
             }
         }
     }
 }
 
-struct Slot<'a>(&'a AtomicUsize);
-
-impl Drop for Slot<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-fn accept(shared: &Arc<Shared>, stream: UnixStream) {
-    if shared.clients.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS {
-        shared.clients.fetch_sub(1, Ordering::SeqCst);
-        return;
-    }
-    let shared = shared.clone();
-    let spawned = std::thread::Builder::new()
-        .name("secrets-agent-client".into())
-        .spawn(move || {
-            let _slot = Slot(&shared.clients);
-            shared.serve(stream);
-        });
-    if spawned.is_err() {
-        eprintln!("rot-secrets: cannot serve an SSH agent client");
-    }
-}
-
-pub fn start(agent: Agent, policy: Policy) -> Result<Handle, String> {
-    let path = socket()?;
-    if path.exists() {
-        if UnixStream::connect(&path).is_ok() {
-            return Err("another SSH agent already listens on the Secrets socket".into());
-        }
-        let _ = std::fs::remove_file(&path);
-    }
-    let listener = UnixListener::bind(&path)
-        .map_err(|e| format!("cannot listen on {}: {e}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("cannot protect {}: {e}", path.display()))?;
+pub fn start(agent: Agent, approver: Approver, policy: Policy) -> Result<Handle, ServiceError> {
+    let path = runtime_dir()?.join(SOCKET);
+    let listener = Listener::bind(&path).map_err(|e| ServiceError::Socket(path.clone(), e))?;
     let shared = Arc::new(Shared {
         agent,
+        approver,
         policy: Mutex::new(policy),
         approved: Mutex::new(HashMap::new()),
-        clients: AtomicUsize::new(0),
     });
     let handle = Handle {
         shared: shared.clone(),
     };
-    std::thread::Builder::new()
-        .name("secrets-agent".into())
-        .spawn(move || {
-            for stream in listener.incoming().flatten() {
-                accept(&shared, stream);
-            }
+    listener
+        .serve("secrets-agent", MAX_CLIENTS, move |stream, peer| {
+            shared.serve(stream, peer);
         })
-        .map_err(|e| format!("cannot start the SSH agent: {e}"))?;
+        .map_err(ServiceError::Thread)?;
     Ok(handle)
 }

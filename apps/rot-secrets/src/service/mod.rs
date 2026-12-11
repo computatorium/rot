@@ -12,14 +12,34 @@ use rot_vault::fdo::{Collection, NewItem, Payload};
 
 pub const DIR: &str = "rot-secrets";
 
-pub fn runtime_dir() -> Result<PathBuf, String> {
-    let base = rot_sys::fsutil::xdg_runtime_dir()
-        .ok_or_else(|| "XDG_RUNTIME_DIR is not set".to_string())?;
-    let dir = base.join(DIR);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceError {
+    #[error("XDG_RUNTIME_DIR is not set")]
+    NoRuntimeDir,
+    #[error("cannot prepare {0}: {1}")]
+    Directory(PathBuf, std::io::Error),
+    #[error("cannot listen on {0}: {1}")]
+    Socket(PathBuf, std::io::Error),
+    #[error("cannot start a service thread: {0}")]
+    Thread(std::io::Error),
+    #[error("cannot find the rot-secrets programs: {0}")]
+    Programs(std::io::Error),
+    #[error("D-Bus: {0}")]
+    Bus(#[from] zbus::Error),
+    #[error("another program already provides {0}, so the vault is not served")]
+    NameTaken(&'static str),
+    #[error("{0}")]
+    Stream(&'static str),
+}
+
+pub fn runtime_dir() -> Result<PathBuf, ServiceError> {
     use std::os::unix::fs::PermissionsExt;
+    let dir = rot_sys::fsutil::xdg_runtime_dir()
+        .ok_or(ServiceError::NoRuntimeDir)?
+        .join(DIR);
+    std::fs::create_dir_all(&dir).map_err(|e| ServiceError::Directory(dir.clone(), e))?;
     std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("cannot protect {}: {e}", dir.display()))?;
+        .map_err(|e| ServiceError::Directory(dir.clone(), e))?;
     Ok(dir)
 }
 

@@ -1,9 +1,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -13,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use super::{Ask, approve};
+use super::approve::Approver;
+use super::{Ask, ServiceError};
 use crate::worker::{Req, Worker};
 
 const SOCKET: &str = "browser.sock";
@@ -70,8 +69,8 @@ enum Verdict {
 struct Shared {
     worker: Worker,
     asker: Mutex<Waker>,
+    approver: Approver,
     sites: Mutex<HashMap<String, Verdict>>,
-    clients: AtomicUsize,
     host: PathBuf,
 }
 
@@ -156,9 +155,13 @@ impl Shared {
             Some(Verdict::Denied(at)) if at.elapsed() < DENIED_FOR => return false,
             _ => {}
         }
-        let allowed = approve::ask(
+        let allowed = self.approver.ask(
             "Fill passwords in the browser?",
-            &format!("{browser} asks for the passwords saved for {label}."),
+            "Allow",
+            vec![
+                ("Browser".to_string(), browser.to_string()),
+                ("Site".to_string(), label.clone()),
+            ],
         );
         let mut sites = self.sites.lock().unwrap_or_else(PoisonError::into_inner);
         if sites.len() >= MAX_SITES {
@@ -222,13 +225,13 @@ impl Shared {
     }
 
     fn serve(&self, mut stream: UnixStream) {
-        let Ok(peer) = rot_sys::ipc::peer(&stream) else {
+        let Ok(peer) = rot_sys::ipc::process(&stream) else {
             return;
         };
-        if peer.uid != rot_sys::user::euid() || peer.exe().as_deref() != Some(self.host.as_path()) {
+        if peer.exe != self.host {
             return;
         }
-        let Some(browser) = browser_of(peer.parent_exe().as_deref()) else {
+        let Some(browser) = browser_of(Some(&peer.parent_exe)) else {
             let _ = write_frame(
                 &mut stream,
                 &error("Secrets only answers browsers it knows."),
@@ -248,61 +251,29 @@ impl Shared {
     }
 }
 
-struct Slot<'a>(&'a AtomicUsize);
-
-impl Drop for Slot<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-pub fn socket() -> Result<PathBuf, String> {
+pub fn socket() -> Result<PathBuf, ServiceError> {
     Ok(super::runtime_dir()?.join(SOCKET))
 }
 
-pub fn start(worker: Worker, asker: Waker) -> Result<Handle, String> {
+pub fn start(worker: Worker, asker: Waker, approver: Approver) -> Result<Handle, ServiceError> {
     let host = std::env::current_exe()
-        .map_err(|e| format!("cannot find rot-secrets: {e}"))?
+        .map_err(ServiceError::Programs)?
         .with_file_name(HOST);
     let path = socket()?;
-    if path.exists() {
-        if UnixStream::connect(&path).is_ok() {
-            return Err("another program already listens on the browser socket".into());
-        }
-        let _ = std::fs::remove_file(&path);
-    }
-    let listener = UnixListener::bind(&path)
-        .map_err(|e| format!("cannot listen on {}: {e}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("cannot protect {}: {e}", path.display()))?;
+    let listener =
+        rot_sys::ipc::Listener::bind(&path).map_err(|e| ServiceError::Socket(path.clone(), e))?;
     let shared = Arc::new(Shared {
         worker,
         asker: Mutex::new(asker),
+        approver,
         sites: Mutex::new(HashMap::new()),
-        clients: AtomicUsize::new(0),
         host,
     });
     let handle = Handle {
         shared: shared.clone(),
     };
-    std::thread::Builder::new()
-        .name("secrets-browser".into())
-        .spawn(move || {
-            for stream in listener.incoming().flatten() {
-                if shared.clients.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS {
-                    shared.clients.fetch_sub(1, Ordering::SeqCst);
-                    continue;
-                }
-                let shared = shared.clone();
-                let spawned = std::thread::Builder::new()
-                    .name("secrets-browser-client".into())
-                    .spawn(move || {
-                        let _slot = Slot(&shared.clients);
-                        shared.serve(stream);
-                    });
-                drop(spawned);
-            }
-        })
-        .map_err(|e| format!("cannot start the browser helper: {e}"))?;
+    listener
+        .serve("secrets-browser", MAX_CLIENTS, move |stream, _| shared.serve(stream))
+        .map_err(ServiceError::Thread)?;
     Ok(handle)
 }

@@ -33,7 +33,6 @@ struct Row {
     encrypted: bool,
     allowed: bool,
     add_at_open: bool,
-    remove_at_close: bool,
     confirm: bool,
     lifetime: Option<u32>,
     location: String,
@@ -57,7 +56,6 @@ pub fn run(ctx: &Ctx, a: &Ssh) -> Result<()> {
                     encrypted: e.encrypted,
                     allowed: e.settings.allow_use,
                     add_at_open: e.settings.add_at_open,
-                    remove_at_close: e.settings.remove_at_close,
                     confirm: e.settings.confirm,
                     lifetime: e.settings.lifetime,
                     location: match e.settings.location {

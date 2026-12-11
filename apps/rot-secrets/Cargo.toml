@@ -37,6 +37,7 @@ rot-ui = { path = "../../crates/rot-ui", default-features = false }
 rot-vault = { path = "../../crates/rot-vault" }
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 toml.workspace = true
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 zeroize = "1"
