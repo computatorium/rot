@@ -20,12 +20,6 @@ pub struct Peer {
     pub uid: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Process {
-    pub exe: PathBuf,
-    pub parent_exe: PathBuf,
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Caller {
     pub exe: Option<PathBuf>,
@@ -133,6 +127,10 @@ fn scope_of(pid: u32) -> io::Result<String> {
         .to_string())
 }
 
+pub fn own_scope() -> String {
+    scope_of(std::process::id()).unwrap_or_default()
+}
+
 pub fn peer_exe(s: &UnixStream) -> io::Result<PathBuf> {
     let pid = peer(s)?.pid;
     let own = pidfd_of_peer(s)?;
@@ -146,10 +144,12 @@ pub fn peer_exe(s: &UnixStream) -> io::Result<PathBuf> {
 pub fn caller(s: &UnixStream) -> io::Result<Caller> {
     let pid = peer(s)?.pid;
     let own = pidfd_of_peer(s)?;
+    let parent = parent_of(pid)?;
+    let parent_fd = pidfd_open(parent)?;
     let exe = exe_of(pid).ok();
     let scope = scope_of(pid)?;
     let mut ancestors = Vec::new();
-    let mut at = parent_of(pid).ok();
+    let mut at = Some(parent);
     while let Some(p) = at.filter(|p| *p > 1 && ancestors.len() < MAX_ANCESTORS) {
         match exe_of(p) {
             Ok(e) => ancestors.push(e),
@@ -157,7 +157,7 @@ pub fn caller(s: &UnixStream) -> io::Result<Caller> {
         }
         at = parent_of(p).ok();
     }
-    if !still(&own, pid) {
+    if !still(&own, pid) || !still(&parent_fd, parent) || parent_of(pid)? != parent {
         return Err(invalid("the peer process changed while it was checked"));
     }
     Ok(Caller {
@@ -165,19 +165,6 @@ pub fn caller(s: &UnixStream) -> io::Result<Caller> {
         ancestors,
         scope,
     })
-}
-
-pub fn process(s: &UnixStream) -> io::Result<Process> {
-    let pid = peer(s)?.pid;
-    let own = pidfd_of_peer(s)?;
-    let parent = parent_of(pid)?;
-    let parent_fd = pidfd_open(parent)?;
-    let exe = exe_of(pid)?;
-    let parent_exe = exe_of(parent)?;
-    if !still(&own, pid) || !still(&parent_fd, parent) || parent_of(pid)? != parent {
-        return Err(invalid("the peer process changed while it was checked"));
-    }
-    Ok(Process { exe, parent_exe })
 }
 
 pub fn read_frame(

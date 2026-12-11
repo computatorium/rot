@@ -159,7 +159,7 @@ impl Resident {
             agent: None,
             browser: None,
             waker: None,
-            approvals: approve::Dialogs::default(),
+            approvals: approve::Dialogs::new(),
             window: None,
             first,
             open: false,
@@ -361,6 +361,16 @@ impl MultiApp for Resident {
     }
 
     fn key(&mut self, host: &mut Host<'_>, surface: SurfaceId, k: &KeyPress) -> bool {
+        if self.approvals.owns(surface) {
+            if let Some(waker) = &self.waker {
+                let cx = approve::Context {
+                    tokens: &self.tokens,
+                    waker,
+                };
+                self.approvals.key(host, &cx, k);
+            }
+            return true;
+        }
         self.activity = Instant::now();
         match &mut self.window {
             Some((id, app)) if *id == surface => host.ui(surface).is_some_and(|ui| app.key(ui, k)),
@@ -370,8 +380,12 @@ impl MultiApp for Resident {
 
     fn event(&mut self, host: &mut Host<'_>, surface: SurfaceId, e: Event) {
         if self.approvals.owns(surface) {
-            if let Some(waker) = self.waker.clone() {
-                self.approvals.event(host, &self.tokens, &waker, &e);
+            if let Some(waker) = &self.waker {
+                let cx = approve::Context {
+                    tokens: &self.tokens,
+                    waker,
+                };
+                self.approvals.event(host, &cx, &e);
             }
             return;
         }
@@ -391,17 +405,25 @@ impl MultiApp for Resident {
         };
         let msg = match msg.downcast::<approve::Request>() {
             Ok(request) => {
-                if let Some(waker) = self.waker.clone() {
-                    self.approvals.push(host, &self.tokens, &waker, *request);
+                if let Some(waker) = &self.waker {
+                    let cx = approve::Context {
+                        tokens: &self.tokens,
+                        waker,
+                    };
+                    self.approvals.push(host, &cx, *request);
                 }
                 return;
             }
             Err(m) => m,
         };
-        let msg = match msg.downcast::<approve::Timeout>() {
+        let msg = match msg.downcast::<approve::Tick>() {
             Ok(t) => {
-                if let Some(waker) = self.waker.clone() {
-                    self.approvals.timeout(host, &self.tokens, &waker, &t);
+                if let Some(waker) = &self.waker {
+                    let cx = approve::Context {
+                        tokens: &self.tokens,
+                        waker,
+                    };
+                    self.approvals.tick(host, &cx, &t);
                 }
                 return;
             }
@@ -434,8 +456,12 @@ impl MultiApp for Resident {
 
     fn surface_closed(&mut self, host: &mut Host<'_>, surface: SurfaceId) {
         if self.approvals.owns(surface) {
-            if let Some(waker) = self.waker.clone() {
-                self.approvals.closed(host, &self.tokens, &waker, surface);
+            if let Some(waker) = &self.waker {
+                let cx = approve::Context {
+                    tokens: &self.tokens,
+                    waker,
+                };
+                self.approvals.closed(host, &cx, surface);
             }
             return;
         }

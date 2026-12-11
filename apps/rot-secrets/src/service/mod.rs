@@ -22,8 +22,6 @@ pub enum ServiceError {
     Socket(PathBuf, std::io::Error),
     #[error("cannot start a service thread: {0}")]
     Thread(std::io::Error),
-    #[error("cannot find the rot-secrets programs: {0}")]
-    Programs(std::io::Error),
     #[error("D-Bus: {0}")]
     Bus(#[from] zbus::Error),
     #[error("another program already provides {0}, so the vault is not served")]

@@ -115,7 +115,7 @@ impl Default for AutoType {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CustomItem {
-    pub value: String,
+    pub value: zeroize::Zeroizing<String>,
     pub modified: Option<i64>,
 }
 

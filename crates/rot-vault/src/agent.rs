@@ -40,6 +40,10 @@ const CONSTRAIN_LIFETIME: u8 = 1;
 const CONSTRAIN_CONFIRM: u8 = 2;
 const EXTENSION: u8 = 27;
 const SESSION_BIND: &str = "session-bind@openssh.com";
+const USERAUTH_REQUEST: u8 = 50;
+const SSHSIG: &[u8] = b"SSHSIG";
+const PUBLICKEY: &str = "publickey";
+const HOSTBOUND: &str = "publickey-hostbound-v00@openssh.com";
 const MAX_HOST_NAMES: usize = 8;
 const KNOWN_HOSTS_MAX: u64 = 4 << 20;
 const LEGACY_MARK: &str = "Proc-Type: 4,ENCRYPTED";
@@ -407,7 +411,60 @@ pub enum Request {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
     pub host_key: Vec<u8>,
+    pub session_id: Vec<u8>,
     pub forwarding: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Payload {
+    Login {
+        session_id: Vec<u8>,
+        user: String,
+        key: Vec<u8>,
+        host_key: Option<Vec<u8>>,
+    },
+    Signature {
+        namespace: String,
+    },
+    Data,
+}
+
+fn login(data: &[u8]) -> Option<Payload> {
+    let mut reader = Decoder::from_bytes(data).ok()?;
+    let session_id = Vec::<u8>::decode(&mut reader).ok()?;
+    if u8::decode(&mut reader).ok()? != USERAUTH_REQUEST {
+        return None;
+    }
+    let user = String::decode(&mut reader).ok()?;
+    let _service = String::decode(&mut reader).ok()?;
+    let method = String::decode(&mut reader).ok()?;
+    if u8::decode(&mut reader).ok()? == 0 {
+        return None;
+    }
+    let _algorithm = String::decode(&mut reader).ok()?;
+    let key = Vec::<u8>::decode(&mut reader).ok()?;
+    let host_key = match method.as_str() {
+        PUBLICKEY => None,
+        HOSTBOUND => Some(Vec::<u8>::decode(&mut reader).ok()?),
+        _ => return None,
+    };
+    reader.is_finished().then_some(Payload::Login {
+        session_id,
+        user,
+        key,
+        host_key,
+    })
+}
+
+pub fn payload(data: &[u8]) -> Payload {
+    if let Some(rest) = data.strip_prefix(SSHSIG) {
+        let namespace = Decoder::from_bytes(rest)
+            .ok()
+            .and_then(|mut d| String::decode(&mut d).ok())
+            .unwrap_or_default();
+        return Payload::Signature { namespace };
+    }
+    login(data).unwrap_or(Payload::Data)
 }
 
 impl Binding {
@@ -459,6 +516,7 @@ fn bind(reader: &mut Decoder<&[u8]>) -> Result<Binding> {
         .map_err(|_| invalid("the host key did not sign this session"))?;
     Ok(Binding {
         host_key,
+        session_id,
         forwarding,
     })
 }

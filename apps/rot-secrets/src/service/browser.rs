@@ -5,19 +5,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use data_encoding::BASE64;
-use rot_sys::ipc::{self, Listener, Order};
+use rot_sys::ipc::{self, Caller, Listener, Order};
 use rot_ui::Waker;
 use rot_vault::browser::{Association, Credential, KEY_LEN, Login, MAX_MESSAGE, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use super::approve::Approver;
+use super::approve::{self, Approver};
 use super::{Ask, ServiceError};
 use crate::worker::{Req, Worker};
 
 const SOCKET: &str = "browser.sock";
-pub const HOST: &str = "rot-secrets-browser";
 const MAX_CLIENTS: usize = 16;
 const IDLE: Duration = Duration::from_secs(600);
 const DENIED_FOR: Duration = Duration::from_secs(600);
@@ -111,7 +110,18 @@ struct Shared {
     approver: Approver,
     denied: Mutex<HashMap<(String, String), Instant>>,
     nonces: Mutex<HashMap<String, i64>>,
-    host: PathBuf,
+}
+
+#[derive(Debug, thiserror::Error)]
+enum Refused {
+    #[error("Secrets could not identify the caller.")]
+    Unknown,
+    #[error("Secrets only answers browsers installed from the system packages.")]
+    Browser,
+    #[error("The browser helper did not introduce itself.")]
+    Hello,
+    #[error("Secrets only answers the Rot Secrets extension.")]
+    Extension,
 }
 
 #[derive(Clone)]
@@ -131,15 +141,43 @@ impl Handle {
 
 struct Client {
     browser: PathBuf,
-    caller: String,
+    extension: String,
+    caller: Caller,
+    connection: u64,
+    program: String,
 }
 
 impl Client {
-    fn name(&self) -> String {
-        self.browser.file_name().map_or_else(
-            || self.browser.display().to_string(),
-            |n| n.to_string_lossy().into_owned(),
-        )
+    fn details(&self) -> Vec<(String, String)> {
+        let mut out = vec![("Browser".to_string(), self.browser.display().to_string())];
+        out.extend(
+            approve::describe(&self.caller)
+                .into_iter()
+                .filter(|(name, _)| name != "Program"),
+        );
+        out.push(("Extension".to_string(), self.extension.clone()));
+        out
+    }
+
+    fn matches(&self, association: &Association) -> bool {
+        association.browser == self.browser.display().to_string()
+            && association.caller == self.extension
+    }
+
+    fn ask(&self, title: &str, allow: &str, details: Vec<(String, String)>) -> approve::Ask {
+        let subject = details
+            .iter()
+            .map(|(_, v)| v.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        approve::Ask {
+            title: title.to_string(),
+            allow: allow.to_string(),
+            details,
+            connection: self.connection,
+            program: self.program.clone(),
+            subject: format!("browser\n{title}\n{subject}"),
+        }
     }
 }
 
@@ -214,25 +252,20 @@ impl Shared {
             id,
             &raw,
             &client.browser.display().to_string(),
-            &client.caller,
+            &client.extension,
             rot_core::fmt::now(),
         ) else {
             return error("The browser sent an unreadable connection id.");
         };
-        let allowed = self.approver.ask(
-            "Connect a browser to Secrets?",
-            "Connect",
-            vec![
-                ("Browser".to_string(), client.browser.display().to_string()),
-                ("Extension".to_string(), client.caller.clone()),
-                ("Key".to_string(), association.fingerprint()),
-                (
-                    "Check".to_string(),
-                    "The extension's menu shows the same key. Connect only if they match."
-                        .to_string(),
-                ),
-            ],
-        );
+        let mut details = client.details();
+        details.push(("Key".to_string(), association.fingerprint()));
+        details.push((
+            "Check".to_string(),
+            "The extension's menu shows the same key. Connect only if they match.".to_string(),
+        ));
+        let allowed =
+            self.approver
+                .ask(client.ask("Connect a browser to Secrets?", "Connect", details));
         if !allowed {
             return error("Connecting this browser was not allowed.");
         }
@@ -258,15 +291,12 @@ impl Shared {
         if recently {
             return false;
         }
-        let allowed = self.approver.ask(
-            "Fill passwords in the browser?",
-            "Allow",
-            vec![
-                ("Browser".to_string(), client.name()),
-                ("Site".to_string(), site.clone()),
-                ("Key".to_string(), association.fingerprint()),
-            ],
-        );
+        let mut details = client.details();
+        details.push(("Site".to_string(), site.clone()));
+        details.push(("Key".to_string(), association.fingerprint()));
+        let allowed =
+            self.approver
+                .ask(client.ask("Fill passwords in the browser?", "Allow", details));
         if allowed {
             return matches!(
                 self.call(Call::Allow(association.id.clone(), site)),
@@ -301,6 +331,9 @@ impl Shared {
             .is_ok_and(|m| association.verify(signed.as_bytes(), &m));
         if !verified {
             return kind("unassociated");
+        }
+        if !client.matches(&association) {
+            return error("This connection belongs to another browser or extension.");
         }
         let Ok(inner) = serde_json::from_str::<Inner>(payload) else {
             return error("Secrets did not understand the request.");
@@ -359,35 +392,38 @@ impl Shared {
         }
     }
 
-    fn client(&self, stream: &mut UnixStream) -> Result<Client, &'static str> {
-        let process = ipc::process(stream).map_err(|_| "Secrets could not identify the caller.")?;
-        if process.exe != self.host {
-            return Err("Secrets only answers its own browser helper.");
-        }
-        if !known_browser(&process.parent_exe) {
-            return Err("Secrets only answers browsers installed from the system packages.");
-        }
+    fn client(stream: &mut UnixStream) -> Result<Client, Refused> {
+        let caller = ipc::caller(stream).map_err(|_| Refused::Unknown)?;
+        let browser = caller
+            .ancestors
+            .first()
+            .filter(|b| known_browser(b))
+            .cloned()
+            .ok_or(Refused::Browser)?;
         let hello = ipc::read_frame(stream, MAX_MESSAGE, Order::Native)
             .ok()
             .flatten()
             .and_then(|f| serde_json::from_slice::<Hello>(&f).ok())
-            .ok_or("The browser helper did not introduce itself.")?;
-        let Hello::Hello { caller } = hello;
-        if !CALLERS.contains(&caller.as_str()) {
-            return Err("Secrets only answers the Rot Secrets extension.");
+            .ok_or(Refused::Hello)?;
+        let Hello::Hello { caller: extension } = hello;
+        if !CALLERS.contains(&extension.as_str()) {
+            return Err(Refused::Extension);
         }
         Ok(Client {
-            browser: process.parent_exe,
+            browser,
+            extension,
+            connection: approve::connection(),
+            program: approve::program_key(&caller),
             caller,
         })
     }
 
     fn serve(&self, mut stream: UnixStream) {
         let _ = stream.set_read_timeout(Some(IDLE));
-        let client = match self.client(&mut stream) {
+        let client = match Shared::client(&mut stream) {
             Ok(client) => client,
             Err(why) => {
-                let _ = ipc::write_frame(&mut stream, &error(why), Order::Native);
+                let _ = ipc::write_frame(&mut stream, &error(&why.to_string()), Order::Native);
                 return;
             }
         };
@@ -408,9 +444,6 @@ pub fn socket() -> Result<PathBuf, ServiceError> {
 }
 
 pub fn start(worker: Worker, asker: Waker, approver: Approver) -> Result<Handle, ServiceError> {
-    let host = std::env::current_exe()
-        .map_err(ServiceError::Programs)?
-        .with_file_name(HOST);
     let path = socket()?;
     let listener = Listener::bind(&path).map_err(|e| ServiceError::Socket(path.clone(), e))?;
     let shared = Arc::new(Shared {
@@ -419,7 +452,6 @@ pub fn start(worker: Worker, asker: Waker, approver: Approver) -> Result<Handle,
         approver,
         denied: Mutex::new(HashMap::new()),
         nonces: Mutex::new(HashMap::new()),
-        host,
     });
     let handle = Handle {
         shared: shared.clone(),

@@ -148,7 +148,7 @@ fn store_custom(entry: &mut Entry, key: &str, value: Option<String>, now: i64) {
         entry.custom_data.push((
             key.to_string(),
             CustomItem {
-                value,
+                value: value.into(),
                 modified: Some(now),
             },
         ));

@@ -208,7 +208,7 @@ impl Session {
         meta.custom_data.push((
             name,
             CustomItem {
-                value: value.to_string(),
+                value,
                 modified: Some(at),
             },
         ));

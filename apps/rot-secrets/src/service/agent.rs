@@ -1,11 +1,10 @@
 use std::collections::HashMap;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rot_sys::ipc::{self, Listener, Order, Peer};
-use rot_vault::agent::{self, Agent, Binding, Key, MAX_MESSAGE, Request};
+use rot_sys::ipc::{self, Caller, Listener, Order, Peer};
+use rot_vault::agent::{self, Agent, Binding, Key, MAX_MESSAGE, Payload, Request};
 
 use super::approve::{self, Approver};
 use super::{ServiceError, runtime_dir};
@@ -24,7 +23,7 @@ pub struct Policy {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Remembered {
-    exe: PathBuf,
+    program: String,
     key: Vec<u8>,
     host: Vec<u8>,
 }
@@ -61,8 +60,19 @@ impl Handle {
 }
 
 struct Client {
-    exe: Option<PathBuf>,
+    connection: u64,
+    caller: Caller,
+    program: String,
     bindings: Vec<Binding>,
+}
+
+enum Use {
+    Login {
+        user: String,
+        binding: Option<Binding>,
+    },
+    Signature(String),
+    Data,
 }
 
 impl Client {
@@ -70,8 +80,64 @@ impl Client {
         self.bindings.iter().any(|b| b.forwarding)
     }
 
-    fn destination(&self) -> Option<&Binding> {
-        self.bindings.first()
+    fn bind(&mut self, binding: Binding) -> bool {
+        let duplicate = self
+            .bindings
+            .iter()
+            .any(|b| b.session_id == binding.session_id);
+        let closed = self.bindings.iter().any(|b| !b.forwarding);
+        if duplicate || closed || self.bindings.len() >= MAX_BINDINGS {
+            return false;
+        }
+        self.bindings.push(binding);
+        true
+    }
+
+    fn classify(&self, data: &[u8], public: &[u8]) -> Option<Use> {
+        let payload = agent::payload(data);
+        let Some(last) = self.bindings.last() else {
+            return Some(match payload {
+                Payload::Login { user, .. } => Use::Login {
+                    user,
+                    binding: None,
+                },
+                Payload::Signature { namespace } => Use::Signature(namespace),
+                Payload::Data => Use::Data,
+            });
+        };
+        match payload {
+            Payload::Login {
+                session_id,
+                user,
+                key,
+                host_key,
+            } if session_id == last.session_id
+                && key == public
+                && host_key.as_ref().is_none_or(|h| *h == last.host_key) =>
+            {
+                Some(Use::Login {
+                    user,
+                    binding: Some(last.clone()),
+                })
+            }
+            _ => None,
+        }
+    }
+
+    fn route(&self) -> String {
+        let hops: Vec<String> = self
+            .bindings
+            .iter()
+            .map(|b| {
+                let names = b.host_names();
+                if names.is_empty() {
+                    format!("unknown host {}", b.fingerprint())
+                } else {
+                    names.join(", ")
+                }
+            })
+            .collect();
+        hops.join(" \u{2192} ")
     }
 }
 
@@ -97,22 +163,27 @@ impl Shared {
         }
     }
 
-    fn approve(&self, client: &Client, key: &Key) -> bool {
+    fn approve(&self, client: &Client, key: &Key, what: Use) -> bool {
         let policy = self.policy();
         let forwarded = client.forwarded();
-        if !policy.every_key && !key.confirm() && !forwarded {
-            return true;
-        }
-        let which = client.exe.as_ref().map(|exe| Remembered {
-            exe: exe.clone(),
+        let bound_login = matches!(
+            &what,
+            Use::Login {
+                binding: Some(_),
+                ..
+            }
+        );
+        let quiet = bound_login && !forwarded && !key.confirm();
+        let which = Remembered {
+            program: client.program.clone(),
             key: key.public().to_vec(),
             host: client
-                .destination()
+                .bindings
+                .last()
                 .map(|b| b.host_key.clone())
                 .unwrap_or_default(),
-        });
-        let may_remember = !forwarded && !key.confirm();
-        if may_remember && which.as_ref().is_some_and(|w| self.remembered(w)) {
+        };
+        if quiet && (!policy.every_key || self.remembered(&which)) {
             return true;
         }
         let name = if key.comment().is_empty() {
@@ -120,32 +191,31 @@ impl Shared {
         } else {
             key.comment().to_string()
         };
-        let mut details = vec![
-            (
-                "Program".to_string(),
-                match &client.exe {
-                    Some(exe) => {
-                        format!("{} ({})", approve::program_name(Some(exe)), exe.display())
-                    }
-                    None => approve::program_name(None),
-                },
+        let mut details = approve::describe(&client.caller);
+        details.push(("Key".to_string(), name.clone()));
+        let (action, kind) = match &what {
+            Use::Login {
+                user,
+                binding: Some(_),
+            } => (format!("Sign in as {user}"), "login"),
+            Use::Login {
+                user,
+                binding: None,
+            } => (
+                format!("Sign in as {user}; the program did not say to which host"),
+                "unbound login",
             ),
-            ("Key".to_string(), name),
-        ];
-        match client.destination() {
-            Some(b) => {
-                let names = b.host_names();
-                let host = if names.is_empty() {
-                    format!("an unknown host, key {}", b.fingerprint())
-                } else {
-                    names.join(", ")
-                };
-                details.push(("Signing in to".to_string(), host));
-            }
-            None => details.push((
-                "Signing in to".to_string(),
-                "not stated by the program".to_string(),
-            )),
+            Use::Signature(namespace) if !namespace.is_empty() => (
+                format!("Sign data for \u{201c}{namespace}\u{201d}"),
+                "signature",
+            ),
+            Use::Signature(_) => ("Sign data".to_string(), "signature"),
+            Use::Data => ("Sign arbitrary data".to_string(), "data"),
+        };
+        details.push(("Request".to_string(), action.clone()));
+        if !client.bindings.is_empty() {
+            let label = if forwarded { "Route" } else { "Host" };
+            details.push((label.to_string(), client.route()));
         }
         if forwarded {
             details.push((
@@ -153,13 +223,20 @@ impl Shared {
                 "Yes: a remote machine is using your agent through this connection".to_string(),
             ));
         }
-        let allowed = self
-            .approver
-            .ask("Allow use of an SSH key?", "Allow", details);
-        if allowed
-            && may_remember
-            && let Some(which) = which
-        {
+        let allowed = self.approver.ask(approve::Ask {
+            title: "Allow use of an SSH key?".to_string(),
+            allow: "Allow".to_string(),
+            details,
+            connection: client.connection,
+            program: client.program.clone(),
+            subject: format!(
+                "ssh\n{}\n{}\n{kind}\n{action}\n{}",
+                client.program,
+                name,
+                client.route()
+            ),
+        });
+        if allowed && quiet {
             self.remember(which, policy);
         }
         allowed
@@ -177,7 +254,10 @@ impl Shared {
                 let Some(key) = self.agent.find(&public) else {
                     return agent::failure();
                 };
-                if !self.approve(client, &key) {
+                let Some(what) = client.classify(&data, &public) else {
+                    return agent::failure();
+                };
+                if !self.approve(client, &key, what) {
                     return agent::failure();
                 }
                 key.sign(&data, flags)
@@ -200,19 +280,22 @@ impl Shared {
                 agent::success()
             }
             Request::Bind(binding) => {
-                if client.bindings.len() >= MAX_BINDINGS {
-                    return agent::failure();
+                if client.bind(binding) {
+                    agent::success()
+                } else {
+                    agent::failure()
                 }
-                client.bindings.push(binding);
-                agent::success()
             }
             Request::Unsupported => agent::failure(),
         }
     }
 
     fn serve(&self, mut stream: UnixStream, _peer: Peer) {
+        let caller = ipc::caller(&stream).unwrap_or_default();
         let mut client = Client {
-            exe: ipc::peer_exe(&stream).ok(),
+            connection: approve::connection(),
+            program: approve::program_key(&caller),
+            caller,
             bindings: Vec::new(),
         };
         let _ = stream.set_read_timeout(Some(IDLE));
