@@ -60,32 +60,14 @@ pub struct Item {
     pub trashed: Option<Trashed>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Group {
-    #[default]
-    None,
-    Type,
-    Date,
-    Size,
-}
-
-impl Group {
-    pub fn id(self) -> &'static str {
-        match self {
-            Group::None => "none",
-            Group::Type => "type",
-            Group::Date => "date",
-            Group::Size => "size",
-        }
-    }
-
-    pub fn parse(s: &str) -> Group {
-        match s {
-            "type" => Group::Type,
-            "date" => Group::Date,
-            "size" => Group::Size,
-            _ => Group::None,
-        }
+rot_ui::named! {
+    #[derive(Default)]
+    pub enum Group {
+        #[default]
+        None = "none",
+        Type = "type",
+        Date = "date",
+        Size = "size",
     }
 }
 

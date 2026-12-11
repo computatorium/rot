@@ -582,7 +582,7 @@ impl Explorer {
             ("Size", Group::Size),
         ]
         .iter()
-        .map(|(n, g)| MenuItem::new(*n, format!("group.{}", g.id())).radio(4, *g == sort.group))
+        .map(|(n, g)| MenuItem::new(*n, format!("group.{}", g.name())).radio(4, *g == sort.group))
         .collect();
         let shown = cfg.columns();
         let column_items: Vec<MenuItem> = COLUMN_TITLES
@@ -875,10 +875,10 @@ impl Explorer {
         let Loc::Dir(p) = &self.cur.loc else { return };
         let entry = Entry {
             path: String::new(),
-            view: self.cur.view.id().to_string(),
+            view: self.cur.view.name().to_string(),
             sort: self.cur.sort.column,
             desc: self.cur.sort.desc,
-            group: self.cur.sort.group.id().to_string(),
+            group: self.cur.sort.group.name().to_string(),
             columns: self.cur.shown.clone(),
         };
         let p = p.clone();
@@ -899,7 +899,7 @@ impl Explorer {
                 if e.group.is_empty() {
                     self.cfg.group()
                 } else {
-                    Group::parse(&e.group)
+                    Group::parse(&e.group).unwrap_or_default()
                 },
                 if e.columns.is_empty() {
                     self.cfg.columns()
@@ -1245,7 +1245,7 @@ impl Explorer {
                 a | b
             });
             ui.update(self.menu, |m| {
-                m.set_checked(&format!("view.{}", view.id()), true)
+                m.set_checked(&format!("view.{}", view.name()), true)
             });
             ui.set_focus(Some(self.cur.view_id()));
         }
@@ -1645,7 +1645,7 @@ impl Explorer {
         } else if let Some(i) = c.strip_prefix("loc.pick.").and_then(|n| n.parse().ok()) {
             self.completion_picked(ui, i);
         } else if let Some(g) = c.strip_prefix("group.") {
-            self.cur.sort.group = Group::parse(g);
+            self.cur.sort.group = Group::parse(g).unwrap_or_default();
             self.resort(ui);
             self.remember();
         } else if let Some(i) = c.strip_prefix("col.").and_then(|n| n.parse::<u8>().ok()) {
@@ -1849,7 +1849,7 @@ impl Explorer {
                 let a = m.set_checked(&format!("sort.{}", sort.column), true);
                 let b = m.set_checked(if sort.desc { "sort.desc" } else { "sort.asc" }, true);
                 let c = m.set_checked(Command::FoldersFirst.name(), sort.folders_first);
-                let d = m.set_checked(&format!("group.{}", sort.group.id()), true);
+                let d = m.set_checked(&format!("group.{}", sort.group.name()), true);
                 a | b | c | d
             });
         }

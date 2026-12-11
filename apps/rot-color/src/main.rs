@@ -33,7 +33,7 @@ Palettes are GIMP .gpl files in ~/.local/share/rot/color/palettes. They can be
 imported from and exported to .gpl, .css, .json and plain list files.";
 
 fn pick_once(format: &str) -> Result<()> {
-    let f = formats::Format::parse(format);
+    let f = formats::Format::parse(format).unwrap_or_default();
     match pick::pick()? {
         Some(c) => {
             let style = formats::Style {

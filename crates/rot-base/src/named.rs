@@ -5,9 +5,7 @@ pub trait Named: Copy + 'static {
 
     fn name(self) -> &'static str;
 
-    fn parse(name: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|v| v.name() == name)
-    }
+    fn parse(name: &str) -> Option<Self>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +29,9 @@ macro_rules! named {
         impl $ty {
             #[allow(dead_code)]
             pub const ALL: &'static [$ty] = &[$($ty::$var),+];
+
+            #[allow(dead_code)]
+            pub const NAMES: &'static [&'static str] = &[$($name),+];
 
             #[allow(dead_code)]
             pub const fn name(self) -> &'static str {

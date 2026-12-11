@@ -60,29 +60,11 @@ pub const SORTS: [&str; 6] = ["name", "size", "modified", "type", "permissions",
 
 pub const COLUMN_TITLES: [&str; 6] = ["Name", "Size", "Modified", "Type", "Permissions", "Owner"];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum View {
-    List,
-    Icons,
-    Compact,
-}
-
-impl View {
-    pub fn id(self) -> &'static str {
-        match self {
-            View::List => "list",
-            View::Icons => "icons",
-            View::Compact => "compact",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<View> {
-        match s {
-            "list" => Some(View::List),
-            "icons" => Some(View::Icons),
-            "compact" => Some(View::Compact),
-            _ => None,
-        }
+rot_ui::named! {
+    pub enum View {
+        List = "list",
+        Icons = "icons",
+        Compact = "compact",
     }
 }
 
@@ -92,7 +74,7 @@ impl Config {
     }
 
     pub fn group(&self) -> crate::model::Group {
-        crate::model::Group::parse(&self.explorer.group)
+        crate::model::Group::parse(&self.explorer.group).unwrap_or_default()
     }
 
     pub fn columns(&self) -> Vec<u8> {

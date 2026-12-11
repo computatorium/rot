@@ -105,11 +105,11 @@ impl Explorer {
             a | b
         });
         ui.update(self.menu, |m| {
-            m.set_checked(&format!("view.{}", view.id()), true);
+            m.set_checked(&format!("view.{}", view.name()), true);
             m.set_checked(&format!("sort.{}", sort.column), true);
             m.set_checked(if sort.desc { "sort.desc" } else { "sort.asc" }, true);
             m.set_checked(Command::FoldersFirst.name(), sort.folders_first);
-            m.set_checked(&format!("group.{}", sort.group.id()), true);
+            m.set_checked(&format!("group.{}", sort.group.name()), true);
             m.set_checked(Command::Hidden.name(), show);
             m.set_checked(Command::PaneToggle.name(), split);
             for i in 0..COLUMN_TITLES.len() {

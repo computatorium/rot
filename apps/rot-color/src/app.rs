@@ -308,7 +308,7 @@ impl ColorApp {
     }
 
     fn sync_format(&mut self, ui: &mut Ui) {
-        let f = Format::parse(&self.cfg.color.format);
+        let f = Format::parse(&self.cfg.color.format).unwrap_or_default();
         let at = Format::ALL.iter().position(|x| *x == f);
         ui.update(self.format_box, |c| c.set_value(at));
         let text = format!(
@@ -323,11 +323,11 @@ impl ColorApp {
         let Some(f) = Format::ALL.get(at) else { return };
         if let Err(e) = self
             .component
-            .set_value("color.format", toml::Value::String(f.key().to_owned()))
+            .set_value("color.format", toml::Value::String(f.name().to_owned()))
         {
             self.problem(ui, format!("{e:#}"));
         }
-        self.cfg.color.format = f.key().to_owned();
+        self.cfg.color.format = f.name().to_owned();
         self.sync_format(ui);
     }
 
@@ -342,7 +342,7 @@ impl ColorApp {
             None
         };
         let Some(c) = color else { return };
-        let f = Format::parse(&self.cfg.color.format);
+        let f = Format::parse(&self.cfg.color.format).unwrap_or_default();
         let text = formats::render(c, f, self.style());
         ui.start_drag(
             w,
@@ -521,7 +521,7 @@ impl ColorApp {
     }
 
     fn copy_preferred(&mut self, ui: &mut Ui) {
-        let f = Format::parse(&self.cfg.color.format);
+        let f = Format::parse(&self.cfg.color.format).unwrap_or_default();
         let t = formats::render(self.cur, f, self.style());
         self.copy_text(ui, t);
     }

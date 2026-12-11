@@ -5,29 +5,17 @@ use crate::service::{self, Manager};
 pub const DROP_IN: &str = "/etc/systemd/resolved.conf.d/60-rot-dns-over-tls.conf";
 pub const RESOLVED: &str = "systemd-resolved.service";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    Off,
-    #[default]
-    Opportunistic,
-    Strict,
+rot_base::named! {
+    #[derive(Default)]
+    pub enum Mode {
+        Off = "off",
+        #[default]
+        Opportunistic = "opportunistic",
+        Strict = "strict",
+    }
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Off, Mode::Opportunistic, Mode::Strict];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Mode::Off => "off",
-            Mode::Opportunistic => "opportunistic",
-            Mode::Strict => "strict",
-        }
-    }
-
-    pub fn parse(text: &str) -> Option<Mode> {
-        Mode::ALL.into_iter().find(|m| m.name() == text)
-    }
-
     fn resolved(self) -> &'static str {
         match self {
             Mode::Off => "no",

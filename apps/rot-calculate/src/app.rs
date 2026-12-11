@@ -65,10 +65,10 @@ fn menu_bar(calc: &Calc, mode: Mode) -> MenuBar {
         MenuItem::new("History", Command::History).checkable(calc.history),
         sep(),
     ];
-    for m in Mode::ALL {
+    for &m in Mode::ALL {
         view.push(radio(
             &format!("{} mode", m.label()),
-            &format!("mode_{}", m.key()),
+            &format!("mode_{}", m.name()),
             1,
             m == mode,
         ));
@@ -166,7 +166,7 @@ impl Calculator {
         let problem = problem_line(&loaded.problems);
         let cfg = loaded.value;
         let calc = cfg.calc.clone();
-        let mode = Mode::parse(&calc.mode);
+        let mode = Mode::parse(&calc.mode).unwrap_or_default();
         let rates = Rates::load();
         let engine = match Engine::new(calc.opts(mode), calc.precision(), rates.as_ref()) {
             Ok(e) => e,
@@ -207,7 +207,7 @@ impl Calculator {
         );
         let mut pads = Vec::new();
         let mut keys = Vec::new();
-        for pad_mode in Mode::ALL {
+        for &pad_mode in Mode::ALL {
             let tracks = [Track::Fr(1.0); keypad::COLUMNS];
             let pad = ui.add(
                 main,
@@ -381,8 +381,8 @@ impl Calculator {
             let mut ch = m.set_checked(Command::Keypad.name(), calc.keypad);
             ch |= m.set_checked(Command::History.name(), calc.history);
             ch |= m.set_checked(Command::Signed.name(), calc.signed);
-            for md in Mode::ALL {
-                ch |= m.set_checked(&format!("mode_{}", md.key()), md == mode);
+            for &md in Mode::ALL {
+                ch |= m.set_checked(&format!("mode_{}", md.name()), md == mode);
             }
             for k in ["degrees", "radians", "gradians"] {
                 ch |= m.set_checked(&format!("angle_{k}"), calc.angle == k);
@@ -594,7 +594,7 @@ impl Calculator {
             self.problem(ui, format!("{e:#}"));
         }
         match kind {
-            "mode" => self.set_mode(ui, Mode::parse(value)),
+            "mode" => self.set_mode(ui, Mode::parse(value).unwrap_or_default()),
             "angle" => self.calc.angle = value.into(),
             "base" => self.calc.base = value.into(),
             "word" => self.calc.word_size = value.into(),
@@ -803,7 +803,7 @@ impl rot_ui::standard::Configured for Calculator {
         let problem = problem_line(&loaded.problems);
         self.cfg = loaded.value;
         self.calc = self.cfg.calc.clone();
-        self.mode = Mode::parse(&self.calc.mode);
+        self.mode = Mode::parse(&self.calc.mode).unwrap_or_default();
         self.bind_keys(ui);
         self.fill_history(ui);
         self.rebuild(ui);

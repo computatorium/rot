@@ -11,32 +11,12 @@ use rot_ui::Waker;
 const MAX_LINE: u64 = 64;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Request {
-    Show,
-    New,
-    List,
-    Login,
-}
-
-impl Request {
-    fn word(self) -> &'static str {
-        match self {
-            Request::Show => "show",
-            Request::New => "new",
-            Request::List => "list",
-            Request::Login => "login",
-        }
-    }
-
-    fn parse(s: &str) -> Option<Request> {
-        match s.trim() {
-            "show" => Some(Request::Show),
-            "new" => Some(Request::New),
-            "list" => Some(Request::List),
-            "login" => Some(Request::Login),
-            _ => None,
-        }
+rot_ui::named! {
+    pub enum Request {
+        Show = "show",
+        New = "new",
+        List = "list",
+        Login = "login",
     }
 }
 
@@ -62,7 +42,7 @@ pub fn claim(r: Request) -> Result<Claim> {
         )
     })?;
     s.set_write_timeout(Some(TIMEOUT))?;
-    writeln!(s, "{}", r.word()).with_context(|| format!("writing to {}", path.display()))?;
+    writeln!(s, "{}", r.name()).with_context(|| format!("writing to {}", path.display()))?;
     Ok(Claim::Forwarded)
 }
 
@@ -98,5 +78,5 @@ fn read_one(stream: &UnixStream) -> Option<Request> {
     BufReader::new(stream.take(MAX_LINE))
         .read_line(&mut line)
         .ok()?;
-    Request::parse(&line)
+    Request::parse(line.trim())
 }
