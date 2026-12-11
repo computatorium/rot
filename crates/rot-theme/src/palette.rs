@@ -55,6 +55,16 @@ roles! {
     bevel_dark => "bevelDark",
 }
 
+impl Roles {
+    pub fn setting(&self, id: &str) -> Option<Rgba> {
+        match id {
+            "theme" => Some(self.background),
+            "palette" => Some(self.accent),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Variants {

@@ -139,9 +139,7 @@ impl Wallpaper {
     }
 
     pub fn update(&mut self, bg: &Background, theme: Color) -> bool {
-        let color = (bg.color != "theme")
-            .then(|| Rgba::parse(&bg.color).ok())
-            .flatten();
+        let color = Rgba::parse(&bg.color).ok();
         let spec = (bg.image.clone(), bg.fit, color.map(|c| c.hex()));
         if self.spec.as_ref() == Some(&spec) && self.theme == theme {
             return false;
