@@ -27,6 +27,7 @@ struct ImageData {
     width: u32,
     height: u32,
     rgba: Vec<u8>,
+    symbolic: bool,
 }
 
 impl PartialEq for ImageData {
@@ -57,6 +58,7 @@ impl Image {
             width,
             height,
             rgba,
+            symbolic: false,
         })))
     }
 
@@ -67,6 +69,7 @@ impl Image {
                 width,
                 height,
                 rgba,
+                symbolic: false,
             }))
         })
     }
@@ -96,6 +99,10 @@ impl Image {
         self.0.height
     }
 
+    pub fn symbolic(&self) -> bool {
+        self.0.symbolic
+    }
+
     pub fn data(&self) -> &[u8] {
         &self.0.rgba
     }
@@ -123,7 +130,15 @@ impl Image {
             rot_codec::decode_still(&bytes, &ext, u64::from(size).pow(2))
                 .and_then(Image::from_decoded)
         };
-        r.with_context(|| format!("loading {}", path.display()))
+        let mut image = r.with_context(|| format!("loading {}", path.display()))?;
+        let symbolic = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.ends_with("-symbolic"));
+        if let Some(data) = Arc::get_mut(&mut image.0) {
+            data.symbolic = symbolic;
+        }
+        Ok(image)
     }
 
     fn from_decoded(d: rot_codec::Decoded) -> Result<Image> {

@@ -13,5 +13,3 @@ MemoryMax=128M
 CPUWeight=10
 IOWeight=10
 RuntimeMaxSec=15min
-LockPersonality=yes
-RestrictRealtime=yes

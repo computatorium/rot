@@ -15,8 +15,6 @@ RestartSec=1s
 RestartSteps=4
 RestartMaxDelaySec=10s
 TimeoutStopSec=10s
-LockPersonality=yes
-RestrictRealtime=yes
 
 [Install]
 WantedBy=rot-session.target

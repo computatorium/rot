@@ -11,8 +11,6 @@ Slice=app.slice
 Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=10s
-LockPersonality=yes
-RestrictRealtime=yes
 
 [Install]
 WantedBy=rot-session.target

@@ -2703,11 +2703,11 @@ fn toolbar(_cfg: &Config) -> Toolbar {
             .icon("object-rotate-right")
             .tooltip("Rotate right"),
         ToolItem::new("crop", "Crop")
-            .icon("transform-crop")
+            .icon("transform-crop-symbolic")
             .tooltip("Crop")
             .toggle(false),
         ToolItem::new("annotate", "Annotate")
-            .icon("draw-brush")
+            .icon("draw-brush-symbolic")
             .tooltip("Annotate")
             .toggle(false),
         ToolItem::separator(),

@@ -475,7 +475,7 @@ fn toolbar(cfg: &Config) -> Toolbar {
             .icon("zoom-in")
             .tooltip("Zoom in"),
         ToolItem::new("fit_width", "Fit width")
-            .icon("object-flip-horizontal-symbolic")
+            .icon("format-justify-fill-symbolic")
             .tooltip("Fit the page width")
             .toggle(fit == Some(Fit::Width)),
         ToolItem::new("fit_page", "Fit page")

@@ -12,9 +12,6 @@ Restart=on-failure
 RestartSec=2s
 TimeoutStopSec=10s
 MemoryMax=256M
-NoNewPrivileges=yes
-LockPersonality=yes
-RestrictRealtime=yes
 
 [Install]
 WantedBy=rot-session.target

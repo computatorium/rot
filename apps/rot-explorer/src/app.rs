@@ -1967,7 +1967,7 @@ impl Explorer {
             let mut name = "New folder".to_string();
             let mut n = 2;
             while dir.join(&name).symlink_metadata().is_ok() {
-                name = format!("New Folder {n}");
+                name = format!("New folder {n}");
                 n += 1;
             }
             Msg::FreeName { dir, name }
@@ -2507,7 +2507,7 @@ impl Explorer {
             let mut name = "New file".to_string();
             let mut n = 2;
             while dir.join(&name).symlink_metadata().is_ok() {
-                name = format!("New File {n}");
+                name = format!("New file {n}");
                 n += 1;
             }
             Msg::FreeFile { dir, name }
