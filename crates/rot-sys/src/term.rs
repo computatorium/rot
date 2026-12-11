@@ -56,7 +56,10 @@ pub fn read_secret_line(reader: &mut impl io::Read) -> io::Result<crate::secret:
             break;
         }
         if buf.len() >= MAX_SECRET {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "the secret is too long"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the secret is too long",
+            ));
         }
         buf.push(b);
     }

@@ -25,7 +25,7 @@ impl TableModel for Model {
             return Cell::text("");
         };
         Cell::text(match column {
-            0 => app_label(&g.app).to_string(),
+            0 => app_label(&g.app),
             1 if g.description.is_empty() => g.id.clone(),
             1 => g.description.clone(),
             _ => g.keys.clone(),
@@ -49,17 +49,12 @@ impl Grants {
     fn work(&self, app: Option<String>) {
         let Some(w) = &self.waker else { return };
         let spawned = w.spawn_job("app shortcuts", move || {
-            let note =
-                app.and_then(|app| match shortcuts::revoke(&app) {
-                    Err(e) => Some(e.to_string()),
-                    Ok(_) => rot_desktop::wm::request(
-                        serde_json::json!({"request": "ungrab", "app": app}),
-                    )
-                    .err()
-                    .map(|e| {
-                        format!("Removed; the running session keeps them until the app closes: {e}")
-                    }),
-                });
+            let note = app.and_then(|app| match shortcuts::revoke(&app) {
+                Err(e) => Some(e.to_string()),
+                Ok(_) => rot_desktop::wm::ungrab(&app).err().map(|e| {
+                    format!("Removed; the running session keeps them until the app closes: {e}")
+                }),
+            });
             Done {
                 note,
                 rows: shortcuts::load().map_err(|e| e.to_string()),

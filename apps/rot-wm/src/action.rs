@@ -776,74 +776,74 @@ impl FromStr for KeyCombo {
     }
 }
 
-const ABOUT: &[(&str, &str)] = &[
-    ("spawn", "Run {}"),
-    ("window_menu", "Window menu"),
-    ("switcher", "Switch windows ({})"),
-    ("grab", "Grab the window to {}"),
-    ("pip", "Picture in picture ({})"),
-    ("keyboard_layout", "Keyboard layout: {}"),
-    ("osk", "On-screen keyboard ({})"),
-    ("close", "Close the window"),
-    ("view", "Show workspace {}"),
-    (
-        "toggle_view",
-        "Show or hide workspace {} beside the current one",
-    ),
-    ("view_previous", "Back to the previous workspace"),
-    ("view_relative", "Workspace {}"),
-    ("dpms", "Screens power ({})"),
-    ("lock", "Lock the screen"),
-    ("capture", "Screenshot: {}"),
-    ("magnify", "Magnifier: {}"),
-    ("move_to_tag", "Move the window to workspace {}"),
-    ("toggle_tag", "Also show the window on workspace {}"),
-    ("focus", "Focus {}"),
-    ("move", "Move the window {}"),
-    ("swap_master", "Swap with the main window"),
-    ("master_ratio", "Main area size {}"),
-    ("inc_master", "Main windows {}"),
-    ("cycle_layout", "Next layout"),
-    ("layout", "Layout: {}"),
-    ("split", "Split {}"),
-    ("container", "Container: {}"),
-    ("toggle_floating", "Float or tile the window"),
-    ("toggle_fullscreen", "Fullscreen"),
-    ("toggle_sticky", "Show the window on every workspace"),
-    ("maximize", "Maximize or restore"),
-    ("toggle_above", "Keep the window on top"),
-    ("minimize", "Minimize"),
-    ("restore", "Restore minimized windows"),
-    ("show_desktop", "Show the desktop"),
-    ("snap", "Snap the window: {}"),
-    ("move_by", "Move the window by {}"),
-    ("resize_by", "Resize the window by {}"),
-    ("opacity", "Window opacity {}"),
-    ("focus_recent", "Focus the previous window"),
-    ("focus_window", "Focus window {}"),
-    (
-        "move_workspace_to_output",
-        "Move the workspace to the {} screen",
-    ),
-    ("scratchpad_toggle", "Show or hide scratchpad {}"),
-    ("scratchpad_move", "Move the window to scratchpad {}"),
-    ("mark", "Mark the window {}"),
-    ("focus_mark", "Focus the window marked {}"),
-    ("focus_output", "Focus the {} screen"),
-    ("move_to_output", "Move the window to the {} screen"),
-    ("reload", "Reload the configuration"),
-    ("exit", "Leave the session"),
-];
-
-pub fn describe(text: &str) -> String {
-    let text = text.trim();
-    let (verb, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
-    let rest = rest.trim();
-    if verb == "spawn" && rest.starts_with("rot-shell msg ") {
-        return format!("Panel: {}", rest.trim_start_matches("rot-shell msg "));
+impl Action {
+    fn template(&self) -> &'static str {
+        match self {
+            Action::Spawn(_) => "Run {}",
+            Action::Window(_, inner) => inner.template(),
+            Action::WindowMenu => "Window menu",
+            Action::Switcher(_) => "Switch windows ({})",
+            Action::Grab(_) => "Grab the window to {}",
+            Action::Pip(_) => "Picture in picture ({})",
+            Action::KeyboardLayout(_) => "Keyboard layout: {}",
+            Action::Osk(_) => "On-screen keyboard ({})",
+            Action::Close => "Close the window",
+            Action::View(_) => "Show workspace {}",
+            Action::ToggleView(_) => "Show or hide workspace {} beside the current one",
+            Action::ViewPrevious => "Back to the previous workspace",
+            Action::ViewRelative(_) => "Workspace {}",
+            Action::Dpms(_) => "Screens power ({})",
+            Action::Lock => "Lock the screen",
+            Action::Capture(_) => "Screenshot: {}",
+            Action::Magnify(_) => "Magnifier: {}",
+            Action::MoveToTag(_) => "Move the window to workspace {}",
+            Action::ToggleTag(_) => "Also show the window on workspace {}",
+            Action::FocusNext | Action::FocusPrev | Action::FocusDir(_) => "Focus {}",
+            Action::MoveDir(_) => "Move the window {}",
+            Action::SwapMaster => "Swap with the main window",
+            Action::MasterRatio(_) => "Main area size {}",
+            Action::IncMaster(_) => "Main windows {}",
+            Action::CycleLayout => "Next layout",
+            Action::SetLayout(_) => "Layout: {}",
+            Action::Split(_) => "Split {}",
+            Action::Container(_) => "Container: {}",
+            Action::ToggleFloating => "Float or tile the window",
+            Action::ToggleFullscreen => "Fullscreen",
+            Action::ToggleSticky => "Show the window on every workspace",
+            Action::ToggleMaximized => "Maximize or restore",
+            Action::ToggleAbove => "Keep the window on top",
+            Action::Minimize => "Minimize",
+            Action::Restore => "Restore minimized windows",
+            Action::ShowDesktop => "Show the desktop",
+            Action::Snap(_) => "Snap the window: {}",
+            Action::MoveBy(..) => "Move the window by {}",
+            Action::ResizeBy(..) => "Resize the window by {}",
+            Action::Opacity(_) => "Window opacity {}",
+            Action::FocusRecent => "Focus the previous window",
+            Action::FocusWindow(_) => "Focus window {}",
+            Action::MoveWorkspaceToOutput(_) => "Move the workspace to the {} screen",
+            Action::ScratchpadToggle(_) => "Show or hide scratchpad {}",
+            Action::ScratchpadMove(_) => "Move the window to scratchpad {}",
+            Action::Mark(_) => "Mark the window {}",
+            Action::FocusMark(_) => "Focus the window marked {}",
+            Action::FocusOutput(_) => "Focus the {} screen",
+            Action::MoveToOutput(_) => "Move the window to the {} screen",
+            Action::Reload => "Reload the configuration",
+            Action::Exit => "Leave the session",
+            Action::None => "Nothing",
+        }
     }
-    match ABOUT.iter().find(|(v, _)| *v == verb) {
-        Some((_, about)) => about.replace("{}", rest),
-        None => text.to_string(),
+
+    pub fn about(&self, text: &str) -> String {
+        let text = text.trim();
+        let rest = text
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, r)| r.trim());
+        if let Action::Spawn(_) = self
+            && let Some(verb) = rest.strip_prefix("rot-shell msg ")
+        {
+            return format!("Panel: {verb}");
+        }
+        self.template().replace("{}", rest)
     }
 }

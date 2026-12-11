@@ -3,8 +3,6 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::chord::Chord;
-
 pub const MAX_GRANTS: usize = 512;
 pub const MAX_PER_APP: usize = 64;
 pub const MAX_ID: usize = 128;
@@ -18,12 +16,6 @@ pub struct Grant {
     pub id: String,
     pub description: String,
     pub keys: String,
-}
-
-impl Grant {
-    pub fn chord(&self) -> Option<Chord> {
-        Chord::parse(&self.keys).ok()
-    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -80,7 +72,7 @@ pub fn load() -> Result<Vec<Grant>, StoreError> {
         .map_err(|e| StoreError::Read(format!("{e:#}")))?;
     let mut f: File = toml::from_str(&text).map_err(|e| StoreError::Parse(e.to_string()))?;
     f.grant
-        .retain(|g| valid_id(&g.id) && g.app.len() <= MAX_ID && g.chord().is_some());
+        .retain(|g| valid_id(&g.id) && valid_id(&g.app) && g.description.len() <= MAX_DESCRIPTION);
     f.grant.truncate(MAX_GRANTS);
     Ok(f.grant)
 }
@@ -116,10 +108,15 @@ pub fn revoke(app: &str) -> Result<usize, StoreError> {
     Ok(gone)
 }
 
-pub fn app_label(app: &str) -> &str {
-    if app.is_empty() {
-        "Unidentified app (not sandboxed)"
-    } else {
-        app
+const HOST: &str = "host:";
+
+pub fn host_app_of(pid: u32) -> Option<String> {
+    rot_sys::ipc::app_of(pid).map(|id| format!("{HOST}{id}"))
+}
+
+pub fn app_label(app: &str) -> String {
+    match app.strip_prefix(HOST) {
+        Some(id) => format!("{id} (not sandboxed)"),
+        None => app.to_string(),
     }
 }

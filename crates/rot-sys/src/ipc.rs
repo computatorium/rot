@@ -120,6 +120,18 @@ fn scope_of(pid: u32) -> io::Result<String> {
         .to_string())
 }
 
+pub fn app_of(pid: u32) -> Option<String> {
+    let scope = scope_of(pid).ok()?;
+    let unit = scope.rsplit('/').next()?;
+    let rest = unit.strip_prefix("app-")?;
+    let name = match rest.strip_suffix(".scope") {
+        Some(s) => s.rsplit_once('-')?.0,
+        None => rest.strip_suffix(".service")?.split('@').next()?,
+    };
+    let id = name.rsplit('-').next()?;
+    (!id.is_empty()).then(|| id.to_string())
+}
+
 pub fn own_scope() -> String {
     scope_of(std::process::id()).unwrap_or_default()
 }

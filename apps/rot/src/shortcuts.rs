@@ -53,23 +53,16 @@ pub fn run(json: bool, cmd: ShortcutsCmd) -> Result<()> {
                     } else {
                         &g.description
                     };
-                    println!("{}\t{}\t{what}", app_label(&g.app), g.keys);
+                    println!("{}\t{}\t{what}", g.app, g.keys);
                 }
             })
         }
         ShortcutsCmd::Revoke { app } => {
-            let app = if app == app_label("") {
-                String::new()
-            } else {
-                app
-            };
             let gone = shortcuts::revoke(&app)?;
             if gone == 0 {
                 anyhow::bail!("{} has no keyboard shortcuts", app_label(&app));
             }
-            if let Err(e) =
-                rot_desktop::wm::request(serde_json::json!({"request": "ungrab", "app": app}))
-            {
+            if let Err(e) = rot_desktop::wm::ungrab(&app) {
                 eprintln!(
                     "rot: removed, but the running session still holds them until the app closes: {e}"
                 );

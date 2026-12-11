@@ -1,15 +1,102 @@
 use std::ffi::OsStr;
 use std::fmt;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const TIMEOUT: Duration = Duration::from_secs(2);
 
+pub const VERSION: u64 = 1;
+
 const MAX_MESSAGE: u64 = 64 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wanted {
+    pub id: String,
+    pub keys: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "request", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Version {},
+    Outputs {},
+    Windows {},
+    Tags {},
+    Keyboard {},
+    Capturing {},
+    Bindings {},
+    Grab { app: String, shortcuts: Vec<Wanted> },
+    Ungrab { app: String },
+    Action { action: String },
+    Subscribe { events: Vec<EventKind> },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EventKind {
+    Focus,
+    Window,
+    Tags,
+    Outputs,
+    Menu,
+    Switcher,
+    Keyboard,
+    Capture,
+    Shortcut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BindingInfo {
+    pub keys: String,
+    pub action: String,
+    pub about: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Grabbed {
+    pub id: String,
+    pub keys: String,
+    pub refusal: Option<Refusal>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "detail", rename_all = "snake_case")]
+pub enum Refusal {
+    Invalid(String),
+    Compositor(String),
+    App(String),
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refusal::Invalid(why) => f.write_str(why),
+            Refusal::Compositor(what) => write!(f, "used by Rot: {what}"),
+            Refusal::App(app) => write!(f, "used by {app}"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Activation {
+    pub app: String,
+    pub id: String,
+    pub pressed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct Event {
+    pub event: EventKind,
+    #[serde(default)]
+    pub data: Value,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -35,22 +122,35 @@ pub fn socket() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-pub fn request(req: Value) -> Result<Value, Error> {
-    let sock = socket().ok_or_else(|| Error::Unreachable("ROT_WM_SOCK is not set".into()))?;
+fn unset() -> Error {
+    Error::Unreachable("ROT_WM_SOCK is not set".into())
+}
+
+fn wire(req: impl Serialize) -> Result<String, Error> {
+    let mut v = serde_json::to_value(req).map_err(|e| Error::Unreachable(e.to_string()))?;
+    if let Some(o) = v.as_object_mut() {
+        o.insert("v".into(), Value::from(VERSION));
+    }
+    let mut line = v.to_string();
+    line.push('\n');
+    Ok(line)
+}
+
+fn typed<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, Error> {
+    serde_json::from_value(v).map_err(|e| Error::Unreachable(format!("unexpected reply ({e})")))
+}
+
+pub fn request(req: impl Serialize) -> Result<Value, Error> {
+    let sock = socket().ok_or_else(unset)?;
     request_at(&sock, req)
 }
 
-pub fn request_at(sock: &Path, mut req: Value) -> Result<Value, Error> {
-    if let Some(o) = req.as_object_mut() {
-        o.insert("v".into(), Value::from(1));
-    }
+pub fn request_at(sock: &Path, req: impl Serialize) -> Result<Value, Error> {
     let io = |e: std::io::Error| Error::Unreachable(format!("{}: {e}", sock.display()));
     let mut s = UnixStream::connect(sock).map_err(io)?;
     s.set_read_timeout(Some(TIMEOUT)).map_err(io)?;
     s.set_write_timeout(Some(TIMEOUT)).map_err(io)?;
-    let mut line = req.to_string();
-    line.push('\n');
-    s.write_all(line.as_bytes()).map_err(io)?;
+    s.write_all(wire(req)?.as_bytes()).map_err(io)?;
     let mut reply = String::new();
     BufReader::new(s.take(MAX_MESSAGE))
         .read_line(&mut reply)
@@ -72,7 +172,20 @@ pub fn parse_reply(line: &str) -> Result<Value, Error> {
 }
 
 pub fn action(action: &str) -> Result<Value, Error> {
-    request(serde_json::json!({"request": "action", "action": action}))
+    request(&Request::Action {
+        action: action.to_string(),
+    })
+}
+
+pub fn bindings() -> Result<Vec<BindingInfo>, Error> {
+    typed(request(&Request::Bindings {})?)
+}
+
+pub fn ungrab(app: &str) -> Result<(), Error> {
+    request(&Request::Ungrab {
+        app: app.to_string(),
+    })
+    .map(|_| ())
 }
 
 pub fn quote(w: &str) -> String {
@@ -91,13 +204,15 @@ pub fn spawn(argv: &[impl AsRef<OsStr>]) -> Result<(), Error> {
     action(&spawn_action(argv)).map(|_| ())
 }
 
-pub fn subscribe(events: &[&str], mut on: impl FnMut(Value) -> bool) -> Result<(), Error> {
-    let sock = socket().ok_or_else(|| Error::Unreachable("ROT_WM_SOCK is not set".into()))?;
+pub fn subscribe(events: &[EventKind], mut on: impl FnMut(Value) -> bool) -> Result<(), Error> {
+    let sock = socket().ok_or_else(unset)?;
     let io = |e: std::io::Error| Error::Unreachable(format!("{}: {e}", sock.display()));
     let mut s = UnixStream::connect(&sock).map_err(io)?;
     s.set_write_timeout(Some(TIMEOUT)).map_err(io)?;
-    let req = serde_json::json!({"v": 1, "request": "subscribe", "events": events});
-    writeln!(s, "{req}").map_err(io)?;
+    let req = Request::Subscribe {
+        events: events.to_vec(),
+    };
+    s.write_all(wire(&req)?.as_bytes()).map_err(io)?;
     let mut r = BufReader::new(s);
     let mut line = String::new();
     let mut first = true;
@@ -130,8 +245,8 @@ pub struct Link {
 }
 
 impl Link {
-    pub fn open(mut on_event: impl FnMut(Value) + Send + 'static) -> Result<Link, Error> {
-        let sock = socket().ok_or_else(|| Error::Unreachable("ROT_WM_SOCK is not set".into()))?;
+    pub fn open(mut on_event: impl FnMut(Event) + Send + 'static) -> Result<Link, Error> {
+        let sock = socket().ok_or_else(unset)?;
         let io = |e: std::io::Error| Error::Unreachable(format!("{}: {e}", sock.display()));
         let stream = UnixStream::connect(&sock).map_err(io)?;
         stream.set_write_timeout(Some(TIMEOUT)).map_err(io)?;
@@ -148,14 +263,10 @@ impl Link {
                         Ok(0) | Err(_) => return,
                         Ok(_) => {}
                     }
-                    match serde_json::from_str::<Value>(&line) {
-                        Ok(v) if v.get("event").is_some() => on_event(v),
-                        Ok(_) => {
-                            if tx.send(parse_reply(&line)).is_err() {
-                                return;
-                            }
-                        }
-                        Err(_) => return,
+                    if let Ok(e) = serde_json::from_str::<Event>(&line) {
+                        on_event(e);
+                    } else if tx.send(parse_reply(&line)).is_err() {
+                        return;
                     }
                 }
             })
@@ -163,17 +274,50 @@ impl Link {
         Ok(Link { stream, replies })
     }
 
-    pub fn request(&mut self, mut req: Value) -> Result<Value, Error> {
-        if let Some(o) = req.as_object_mut() {
-            o.insert("v".into(), Value::from(1));
+    pub fn request(&mut self, req: &Request) -> Result<Value, Error> {
+        let sent = self.stream.write_all(wire(req)?.as_bytes());
+        let reply = sent
+            .map_err(|e| Error::Unreachable(e.to_string()))
+            .and_then(|()| {
+                self.replies
+                    .recv_timeout(TIMEOUT)
+                    .map_err(|e| Error::Unreachable(format!("no reply ({e})")))
+            });
+        if reply.is_err() {
+            let _ = self.stream.shutdown(Shutdown::Both);
         }
-        let mut line = req.to_string();
-        line.push('\n');
-        self.stream
-            .write_all(line.as_bytes())
-            .map_err(|e| Error::Unreachable(e.to_string()))?;
-        self.replies
-            .recv_timeout(TIMEOUT)
-            .map_err(|e| Error::Unreachable(format!("no reply ({e})")))?
+        reply?
+    }
+
+    pub fn grab(&mut self, app: &str, shortcuts: Vec<Wanted>) -> Result<Vec<Grabbed>, Error> {
+        typed(self.request(&Request::Grab {
+            app: app.to_string(),
+            shortcuts,
+        })?)
+    }
+
+    pub fn ungrab(&mut self, app: &str) -> Result<(), Error> {
+        self.request(&Request::Ungrab {
+            app: app.to_string(),
+        })
+        .map(|_| ())
+    }
+
+    pub fn bindings(&mut self) -> Result<Vec<BindingInfo>, Error> {
+        typed(self.request(&Request::Bindings {})?)
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+impl Activation {
+    pub fn of(e: &Event) -> Option<Activation> {
+        (e.event == EventKind::Shortcut)
+            .then(|| serde_json::from_value(e.data.clone()).ok())
+            .flatten()
     }
 }

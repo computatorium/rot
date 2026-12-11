@@ -63,6 +63,16 @@ impl Rot {
             self.c.idle_notifier.notify_activity(&seat);
             self.activity();
         }
+        if !matches!(
+            event,
+            InputEvent::Keyboard { .. }
+                | InputEvent::PointerMotion { .. }
+                | InputEvent::PointerMotionAbsolute { .. }
+                | InputEvent::DeviceAdded { .. }
+                | InputEvent::DeviceRemoved { .. }
+        ) {
+            self.c.super_tap = SuperTap::Idle;
+        }
         match event {
             InputEvent::Keyboard { event } => self.on_key::<I>(event),
             InputEvent::SwitchToggle { event } => self.on_lid::<I>(event),
@@ -255,7 +265,6 @@ impl Rot {
     }
 
     fn on_swipe_begin<I: InputBackend>(&mut self, event: I::GestureSwipeBeginEvent) {
-        self.c.super_tap = SuperTap::Idle;
         let g = &self.c.config.raw.input.gestures;
         let fingers = GestureBeginEvent::fingers(&event);
         let logo = self
@@ -525,6 +534,11 @@ impl Rot {
         });
         let has_inhibitor = inhibitor.is_some();
         let inhibited = inhibitor.as_ref().is_some_and(|i| i.is_active());
+        let shielded = kb
+            .current_focus()
+            .is_some_and(|f| crate::protocols::protected_surface(f.surface()));
+        let tap_ok = !self.c.config.raw.accessibility.sticky_keys
+            && !self.c.seat.get_pointer().is_some_and(|p| p.is_grabbed());
         let result = kb.input_from_source(
             source,
             self,
@@ -535,7 +549,9 @@ impl Rot {
             |rot, mods, handle| {
                 let logo_key = matches!(handle.modified_sym(), Keysym::Super_L | Keysym::Super_R);
                 rot.c.super_tap = match (state, logo_key, rot.c.super_tap) {
-                    (KeyState::Pressed, true, _) if !(mods.ctrl || mods.alt || mods.shift) => {
+                    (KeyState::Pressed, true, _)
+                        if tap_ok && !(mods.ctrl || mods.alt || mods.shift) =>
+                    {
                         SuperTap::Armed
                     }
                     (KeyState::Released, true, SuperTap::Armed) => SuperTap::Fire,
@@ -601,7 +617,7 @@ impl Rot {
                         rot.c_suppressed_add(code.raw());
                         return FilterResult::Intercept(Some(KeyAction::Run(a)));
                     }
-                    if let Some(hit) = rot.c.grabs.press(code.raw(), m, s) {
+                    if !shielded && let Some(hit) = rot.c.grabs.press(code.raw(), m, s) {
                         rot.c_suppressed_add(code.raw());
                         return FilterResult::Intercept(Some(KeyAction::Shortcut(hit, true)));
                     }
@@ -820,7 +836,6 @@ impl Rot {
     }
 
     fn on_button<I: InputBackend>(&mut self, event: I::PointerButtonEvent) {
-        self.c.super_tap = SuperTap::Idle;
         let pointer = self.c.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
         let button = event.button_code();
@@ -935,7 +950,6 @@ impl Rot {
     }
 
     fn on_axis<I: InputBackend>(&mut self, event: I::PointerAxisEvent) {
-        self.c.super_tap = SuperTap::Idle;
         let source = event.source();
         let input = &self.c.config.raw.input;
         let speed = match source {

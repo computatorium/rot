@@ -3,9 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rot_core::chord::Chord;
 use rot_core::shortcuts::{self as store, Grant, MAX_PER_APP};
-use rot_desktop::wm::Link;
+use rot_desktop::wm::{Activation, BindingInfo, Error, Grabbed, Link, Refusal, Wanted};
 use rot_ui::Waker;
-use serde_json::{Value, json};
 use zbus::Connection;
 use zbus::message::Header;
 use zbus::object_server::ObjectServer;
@@ -16,6 +15,7 @@ use crate::portal::{PATH, Request};
 
 const IFACE: &str = "org.freedesktop.impl.portal.GlobalShortcuts";
 const FRONTEND: &str = "org.freedesktop.portal.Desktop";
+const SESSIONS: &str = "/org/freedesktop/portal/desktop/session/";
 const MAX_SESSIONS: usize = 64;
 const MAX_EVENTS: usize = 256;
 const SUCCESS: u32 = 0;
@@ -32,12 +32,17 @@ pub struct Want {
     pub keys: String,
 }
 
+pub struct Taken {
+    pub keys: String,
+    pub owner: String,
+}
+
 pub struct Consent {
     pub handle: String,
     pub app: String,
     pub parent: Option<String>,
     pub wanted: Vec<Want>,
-    pub taken: Vec<(String, String)>,
+    pub taken: Vec<Taken>,
     pub reply: async_channel::Sender<Option<Vec<(String, String)>>>,
 }
 
@@ -46,25 +51,28 @@ struct Session {
     app: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fired {
-    app: String,
-    id: String,
-    pressed: bool,
-}
-
 pub struct Shared {
     sessions: Mutex<Vec<Session>>,
     link: Mutex<Option<Link>>,
-    events: async_channel::Sender<Fired>,
+    events: async_channel::Sender<Activation>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn wanted(grants: &[Grant]) -> Vec<Wanted> {
+    grants
+        .iter()
+        .map(|g| Wanted {
+            id: g.id.clone(),
+            keys: g.keys.clone(),
+        })
+        .collect()
+}
+
 impl Shared {
-    pub fn new() -> (Arc<Shared>, async_channel::Receiver<Fired>) {
+    pub fn new() -> (Arc<Shared>, async_channel::Receiver<Activation>) {
         let (events, fired) = async_channel::bounded(MAX_EVENTS);
         let shared = Shared {
             sessions: Mutex::new(Vec::new()),
@@ -74,25 +82,37 @@ impl Shared {
         (Arc::new(shared), fired)
     }
 
-    fn call(&self, req: Value) -> Result<Value, String> {
+    fn apps(&self) -> Vec<String> {
+        let mut apps: Vec<String> = lock(&self.sessions).iter().map(|s| s.app.clone()).collect();
+        apps.sort();
+        apps.dedup();
+        apps
+    }
+
+    fn with_link<T>(&self, f: impl FnOnce(&mut Link) -> Result<T, Error>) -> Result<T, String> {
         let mut link = lock(&self.link);
         if link.is_none() {
             let events = self.events.clone();
-            *link = Some(
-                Link::open(move |v| {
-                    if let Some(f) = fired(&v) {
-                        let _ = events.try_send(f);
-                    }
-                })
-                .map_err(|e| e.to_string())?,
-            );
+            let mut fresh = Link::open(move |e| {
+                if let Some(a) = Activation::of(&e) {
+                    let _ = events.try_send(a);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+            for app in self.apps() {
+                if let Err(e) = fresh.grab(&app, wanted(&stored(&app))) {
+                    eprintln!("rot-file-chooser: restoring the shortcuts of {app}: {e}");
+                }
+            }
+            *link = Some(fresh);
         }
         let Some(l) = link.as_mut() else {
             return Err("rot-wm is not reachable".into());
         };
-        l.request(req)
-            .inspect_err(|_| *link = None)
-            .map_err(|e| e.to_string())
+        f(l).map_err(|e| {
+            *link = None;
+            e.to_string()
+        })
     }
 
     fn app_of(&self, handle: &str) -> Option<String> {
@@ -111,25 +131,16 @@ impl Shared {
     }
 }
 
-fn fired(v: &Value) -> Option<Fired> {
-    if v.get("event")?.as_str()? != "shortcut" {
-        return None;
-    }
-    let d = v.get("data")?;
-    Some(Fired {
-        app: d.get("app")?.as_str()?.to_string(),
-        id: d.get("id")?.as_str()?.to_string(),
-        pressed: d.get("pressed")?.as_bool()?,
-    })
-}
-
-async fn wm(shared: &Arc<Shared>, req: Value) -> Result<Value, String> {
+async fn wm<T: Send + 'static>(
+    shared: &Arc<Shared>,
+    f: impl FnOnce(&mut Link) -> Result<T, Error> + Send + 'static,
+) -> Result<T, String> {
     let (tx, rx) = async_channel::bounded(1);
     let own = Arc::clone(shared);
     std::thread::Builder::new()
         .name("rot-portal wm".into())
         .spawn(move || {
-            let _ = tx.send_blocking(own.call(req));
+            let _ = tx.send_blocking(own.with_link(f));
         })
         .map_err(|e| e.to_string())?;
     rx.recv().await.map_err(|e| e.to_string())?
@@ -148,6 +159,15 @@ async fn from_frontend(conn: &Connection, hdr: &Header<'_>) -> bool {
     dbus.get_name_owner(name)
         .await
         .is_ok_and(|owner| owner.as_str() == sender.as_str())
+}
+
+async fn host_app(conn: &Connection, session: &str) -> Option<String> {
+    let sender = session.strip_prefix(SESSIONS)?.split('/').next()?;
+    let unique = format!(":{}", sender.replace('_', "."));
+    let name = zbus::names::BusName::try_from(unique.as_str()).ok()?;
+    let dbus = zbus::fdo::DBusProxy::new(conn).await.ok()?;
+    let pid = dbus.get_connection_unix_process_id(name).await.ok()?;
+    store::host_app_of(pid)
 }
 
 fn text(o: &HashMap<String, OwnedValue>, key: &str) -> String {
@@ -177,8 +197,8 @@ fn owned(v: zbus::zvariant::Value<'_>) -> Option<OwnedValue> {
     OwnedValue::try_from(v).ok()
 }
 
-fn wire(grants: &[Grant]) -> Wire {
-    grants
+fn shortcuts_result(grants: &[Grant]) -> Results {
+    let list: Wire = grants
         .iter()
         .map(|g| {
             let mut o = HashMap::new();
@@ -190,80 +210,70 @@ fn wire(grants: &[Grant]) -> Wire {
             }
             (g.id.clone(), o)
         })
-        .collect()
-}
-
-fn shortcuts_result(grants: &[Grant]) -> Results {
+        .collect();
     let mut out = Results::new();
-    if let Some(v) = owned(wire(grants).into()) {
+    if let Some(v) = owned(list.into()) {
         out.insert("shortcuts".into(), v);
     }
     out
 }
 
+fn all_grants() -> Vec<Grant> {
+    store::load().unwrap_or_else(|e| {
+        eprintln!("rot-file-chooser: {e}");
+        Vec::new()
+    })
+}
+
 fn stored(app: &str) -> Vec<Grant> {
-    store::load()
-        .unwrap_or_else(|e| {
-            eprintln!("rot-file-chooser: {e}");
-            Vec::new()
-        })
-        .into_iter()
-        .filter(|g| g.app == app)
-        .collect()
+    all_grants().into_iter().filter(|g| g.app == app).collect()
 }
 
-async fn grab(shared: &Arc<Shared>, app: &str, grants: &[Grant]) -> Result<Vec<Grant>, String> {
-    let list: Vec<Value> = grants
-        .iter()
-        .map(|g| json!({"id": g.id, "keys": g.keys}))
-        .collect();
-    let reply = wm(
-        shared,
-        json!({"request": "grab", "app": app, "shortcuts": list}),
-    )
-    .await?;
-    let bound = reply.as_array().cloned().unwrap_or_default();
-    Ok(grants
-        .iter()
-        .filter_map(|g| {
-            let r = bound
-                .iter()
-                .find(|r| r.get("id").and_then(Value::as_str) == Some(g.id.as_str()))?;
-            if r.get("bound").and_then(Value::as_bool) != Some(true) {
-                eprintln!(
-                    "rot-file-chooser: shortcut {:?} of {}: {}",
-                    g.id,
-                    store::app_label(app),
-                    r.get("reason").and_then(Value::as_str).unwrap_or("refused")
-                );
-                return None;
+fn active(app: &str, grants: Vec<Grant>, bound: &[Grabbed]) -> (Vec<Grant>, Vec<Grant>) {
+    let mut keep = Vec::new();
+    let mut live = Vec::new();
+    for g in grants {
+        let Some(b) = bound.iter().find(|b| b.id == g.id) else {
+            continue;
+        };
+        match &b.refusal {
+            None => {
+                let g = Grant {
+                    keys: b.keys.clone(),
+                    ..g
+                };
+                live.push(g.clone());
+                keep.push(g);
             }
-            Some(Grant {
-                keys: r
-                    .get("keys")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&g.keys)
-                    .to_string(),
-                ..g.clone()
-            })
-        })
-        .collect())
+            Some(Refusal::Invalid(why)) => {
+                eprintln!("rot-file-chooser: shortcut {:?} of {app}: {why}", g.id);
+            }
+            Some(r) => {
+                eprintln!("rot-file-chooser: shortcut {:?} of {app}: {r}", g.id);
+                keep.push(g);
+            }
+        }
+    }
+    (keep, live)
 }
 
-async fn taken(shared: &Arc<Shared>) -> Vec<(String, String)> {
-    wm(shared, json!({"request": "bindings"}))
+async fn taken(shared: &Arc<Shared>, app: &str) -> Vec<Taken> {
+    let rot = wm(shared, |l: &mut Link| l.bindings())
         .await
-        .ok()
-        .and_then(|v| v.as_array().cloned())
         .unwrap_or_default()
-        .iter()
-        .filter_map(|b| {
-            Some((
-                b.get("keys")?.as_str()?.to_string(),
-                b.get("about")?.as_str()?.to_string(),
-            ))
-        })
-        .collect()
+        .into_iter()
+        .map(|b: BindingInfo| Taken {
+            keys: b.keys,
+            owner: format!("Rot: {}", b.about),
+        });
+    let apps = all_grants()
+        .into_iter()
+        .filter(|g| g.app != app)
+        .map(|g| Taken {
+            keys: g.keys,
+            owner: store::app_label(&g.app),
+        });
+    rot.chain(apps).collect()
 }
 
 pub struct Portal {
@@ -291,7 +301,7 @@ impl SessionObject {
         if let Some(app) = app
             && self.shared.handles_of(&app).is_empty()
         {
-            let _ = wm(&self.shared, json!({"request": "ungrab", "app": app})).await;
+            let _ = wm(&self.shared, move |l: &mut Link| l.ungrab(&app)).await;
         }
         let _ = server
             .remove::<SessionObject, _>(self.handle.as_str())
@@ -301,6 +311,41 @@ impl SessionObject {
     #[zbus(property)]
     fn version(&self) -> u32 {
         1
+    }
+}
+
+impl Portal {
+    async fn consent(
+        &self,
+        server: &ObjectServer,
+        handle: &ObjectPath<'_>,
+        app: &str,
+        parent: Option<String>,
+        wanted: Vec<Want>,
+    ) -> Option<Vec<(String, String)>> {
+        let key = handle.to_string();
+        let registered = server
+            .at(handle, Request::new(key.clone(), self.tx.clone()))
+            .await
+            .unwrap_or(false);
+        let (reply, answer) = async_channel::bounded(1);
+        let ask = Consent {
+            handle: key,
+            app: app.to_string(),
+            parent,
+            wanted,
+            taken: taken(&self.shared, app).await,
+            reply,
+        };
+        let got = if self.tx.send(Msg::Consent(Box::new(ask))) {
+            answer.recv().await.ok().flatten()
+        } else {
+            None
+        };
+        if registered {
+            let _ = server.remove::<Request, _>(handle).await;
+        }
+        got
     }
 }
 
@@ -322,9 +367,22 @@ impl Portal {
         app_id: &str,
         _options: HashMap<String, OwnedValue>,
     ) -> (u32, Results) {
-        if !from_frontend(conn, &hdr).await || app_id.len() > store::MAX_ID {
+        if !from_frontend(conn, &hdr).await || !store::valid_id(app_id) && !app_id.is_empty() {
             return (ENDED, Results::new());
         }
+        let app = if app_id.is_empty() {
+            match host_app(conn, session_handle.as_str()).await {
+                Some(a) => a,
+                None => {
+                    eprintln!(
+                        "rot-file-chooser: refusing global shortcuts to a program that is neither sandboxed nor started as an app"
+                    );
+                    return (ENDED, Results::new());
+                }
+            }
+        } else {
+            app_id.to_string()
+        };
         let handle = session_handle.to_string();
         {
             let mut s = lock(&self.shared.sessions);
@@ -333,14 +391,15 @@ impl Portal {
             }
             s.push(Session {
                 handle: handle.clone(),
-                app: app_id.to_string(),
+                app,
             });
         }
         let object = SessionObject {
             shared: Arc::clone(&self.shared),
-            handle,
+            handle: handle.clone(),
         };
         if !server.at(&session_handle, object).await.unwrap_or(false) {
+            lock(&self.shared.sessions).retain(|x| x.handle != handle);
             return (ENDED, Results::new());
         }
         (SUCCESS, Results::new())
@@ -364,57 +423,36 @@ impl Portal {
         let Some(app) = self.shared.app_of(session_handle.as_str()) else {
             return (ENDED, Results::new());
         };
-        let mut wanted: Vec<Want> = Vec::new();
+        let mut want: Vec<Want> = Vec::new();
         for (id, o) in &shortcuts {
-            if !store::valid_id(id) || wanted.iter().any(|w| w.id == *id) {
+            if !store::valid_id(id) || want.iter().any(|w| w.id == *id) {
                 continue;
             }
-            wanted.push(Want {
+            want.push(Want {
                 id: id.clone(),
                 description: store::clean_description(&text(o, "description")),
                 keys: trigger(&text(o, "preferred_trigger")),
             });
         }
         let known = stored(&app);
-        let all_known = wanted.iter().all(|w| known.iter().any(|g| g.id == w.id));
-        let chosen: Vec<Grant> = if all_known {
+        let same =
+            want.len() == known.len() && want.iter().all(|w| known.iter().any(|g| g.id == w.id));
+        let chosen: Vec<Grant> = if same {
             known
-                .into_iter()
-                .filter(|g| wanted.iter().any(|w| w.id == g.id))
-                .collect()
         } else {
-            for w in &mut wanted {
+            for w in &mut want {
                 if let Some(g) = known.iter().find(|g| g.id == w.id) {
                     w.keys.clone_from(&g.keys);
                 }
             }
-            let key = handle.to_string();
-            let registered = server
-                .at(&handle, Request::new(key.clone(), self.tx.clone()))
+            let parent = crate::portal::parent_handle(parent_window);
+            let Some(keys) = self
+                .consent(server, &handle, &app, parent, want.clone())
                 .await
-                .unwrap_or(false);
-            let (reply, answer) = async_channel::bounded(1);
-            let ask = Consent {
-                handle: key,
-                app: app.clone(),
-                parent: crate::portal::parent_handle(parent_window),
-                wanted: wanted.clone(),
-                taken: taken(&self.shared).await,
-                reply,
-            };
-            let got = if self.tx.send(Msg::Consent(Box::new(ask))) {
-                answer.recv().await.ok().flatten()
-            } else {
-                None
-            };
-            if registered {
-                let _ = server.remove::<Request, _>(&handle).await;
-            }
-            let Some(keys) = got else {
+            else {
                 return (CANCELLED, Results::new());
             };
-            wanted
-                .iter()
+            want.iter()
                 .filter_map(|w| {
                     let k = keys.iter().find(|(id, _)| *id == w.id)?.1.clone();
                     (!k.is_empty()).then(|| Grant {
@@ -426,17 +464,20 @@ impl Portal {
                 })
                 .collect()
         };
-        let bound = match grab(&self.shared, &app, &chosen).await {
+        let request = wanted(&chosen);
+        let target = app.clone();
+        let bound = match wm(&self.shared, move |l: &mut Link| l.grab(&target, request)).await {
             Ok(b) => b,
             Err(e) => {
                 eprintln!("rot-file-chooser: global shortcuts: {e}");
                 return (ENDED, Results::new());
             }
         };
-        if let Err(e) = store::replace_app(&app, bound.clone()) {
+        let (keep, live) = active(&app, chosen, &bound);
+        if let Err(e) = store::replace_app(&app, keep) {
             eprintln!("rot-file-chooser: {e}");
         }
-        (SUCCESS, shortcuts_result(&bound))
+        (SUCCESS, shortcuts_result(&live))
     }
 
     async fn list_shortcuts(
@@ -459,7 +500,7 @@ impl Portal {
 pub async fn forward(
     conn: Connection,
     shared: Arc<Shared>,
-    fired: async_channel::Receiver<Fired>,
+    fired: async_channel::Receiver<Activation>,
 ) -> Result<(), String> {
     while let Ok(f) = fired.recv().await {
         let signal = if f.pressed {

@@ -1,137 +1,132 @@
-use rot_core::chord::{Chord, ChordKey};
-use rot_core::shortcuts::{MAX_ID, MAX_PER_APP, valid_id};
-use serde::Deserialize;
-use serde_json::{Value, json};
-use xkbcommon::xkb::Keysym;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::str::FromStr;
 
-use crate::action::{KeyCombo, Mods, describe};
+use rot_core::shortcuts::{MAX_GRANTS, MAX_ID, MAX_PER_APP, valid_id};
+use rot_desktop::wm::{Grabbed, Refusal, Wanted};
+use xkbcommon::xkb::{self, Keysym};
+
+use crate::action::{KeyCombo, Mods};
 use crate::config::Binding;
-
-const MAX_PER_CLIENT: usize = 256;
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Wanted {
-    pub id: String,
-    pub keys: String,
-}
 
 struct Grab {
     client: u64,
-    app: String,
-    id: String,
-    combo: KeyCombo,
+    app: Rc<str>,
+    id: Rc<str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Hit {
     pub client: u64,
-    pub app: String,
-    pub id: String,
+    pub app: Rc<str>,
+    pub id: Rc<str>,
 }
 
 #[derive(Default)]
 pub struct Grabs {
-    list: Vec<Grab>,
+    keys: HashMap<KeyCombo, Grab>,
     held: Vec<(u32, Hit)>,
 }
 
-fn bare_text(c: &Chord) -> bool {
-    !(c.ctrl || c.alt || c.logo) && matches!(c.key, ChordKey::Char(_) | ChordKey::Space)
+fn needs_modifier(c: &KeyCombo) -> bool {
+    if c.mods.ctrl || c.mods.alt || c.mods.logo {
+        return false;
+    }
+    let raw = c.sym.raw();
+    let function = (Keysym::F1.raw()..=Keysym::F35.raw()).contains(&raw);
+    let media = xkb::keysym_get_name(c.sym).starts_with("XF86");
+    !(function || media)
 }
 
 impl Grabs {
     pub fn set(
         &mut self,
         client: u64,
-        app: String,
+        app: &str,
         wanted: Vec<Wanted>,
         bindings: &[Binding],
-    ) -> Result<Value, String> {
-        if app.len() > MAX_ID || app.chars().any(char::is_control) {
-            return Err("grab: the app id is too long or has control characters".into());
+    ) -> Result<Vec<Grabbed>, String> {
+        if app.is_empty() || app.len() > MAX_ID || app.chars().any(char::is_control) {
+            return Err("grab: the app id is empty, too long or has control characters".into());
         }
         if wanted.len() > MAX_PER_APP {
             return Err(format!("grab: at most {MAX_PER_APP} shortcuts per app"));
         }
-        let others = self
-            .list
-            .iter()
-            .filter(|g| g.client == client && g.app != app)
-            .count();
-        if others + wanted.len() > MAX_PER_CLIENT {
-            return Err(format!(
-                "grab: at most {MAX_PER_CLIENT} shortcuts per client"
-            ));
+        self.ungrab(app);
+        let others = self.keys.len();
+        if others + wanted.len() > MAX_GRANTS {
+            return Err(format!("grab: at most {MAX_GRANTS} shortcuts in all"));
         }
-        self.list.retain(|g| !(g.client == client && g.app == app));
-        self.held
-            .retain(|(_, h)| !(h.client == client && h.app == app));
-        let mut out = Vec::new();
+        let shared: Rc<str> = Rc::from(app);
+        let mut out = Vec::with_capacity(wanted.len());
         for w in wanted {
-            let refused =
-                |why: String| json!({"id": w.id, "keys": w.keys, "bound": false, "reason": why});
-            if !valid_id(&w.id) {
-                out.push(refused(
-                    "the shortcut id is empty, too long or has control characters".into(),
-                ));
-                continue;
-            }
-            let chord = match Chord::parse(&w.keys) {
-                Ok(c) => c,
-                Err(e) => {
-                    out.push(refused(e));
-                    continue;
-                }
-            };
-            if bare_text(&chord) {
-                out.push(refused(
-                    "a key that types text needs Ctrl, Alt or Super".into(),
-                ));
-                continue;
-            }
-            let Some(combo) = KeyCombo::from_chord(&chord) else {
-                out.push(refused("this key is not on the keyboard layout".into()));
-                continue;
-            };
-            if let Some(b) = bindings.iter().find(|b| b.combo == combo) {
-                out.push(refused(format!("used by Rot: {}", describe(&b.text))));
-                continue;
-            }
-            if let Some(g) = self.list.iter().find(|g| g.combo == combo) {
-                out.push(refused(format!("used by {}", g.app)));
-                continue;
-            }
-            out.push(json!({"id": w.id, "keys": combo.shown(), "bound": true}));
-            self.list.push(Grab {
-                client,
-                app: app.clone(),
+            let (keys, refusal) = self.one(client, &shared, &w, bindings);
+            out.push(Grabbed {
                 id: w.id,
-                combo,
+                keys,
+                refusal,
             });
         }
-        Ok(Value::Array(out))
+        Ok(out)
+    }
+
+    fn one(
+        &mut self,
+        client: u64,
+        app: &Rc<str>,
+        w: &Wanted,
+        bindings: &[Binding],
+    ) -> (String, Option<Refusal>) {
+        let invalid = |why: &str| (w.keys.clone(), Some(Refusal::Invalid(why.to_string())));
+        if !valid_id(&w.id) {
+            return invalid("the shortcut id is empty, too long or has control characters");
+        }
+        let combo = match KeyCombo::from_str(&w.keys) {
+            Ok(c) => c,
+            Err(e) => return (w.keys.clone(), Some(Refusal::Invalid(e))),
+        };
+        let keys = combo.shown();
+        if needs_modifier(&combo) {
+            return (
+                keys,
+                Some(Refusal::Invalid(
+                    "only function and media keys work without Ctrl, Alt or Super".into(),
+                )),
+            );
+        }
+        if let Some(b) = bindings.iter().find(|b| b.combo == combo) {
+            return (keys, Some(Refusal::Compositor(b.about())));
+        }
+        if let Some(g) = self.keys.get(&combo) {
+            return (keys, Some(Refusal::App(g.app.to_string())));
+        }
+        self.keys.insert(
+            combo,
+            Grab {
+                client,
+                app: Rc::clone(app),
+                id: Rc::from(w.id.as_str()),
+            },
+        );
+        (keys, None)
     }
 
     pub fn ungrab(&mut self, app: &str) {
-        self.list.retain(|g| g.app != app);
-        self.held.retain(|(_, h)| h.app != app);
+        self.keys.retain(|_, g| &*g.app != app);
+        self.held.retain(|(_, h)| &*h.app != app);
     }
 
     pub fn drop_client(&mut self, client: u64) {
-        self.list.retain(|g| g.client != client);
+        self.keys.retain(|_, g| g.client != client);
         self.held.retain(|(_, h)| h.client != client);
     }
 
     pub fn press(&mut self, code: u32, mods: Mods, sym: Keysym) -> Option<Hit> {
-        let g = self
-            .list
-            .iter()
-            .find(|g| g.combo.mods == mods && g.combo.sym == sym)?;
+        let g = self.keys.get(&KeyCombo { mods, sym })?;
         let hit = Hit {
             client: g.client,
-            app: g.app.clone(),
-            id: g.id.clone(),
+            app: Rc::clone(&g.app),
+            id: Rc::clone(&g.id),
         };
         self.held.retain(|(c, _)| *c != code);
         self.held.push((code, hit.clone()));

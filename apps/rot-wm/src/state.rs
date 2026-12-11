@@ -549,9 +549,14 @@ impl Core {
     }
 
     pub fn shortcut(&mut self, hit: crate::grabs::Hit, pressed: bool) {
+        let data = rot_desktop::wm::Activation {
+            app: hit.app.to_string(),
+            id: hit.id.to_string(),
+            pressed,
+        };
         let msg = ipc::event(
             EventKind::Shortcut,
-            serde_json::json!({"app": hit.app, "id": hit.id, "pressed": pressed}),
+            serde_json::to_value(data).unwrap_or_default(),
         );
         let failed = self
             .ipc

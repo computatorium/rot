@@ -780,6 +780,12 @@ pub struct Binding {
     pub text: String,
 }
 
+impl Binding {
+    pub fn about(&self) -> String {
+        self.action.about(&self.text)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Validated {
     pub raw: Config,

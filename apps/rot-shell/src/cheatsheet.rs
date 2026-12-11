@@ -2,7 +2,7 @@ use rot_ui::{
     Align, Anchor, Container, Elide, Event, Extent, Id, KeyboardMode, Label, Layer, LayerSpec,
     Layout, LookOverride, Metrics, Space, SurfaceId, TextInput, TextRole, Tone, Ui,
 };
-use serde_json::Value;
+use rot_desktop::wm::BindingInfo;
 
 use crate::bar;
 use crate::overlay::{frame_root, spec};
@@ -11,47 +11,22 @@ const MAX_SHORTCUTS: usize = 2048;
 const MAX_TEXT: usize = 512;
 const HEIGHT: f32 = 0.7;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Shortcut {
-    keys: String,
-    about: String,
-    action: String,
-}
+pub type Shortcut = BindingInfo;
 
-impl Shortcut {
-    fn matches(&self, words: &[String]) -> bool {
-        let hay = format!("{} {} {}", self.keys, self.about, self.action).to_lowercase();
-        words.iter().all(|w| hay.contains(w.as_str()))
-    }
-}
-
-pub fn parse(v: &Value) -> Result<Vec<Shortcut>, String> {
-    let list = v.as_array().ok_or("rot-wm sent no binding list")?;
-    let text = |e: &Value, k: &str| {
-        e.get(k)
-            .and_then(Value::as_str)
-            .filter(|s| s.len() <= MAX_TEXT)
-            .map(str::to_string)
-    };
-    let mut out: Vec<Shortcut> = list
-        .iter()
-        .take(MAX_SHORTCUTS)
-        .filter_map(|e| {
-            Some(Shortcut {
-                keys: text(e, "keys")?,
-                about: text(e, "about")?,
-                action: text(e, "action")?,
-            })
-        })
-        .collect();
-    out.sort_by(|a, b| a.about.cmp(&b.about).then_with(|| a.keys.cmp(&b.keys)));
-    Ok(out)
+fn matches(s: &Shortcut, words: &[String]) -> bool {
+    let hay = format!("{} {} {}", s.keys, s.about, s.action).to_lowercase();
+    words.iter().all(|w| hay.contains(w.as_str()))
 }
 
 pub fn fetch() -> Result<Vec<Shortcut>, String> {
-    let v = rot_desktop::wm::request(serde_json::json!({"request": "bindings"}))
-        .map_err(|e| e.to_string())?;
-    parse(&v)
+    let mut out: Vec<Shortcut> = rot_desktop::wm::bindings()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .take(MAX_SHORTCUTS)
+        .filter(|b| b.keys.len() <= MAX_TEXT && b.about.len() <= MAX_TEXT && b.action.len() <= MAX_TEXT)
+        .collect();
+    out.sort_by(|a, b| a.about.cmp(&b.about).then_with(|| a.keys.cmp(&b.keys)));
+    Ok(out)
 }
 
 pub fn layer(m: &Metrics) -> LayerSpec {
@@ -139,7 +114,7 @@ fn fill(ui: &mut Ui, rows: Id<Container>, list: &[Shortcut], query: &str) {
     let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let keys_w = ui.theme().metrics.form_label_w;
     let mut any = false;
-    for s in list.iter().filter(|s| s.matches(&words)) {
+    for s in list.iter().filter(|s| matches(s, &words)) {
         any = true;
         let line = ui.add(
             rows,

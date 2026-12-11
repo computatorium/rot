@@ -70,7 +70,7 @@ pub fn mode(q: &str) -> Mode<'_> {
 }
 
 pub fn windows_now() -> Vec<Window> {
-    let Ok(v) = rot_desktop::wm::request(serde_json::json!({"request": "windows"})) else {
+    let Ok(v) = rot_desktop::wm::request(&rot_desktop::wm::Request::Windows {}) else {
         return Vec::new();
     };
     v.as_array()

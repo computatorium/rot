@@ -128,7 +128,7 @@ pub struct HeadCfg {
 }
 
 pub fn running() -> Result<Vec<HeadCfg>, wm::Error> {
-    let reply = wm::request(serde_json::json!({"request": "outputs"}))?;
+    let reply = wm::request(&wm::Request::Outputs {})?;
     let list = reply.as_array().map(Vec::as_slice).unwrap_or_default();
     Ok(list.iter().filter_map(head_from_ipc).collect())
 }

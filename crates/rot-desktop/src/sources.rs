@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use rot_core::schema::Source;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 const XKB_LIST: &str = "/usr/share/X11/xkb/rules/base.lst";
 const FIRST_PERSON: u32 = 1000;
@@ -152,7 +152,7 @@ fn accounts(file: &str, people: bool) -> Options {
 }
 
 fn outputs() -> Options {
-    let Ok(Value::Array(list)) = crate::wm::request(json!({"request": "outputs"})) else {
+    let Ok(Value::Array(list)) = crate::wm::request(&crate::wm::Request::Outputs {}) else {
         return Vec::new();
     };
     list.iter()

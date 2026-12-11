@@ -22,7 +22,7 @@ struct Logic {
 
 impl DialogLogic for Logic {
     fn build(&mut self, ui: &mut Ui, body: WidgetId, _primary: Option<Id<Button>>) {
-        let who = rot_core::shortcuts::app_label(&self.app).to_string();
+        let who = rot_core::shortcuts::app_label(&self.app);
         ui.add(
             body,
             Label::new(format!(
@@ -39,14 +39,30 @@ impl DialogLogic for Logic {
                 w.description.clone()
             };
             ui.add(row.label, Label::new(name), Layout::default());
+            let owner = rot_ui::Chord::parse(&w.keys)
+                .ok()
+                .and_then(|c| self.taken.owner_of(&c).map(str::to_string));
+            let keys = if owner.is_some() { "" } else { w.keys.as_str() };
             let k = ui.add(
                 row.control,
-                KeyCapture::new(w.keys.clone())
+                KeyCapture::new(keys)
                     .command(w.id.clone())
                     .registry(self.taken.clone()),
                 Layout::default().grow(1.0),
             );
             self.fields.push(k);
+            if let Some(o) = owner {
+                ui.add(
+                    body,
+                    Label::new(format!(
+                        "{} is already used by {o}. Choose another key.",
+                        w.keys
+                    ))
+                    .wrap(true)
+                    .tone(rot_ui::Tone::Warning),
+                    Layout::default(),
+                );
+            }
         }
         ui.add(
             body,
@@ -86,8 +102,8 @@ impl DialogLogic for Logic {
 
 pub fn spec(ask: &Consent) -> DialogSpec {
     let mut taken = Shortcuts::default();
-    for (keys, about) in &ask.taken {
-        let _ = taken.bind(about, keys, Scope::Global);
+    for t in &ask.taken {
+        let _ = taken.bind(&t.owner, &t.keys, Scope::Global);
     }
     let logic = Logic {
         app: ask.app.clone(),

@@ -48,7 +48,8 @@ pub fn locker(client: &Client) -> bool {
     client.get_data::<ClientState>().is_some_and(|s| s.locker)
 }
 
-const PROTECTED: [(&str, &str); 1] = [("/usr/bin/rot-secrets", "rot-secrets.service")];
+const PROTECTED: (&str, &str) = ("/usr/bin/rot-secrets", "rot-secrets.service");
+const PORTAL: (&str, &str) = ("/usr/bin/rot-file-chooser", "rot-file-chooser.service");
 const UNIT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub fn protected_surface(surface: &WlSurface) -> bool {
@@ -92,12 +93,20 @@ async fn unit_main_pid(pid: u32) -> Option<(String, u32)> {
 }
 
 pub fn is_protected_peer(stream: &UnixStream) -> bool {
+    is_unit_peer(stream, PROTECTED)
+}
+
+pub fn is_portal_peer(stream: &UnixStream) -> bool {
+    is_unit_peer(stream, PORTAL)
+}
+
+fn is_unit_peer(stream: &UnixStream, (path, unit): (&str, &str)) -> bool {
     let (Ok(peer), Ok(exe)) = (rot_sys::ipc::peer(stream), rot_sys::ipc::peer_exe(stream)) else {
         return false;
     };
-    let Some(&(_, unit)) = PROTECTED.iter().find(|(path, _)| exe == Path::new(path)) else {
+    if exe != Path::new(path) {
         return false;
-    };
+    }
     let lookup = async {
         futures_lite::future::or(unit_main_pid(peer.pid), async {
             async_io::Timer::after(UNIT_WAIT).await;
