@@ -14,11 +14,36 @@ use crate::view::{NOTES, OTP, PASSWORD, TITLE, trash_id};
 pub const DATA: &str = "FDO_SECRETS_DATA";
 pub const CONTENT_TYPE: &str = "FDO_SECRETS_CONTENT_TYPE";
 pub const TEXT: &str = "text/plain";
-pub const DEFAULT_LABEL: &str = "Login";
+pub const DEFAULT_FOLDER: &str = "Keyring";
+const UNNAMED: &str = "Login";
 pub const MAX_ATTRIBUTES: usize = 64;
 pub const MAX_TEXT_BYTES: usize = 4096;
 
 const HIDDEN: [&str; 6] = [TITLE, PASSWORD, NOTES, OTP, DATA, CONTENT_TYPE];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Root(Vec<String>);
+
+impl Root {
+    pub fn parse(folder: &str) -> Option<Root> {
+        let parts = paths::split(folder);
+        (!parts.is_empty()).then_some(Root(parts))
+    }
+
+    pub fn label(&self) -> &str {
+        self.0.last().map_or(DEFAULT_FOLDER, String::as_str)
+    }
+
+    fn parts(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl Default for Root {
+    fn default() -> Root {
+        Root(vec![DEFAULT_FOLDER.to_string()])
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -110,14 +135,8 @@ fn collection_of(group: &Group, label: String, default: bool) -> Collection {
     }
 }
 
-fn root_label(root: &[String]) -> String {
-    root.last()
-        .cloned()
-        .unwrap_or_else(|| DEFAULT_LABEL.to_string())
-}
-
-fn exposed_groups(db: &Database, root: &[String]) -> Option<(Uuid, Vec<Uuid>)> {
-    let top = paths::find_group(&db.root, root)?;
+fn exposed_groups(db: &Database, root: &Root) -> Option<(Uuid, Vec<Uuid>)> {
+    let top = paths::find_group(&db.root, root.parts())?;
     let trash = trash_id(db);
     let children = top
         .groups
@@ -128,7 +147,7 @@ fn exposed_groups(db: &Database, root: &[String]) -> Option<(Uuid, Vec<Uuid>)> {
     Some((top.uuid, children))
 }
 
-fn collection_group(db: &Database, root: &[String], id: Uuid) -> Result<Uuid> {
+fn collection_group(db: &Database, root: &Root, id: Uuid) -> Result<Uuid> {
     let (top, children) = exposed_groups(db, root).ok_or(VaultError::NoEntry)?;
     if id == top || children.contains(&id) {
         Ok(id)
@@ -137,7 +156,7 @@ fn collection_group(db: &Database, root: &[String], id: Uuid) -> Result<Uuid> {
     }
 }
 
-fn exposed_entry(db: &Database, root: &[String], id: Uuid) -> Result<Uuid> {
+fn exposed_entry(db: &Database, root: &Root, id: Uuid) -> Result<Uuid> {
     let (chain, _) = db.find_entry(id).ok_or(VaultError::NoEntry)?;
     let parent = chain.last().ok_or(VaultError::NoEntry)?;
     collection_group(db, root, parent.uuid)
@@ -188,7 +207,7 @@ fn set_attributes(entry: &mut Entry, attributes: BTreeMap<String, String>) {
 
 fn unique_name(parent: &Group, wanted: &str) -> String {
     let base = if wanted.trim().is_empty() {
-        DEFAULT_LABEL.to_string()
+        UNNAMED.to_string()
     } else {
         wanted.trim().to_string()
     };
@@ -202,12 +221,12 @@ fn unique_name(parent: &Group, wanted: &str) -> String {
 }
 
 impl Session {
-    pub fn fdo_collections(&self, root: &[String]) -> Vec<Collection> {
+    pub fn fdo_collections(&self, root: &Root) -> Vec<Collection> {
         let db = self.database();
-        let Some(top) = paths::find_group(&db.root, root) else {
+        let Some(top) = paths::find_group(&db.root, root.parts()) else {
             return vec![Collection {
                 id: None,
-                label: root_label(root),
+                label: root.label().to_string(),
                 default: true,
                 created: 0,
                 modified: 0,
@@ -215,7 +234,7 @@ impl Session {
             }];
         };
         let trash = trash_id(db);
-        let mut out = vec![collection_of(top, root_label(root), true)];
+        let mut out = vec![collection_of(top, root.label().to_string(), true)];
         out.extend(
             top.groups
                 .iter()
@@ -225,7 +244,7 @@ impl Session {
         out
     }
 
-    pub fn fdo_secret(&self, root: &[String], id: Uuid) -> Result<Payload> {
+    pub fn fdo_secret(&self, root: &Root, id: Uuid) -> Result<Payload> {
         let db = self.database();
         exposed_entry(db, root, id)?;
         let (_, entry) = db.find_entry(id).ok_or(VaultError::NoEntry)?;
@@ -255,7 +274,7 @@ impl Session {
 
     pub fn fdo_create_item(
         &mut self,
-        root: &[String],
+        root: &Root,
         collection: Option<Uuid>,
         new: NewItem,
         at: i64,
@@ -265,7 +284,7 @@ impl Session {
         let db = self.database_mut();
         let group = match collection {
             Some(id) => collection_group(db, root, id)?,
-            None => paths::ensure_group(&mut db.root, root, at)?,
+            None => paths::ensure_group(&mut db.root, root.parts(), at)?,
         };
         let existing = new
             .replace
@@ -299,7 +318,7 @@ impl Session {
 
     pub fn fdo_set_secret(
         &mut self,
-        root: &[String],
+        root: &Root,
         id: Uuid,
         payload: Payload,
         at: i64,
@@ -314,7 +333,7 @@ impl Session {
 
     pub fn fdo_set_label(
         &mut self,
-        root: &[String],
+        root: &Root,
         id: Uuid,
         label: String,
         at: i64,
@@ -330,7 +349,7 @@ impl Session {
 
     pub fn fdo_set_attributes(
         &mut self,
-        root: &[String],
+        root: &Root,
         id: Uuid,
         attributes: BTreeMap<String, String>,
         at: i64,
@@ -344,7 +363,7 @@ impl Session {
         Ok(())
     }
 
-    pub fn fdo_delete_item(&mut self, root: &[String], id: Uuid, at: i64) -> Result<()> {
+    pub fn fdo_delete_item(&mut self, root: &Root, id: Uuid, at: i64) -> Result<()> {
         let db = self.database_mut();
         exposed_entry(db, root, id)?;
         if db.recycle(id, at)? {
@@ -354,10 +373,10 @@ impl Session {
         }
     }
 
-    pub fn fdo_create_collection(&mut self, root: &[String], label: &str, at: i64) -> Result<Uuid> {
+    pub fn fdo_create_collection(&mut self, root: &Root, label: &str, at: i64) -> Result<Uuid> {
         check_text(label, "label")?;
         let db = self.database_mut();
-        let top = paths::ensure_group(&mut db.root, root, at)?;
+        let top = paths::ensure_group(&mut db.root, root.parts(), at)?;
         let parent = db.group_mut(top).ok_or(VaultError::NoEntry)?;
         let name = unique_name(parent, label);
         let group = Group::new(name, at)?;
@@ -366,7 +385,7 @@ impl Session {
         Ok(id)
     }
 
-    pub fn fdo_delete_collection(&mut self, root: &[String], id: Uuid, at: i64) -> Result<()> {
+    pub fn fdo_delete_collection(&mut self, root: &Root, id: Uuid, at: i64) -> Result<()> {
         let db = self.database_mut();
         let (top, _) = exposed_groups(db, root).ok_or(VaultError::NoEntry)?;
         if collection_group(db, root, id)? == top {
@@ -383,7 +402,7 @@ impl Session {
 
     pub fn fdo_set_collection_label(
         &mut self,
-        root: &[String],
+        root: &Root,
         id: Uuid,
         label: &str,
         at: i64,

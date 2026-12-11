@@ -12,6 +12,7 @@ use rot_ui::Waker;
 use crate::service::{Event, Fdo, Hub, Reply, browser};
 use rot_vault::agent::{Agent, SshEntry};
 use rot_vault::edit::{Applied, Edit, EntryDraft, VaultSettings};
+use rot_vault::fdo::Root;
 use rot_vault::genhistory;
 use rot_vault::health::{HealthOptions, HealthReport};
 use rot_vault::interchange::{self, Format, ImportReport};
@@ -172,7 +173,7 @@ pub enum Req {
     MergeConflicts,
     Resume,
     Fdo {
-        root: Vec<String>,
+        root: Root,
         call: Fdo,
         reply: async_channel::Sender<Reply>,
     },
@@ -302,7 +303,7 @@ impl Worker {
             .is_some_and(|(held, until)| *held == canonical && Instant::now() < *until)
     }
 
-    pub async fn fdo(&self, root: Vec<String>, call: Fdo) -> Reply {
+    pub async fn fdo(&self, root: Root, call: Fdo) -> Reply {
         let (reply, answer) = async_channel::bounded(1);
         if !self.send(Req::Fdo { root, call, reply }) {
             return Reply::Failed("the vault worker is not running".into());
@@ -451,7 +452,14 @@ fn browser_answer(state: &mut State, call: browser::Call) -> browser::Answer {
     }
 }
 
-fn fdo(state: &mut State, root: &[String], call: Fdo) -> Reply {
+fn fdo_failed(e: &VaultError) -> Reply {
+    match e {
+        VaultError::NoEntry | VaultError::NoGroup(_) => Reply::Missing(explain(e)),
+        other => Reply::Failed(explain(other)),
+    }
+}
+
+fn fdo(state: &mut State, root: &Root, call: Fdo) -> Reply {
     let Some(s) = state.session.as_mut() else {
         return Reply::Locked;
     };
@@ -459,18 +467,18 @@ fn fdo(state: &mut State, root: &[String], call: Fdo) -> Reply {
     let mutates = call.mutates();
     let done = |r: rot_vault::Result<()>| match r {
         Ok(()) => Reply::Done,
-        Err(e) => Reply::Failed(explain(&e)),
+        Err(e) => fdo_failed(&e),
     };
     let reply = match call {
         Fdo::Snapshot => Reply::Snapshot(s.fdo_collections(root)),
         Fdo::Secret(id) => match s.fdo_secret(root, id) {
             Ok(p) => Reply::Secret(p),
-            Err(e) => Reply::Failed(explain(&e)),
+            Err(e) => fdo_failed(&e),
         },
         Fdo::CreateItem { collection, item } => match s.fdo_create_item(root, collection, item, at)
         {
             Ok(id) => Reply::Created(id),
-            Err(e) => Reply::Failed(explain(&e)),
+            Err(e) => fdo_failed(&e),
         },
         Fdo::SetSecret(id, payload) => done(s.fdo_set_secret(root, id, payload, at)),
         Fdo::SetLabel(id, label) => done(s.fdo_set_label(root, id, label, at)),
@@ -478,13 +486,13 @@ fn fdo(state: &mut State, root: &[String], call: Fdo) -> Reply {
         Fdo::DeleteItem(id) => done(s.fdo_delete_item(root, id, at)),
         Fdo::CreateCollection(label) => match s.fdo_create_collection(root, &label, at) {
             Ok(id) => Reply::Created(id),
-            Err(e) => Reply::Failed(explain(&e)),
+            Err(e) => fdo_failed(&e),
         },
         Fdo::DeleteCollection(id) => done(s.fdo_delete_collection(root, id, at)),
         Fdo::RenameCollection(id, label) => done(s.fdo_set_collection_label(root, id, &label, at)),
     };
     if mutates
-        && !matches!(reply, Reply::Failed(_))
+        && !matches!(reply, Reply::Failed(_) | Reply::Missing(_))
         && let Err(e) = s.save()
     {
         return Reply::Failed(format!("The vault could not be saved. {}", explain(&e)));

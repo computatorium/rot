@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use rot_vault::Uuid;
-use rot_vault::fdo::{Collection, NewItem, Payload};
+use rot_vault::fdo::{Collection, NewItem, Payload, Root};
 
 pub const DIR: &str = "rot-secrets";
 
@@ -48,7 +48,7 @@ pub enum Event {
     Locked,
     Changed,
     Dismissed,
-    Root(Vec<String>),
+    Root(Root),
 }
 
 #[derive(Clone)]
@@ -95,6 +95,7 @@ pub enum Reply {
     Created(Uuid),
     Done,
     Locked,
+    Missing(String),
     Failed(String),
 }
 

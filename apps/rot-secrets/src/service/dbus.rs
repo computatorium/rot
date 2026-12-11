@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use futures_lite::{StreamExt, future};
 use rot_ui::Waker;
 use rot_vault::Uuid;
-use rot_vault::fdo::{self, Collection, Item, NewItem, Payload};
+use rot_vault::fdo::{self, Collection, Item, NewItem, Payload, Root};
 use rot_vault::paths::{id_hex, parse_id};
 use rot_vault::transport::{MAX_SECRET_BYTES, Transport};
 use serde::{Deserialize, Serialize};
@@ -90,7 +90,7 @@ struct State {
 struct Shared {
     worker: Worker,
     asker: Mutex<Waker>,
-    root: Mutex<Vec<String>>,
+    root: Mutex<Root>,
     unlock_on_search: bool,
     state: Mutex<State>,
     refreshing: async_lock::Mutex<()>,
@@ -123,13 +123,10 @@ fn matches(item: &Item, wanted: &HashMap<String, String>) -> bool {
         .all(|(k, v)| item.attributes.get(k).is_some_and(|have| have == v))
 }
 
-fn locked_view(root: &[String]) -> Vec<Collection> {
+fn locked_view(root: &Root) -> Vec<Collection> {
     vec![Collection {
         id: None,
-        label: root
-            .last()
-            .cloned()
-            .unwrap_or_else(|| fdo::DEFAULT_LABEL.to_string()),
+        label: root.label().to_string(),
         default: true,
         created: 0,
         modified: 0,
@@ -189,8 +186,11 @@ impl Shared {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn root(&self) -> Vec<String> {
-        self.root.lock().map(|r| r.clone()).unwrap_or_default()
+    fn root(&self) -> Root {
+        self.root
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn ask_unlock(&self) {
@@ -202,7 +202,8 @@ impl Shared {
     async fn call(&self, call: Fdo) -> Result<Reply> {
         match self.worker.fdo(self.root(), call).await {
             Reply::Locked => Err(SecretError::IsLocked("the vault is locked".into())),
-            Reply::Failed(e) => Err(SecretError::NotSupported(e)),
+            Reply::Missing(e) => Err(SecretError::NoSuchObject(e)),
+            Reply::Failed(e) => Err(SecretError::ZBus(zbus::Error::Failure(e))),
             other => Ok(other),
         }
     }
@@ -641,6 +642,7 @@ impl CollectionIface {
         {
             Reply::Done => Ok(()),
             Reply::Locked => Err(zbus::fdo::Error::AccessDenied("the vault is locked".into())),
+            Reply::Missing(e) => Err(zbus::fdo::Error::UnknownObject(e)),
             Reply::Failed(e) => Err(zbus::fdo::Error::Failed(e)),
             _ => Ok(()),
         }
@@ -684,6 +686,7 @@ impl ItemIface {
     async fn change(&self, call: Fdo) -> zbus::fdo::Result<()> {
         match self.shared.worker.fdo(self.shared.root(), call).await {
             Reply::Locked => Err(zbus::fdo::Error::AccessDenied("the vault is locked".into())),
+            Reply::Missing(e) => Err(zbus::fdo::Error::UnknownObject(e)),
             Reply::Failed(e) => Err(zbus::fdo::Error::Failed(e)),
             _ => Ok(()),
         }
@@ -1143,9 +1146,10 @@ async fn follow(
             Event::Changed => refresh(&conn, &shared).await,
             Event::Dismissed => complete(&conn, &shared, Completion::Dismissed).await,
             Event::Root(root) => {
-                if let Ok(mut r) = shared.root.lock() {
-                    *r = root;
-                }
+                *shared
+                    .root
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = root;
                 refresh(&conn, &shared).await;
             }
         }
@@ -1181,7 +1185,7 @@ async fn serve(
 }
 
 pub struct Options {
-    pub root: Vec<String>,
+    pub root: Root,
     pub unlock_on_search: bool,
 }
 

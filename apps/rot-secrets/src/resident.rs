@@ -13,6 +13,8 @@ use rot_ui::{
 };
 use serde::{Deserialize, Serialize};
 
+use rot_vault::fdo::Root;
+
 use crate::app::Secrets;
 use crate::config::Config;
 use crate::service::approve::{self, Approver};
@@ -173,8 +175,14 @@ impl Resident {
         }
     }
 
-    fn root(&self) -> Vec<String> {
-        rot_vault::paths::split(&self.config.service.folder)
+    fn root(&self) -> Root {
+        Root::parse(&self.config.service.folder).unwrap_or_else(|| {
+            eprintln!(
+                "rot-secrets: service.folder is empty; apps are served the {} folder, never the whole vault",
+                rot_vault::fdo::DEFAULT_FOLDER
+            );
+            Root::default()
+        })
     }
 
     fn app(&mut self, host: &mut Host<'_>, act: impl FnOnce(&mut Secrets, &mut Ui)) {
