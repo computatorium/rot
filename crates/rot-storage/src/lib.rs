@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod alongside;
 pub mod discover;
 pub mod execute;

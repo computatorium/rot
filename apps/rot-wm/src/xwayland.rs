@@ -190,12 +190,7 @@ fn listen_for_clients(rot: &mut Rot) {
         let src = Generic::new(fd, Interest::READ, Mode::Level);
         let res = rot.c.handle.insert_source(src, |_, fd, rot| {
             if rot.c.xwayland_failed >= MAX_FAILED_STARTS || !rot.c.config.raw.xwayland.enable {
-                #[expect(
-                    unsafe_code,
-                    reason = "calloop hands out its source mutably only through unsafe get_mut"
-                )]
-                let fd = unsafe { fd.get_mut() };
-                while smithay::reexports::rustix::net::accept(&*fd).is_ok() {}
+                while smithay::reexports::rustix::net::accept(&**fd).is_ok() {}
                 return Ok(PostAction::Continue);
             }
             rot.c.handle.insert_idle(spawn);

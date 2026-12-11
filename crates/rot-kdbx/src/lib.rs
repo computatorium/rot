@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 mod blocks;
 mod cipher;
 mod crypto;

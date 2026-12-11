@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod floating;
 pub mod geom;
 pub mod layout;

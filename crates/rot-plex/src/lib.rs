@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod cache;
 pub mod client;
 pub mod discovery;

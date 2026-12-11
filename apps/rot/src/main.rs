@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 mod audio;
 mod backup;
 mod bluetooth;

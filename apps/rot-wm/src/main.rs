@@ -140,7 +140,7 @@ fn run(paths: Paths) -> Result<()> {
     });
 
     let mut event_loop: EventLoop<'static, Rot> = EventLoop::try_new().context("event loop")?;
-    let display: Display<Rot> = Display::new().context("wayland display")?;
+    let mut display: Display<Rot> = Display::new().context("wayland display")?;
     let dh = display.handle();
 
     let (backend, notifier) = backend::udev::create().context("DRM backend")?;
@@ -175,17 +175,17 @@ fn run(paths: Paths) -> Result<()> {
             }
         })
         .map_err(|e| anyhow!("{e}"))?;
+    let display_fd = display
+        .backend()
+        .poll_fd()
+        .try_clone_to_owned()
+        .context("wayland display descriptor")?;
     event_loop
         .handle()
         .insert_source(
-            Generic::new(display, Interest::READ, Mode::Level),
-            |_, display, rot| {
-                #[expect(
-                    unsafe_code,
-                    reason = "calloop requires an unsafe borrow of the Wayland display source"
-                )]
-                let dispatched = unsafe { display.get_mut().dispatch_clients(rot) };
-                if let Err(e) = dispatched {
+            Generic::new(display_fd, Interest::READ, Mode::Level),
+            move |_, _, rot| {
+                if let Err(e) = display.dispatch_clients(rot) {
                     warn!(error = %e, "dispatching clients");
                 }
                 Ok(PostAction::Continue)
