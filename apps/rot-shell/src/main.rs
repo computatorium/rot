@@ -163,13 +163,15 @@ fn send(req: serde_json::Value) -> ExitCode {
 
 fn run() -> ExitCode {
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
-    let read = match rot_ui::standard::Config::<config::Config>::start(config::SCHEMA, &[]) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("rot-shell: {e:#}");
-            return ExitCode::from(2);
-        }
-    };
+    let read =
+        match rot_ui::standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)
+        {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("rot-shell: {e:#}");
+                return ExitCode::from(2);
+            }
+        };
     match app::run(read) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

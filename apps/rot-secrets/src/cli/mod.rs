@@ -153,7 +153,7 @@ pub struct Ctx {
 impl Ctx {
     fn new(global: Global) -> Result<Ctx> {
         let schema = Schema::parse(config::SCHEMA).map_err(anyhow::Error::from)?;
-        let loaded = rot_core::config::load_component::<Config>(&schema, &[]);
+        let loaded = rot_core::config::load_component::<Config>(&schema, config::MIGRATIONS);
         for problem in &loaded.problems {
             eprintln!("rot-secrets: configuration: {problem}");
         }

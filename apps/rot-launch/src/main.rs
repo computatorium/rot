@@ -558,7 +558,7 @@ fn assemble(
 fn run(args: Args) -> Result<i32> {
     let t0 = Instant::now();
 
-    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)?;
     if let Some(focus) = args.preferences.clone() {
         rot_ui::check_display()?;
         rot_ui::run(read, |ui, _, component| {

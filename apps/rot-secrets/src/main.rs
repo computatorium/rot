@@ -100,7 +100,7 @@ fn main() -> ExitCode {
 }
 
 fn run(first: Option<Show>) -> Result<()> {
-    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)?;
     rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     rot_ui::check_display()?;
     let tokens = rot_ui::theme::load_tokens_or_builtin();

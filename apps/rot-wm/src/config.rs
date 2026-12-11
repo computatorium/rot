@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use rot_core::config::component_from_layers;
+use rot_core::config::{Migrations, component_from_layers};
 use rot_core::schema::Schema;
 use rot_layout::{
     LayoutMode, LayoutParams, Pattern, Position, Rule, RuleActions, RuleMatch, Tags, WindowKind,
@@ -11,6 +11,194 @@ use serde::Deserialize;
 use crate::action::{Action, KeyCombo, LayoutName};
 
 pub const SCHEMA: &str = include_str!("../data/wm.schema.toml");
+
+pub const MIGRATIONS: Migrations<'static> = &[
+    migrate_dpms_timeout,
+    migrate_layouts,
+    migrate_rule_tags,
+    migrate_swipe_fingers,
+    migrate_pointer,
+    migrate_capture,
+];
+
+const DEFAULT_TAGS: usize = 9;
+
+const CAPTURE_CLIENT: &str = "/usr/bin/rot-capture";
+const RETIRED_CAPTURE_CLIENT: &str = "/usr/bin/grim";
+
+fn migrate_capture(t: &mut toml::Table) {
+    use toml::Value;
+    t.remove("screenshot");
+    if let Some(Value::Table(privacy)) = t.get_mut("privacy")
+        && let Some(Value::Array(clients)) = privacy.get_mut("trusted_clients")
+    {
+        clients.retain(|c| c.as_str() != Some(RETIRED_CAPTURE_CLIENT));
+        if !clients.iter().any(|c| c.as_str() == Some(CAPTURE_CLIENT)) {
+            clients.push(Value::String(CAPTURE_CLIENT.to_string()));
+        }
+    }
+    let Some(Value::Table(bindings)) = t.get_mut("bindings") else {
+        return;
+    };
+    for (_, v) in bindings.iter_mut() {
+        let Value::String(action) = v else {
+            continue;
+        };
+        let renamed = match action.split_whitespace().collect::<Vec<_>>().as_slice() {
+            ["screenshot", "area"] => "capture region",
+            ["screenshot", "window"] => "capture window",
+            ["screenshot", "output"] => "capture output",
+            _ => continue,
+        };
+        *v = Value::String(renamed.to_string());
+    }
+}
+
+fn migrate_pointer(t: &mut toml::Table) {
+    use toml::Value;
+    let Some(Value::Table(input)) = t.get_mut("input") else {
+        return;
+    };
+    let Some(Value::Table(old)) = input.remove("pointer") else {
+        return;
+    };
+    for (device, keys) in [
+        (
+            "mouse",
+            &[
+                "natural_scroll",
+                "accel_profile",
+                "accel_speed",
+                "left_handed",
+            ][..],
+        ),
+        (
+            "touchpad",
+            &[
+                "natural_scroll",
+                "tap",
+                "accel_profile",
+                "accel_speed",
+                "left_handed",
+            ][..],
+        ),
+    ] {
+        let entry = input
+            .entry(device)
+            .or_insert_with(|| Value::Table(toml::Table::new()));
+        let Value::Table(table) = entry else {
+            continue;
+        };
+        for key in keys {
+            if let Some(v) = old.get(*key) {
+                table.entry(*key).or_insert_with(|| v.clone());
+            }
+        }
+    }
+}
+
+fn migrate_swipe_fingers(t: &mut toml::Table) {
+    use toml::Value;
+    let fingers = t
+        .get_mut("input")
+        .and_then(|i| i.get_mut("gestures"))
+        .and_then(Value::as_table_mut)
+        .and_then(|g| g.get_mut("tag_swipe_fingers"));
+    if let Some(v) = fingers
+        && let Value::Integer(n) = *v
+    {
+        *v = Value::String(n.to_string());
+    }
+}
+
+fn migrate_rule_tags(t: &mut toml::Table) {
+    use toml::Value;
+    let names: Vec<String> = match t
+        .get("general")
+        .and_then(|g| g.get("tags"))
+        .and_then(Value::as_array)
+    {
+        Some(a) => a
+            .iter()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect(),
+        None => (1..=DEFAULT_TAGS).map(|n| n.to_string()).collect(),
+    };
+    let Some(Value::Array(rules)) = t.get_mut("rule") else {
+        return;
+    };
+    for rule in rules.iter_mut().filter_map(Value::as_table_mut) {
+        let Some(Value::Integer(bits)) = rule.get("tags") else {
+            continue;
+        };
+        let bits = *bits;
+        let picked = names
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i < 32 && (bits >> i) & 1 == 1)
+            .map(|(_, n)| Value::String(n.clone()))
+            .collect();
+        rule.insert("tags".into(), Value::Array(picked));
+    }
+}
+
+fn migrate_layouts(t: &mut toml::Table) {
+    use toml::Value;
+    let Some(Value::Table(input)) = t.get_mut("input") else {
+        return;
+    };
+    let Some(Value::Table(kb)) = input.get_mut("keyboard") else {
+        return;
+    };
+    let text = |v: Option<Value>| match v {
+        Some(Value::String(s)) => s,
+        _ => String::new(),
+    };
+    let layout = kb.remove("layout");
+    let variant = text(kb.remove("variant"));
+    let Some(Value::String(layout)) = layout else {
+        return;
+    };
+    if kb.contains_key("layouts") {
+        return;
+    }
+    let mut variants = variant.split(',');
+    let rows: Vec<Value> = layout
+        .split(',')
+        .map(|l| {
+            let mut row = toml::Table::new();
+            row.insert("layout".into(), Value::String(l.trim().to_string()));
+            row.insert(
+                "variant".into(),
+                Value::String(variants.next().unwrap_or_default().trim().to_string()),
+            );
+            Value::Table(row)
+        })
+        .collect();
+    kb.insert("layouts".into(), Value::Array(rows));
+}
+
+fn migrate_dpms_timeout(t: &mut toml::Table) {
+    use toml::Value;
+    let Some(Value::Table(g)) = t.get_mut("general") else {
+        return;
+    };
+    let Some(old) = g.remove("dpms_timeout") else {
+        return;
+    };
+    let secs = old.as_integer();
+    let idle = t
+        .entry("idle")
+        .or_insert_with(|| Value::Table(toml::Table::new()));
+    let Value::Table(idle) = idle else { return };
+    idle.entry("dpms_after").or_insert(old);
+    if let Some(n) = secs
+        && (1..600).contains(&n)
+    {
+        idle.entry("lock_after").or_insert(Value::Integer(n));
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -839,7 +1027,8 @@ pub fn defaults_text() -> anyhow::Result<String> {
 }
 
 pub fn from_layers(layers: &[(Option<&Path>, &str)]) -> Result<Validated, Vec<String>> {
-    let loaded: rot_core::config::Loaded<Config> = component_from_layers(&schema()?, &[], layers);
+    let loaded: rot_core::config::Loaded<Config> =
+        component_from_layers(&schema()?, MIGRATIONS, layers);
     if !loaded.problems.is_empty() {
         return Err(loaded.problems.iter().map(ToString::to_string).collect());
     }

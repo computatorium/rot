@@ -59,7 +59,7 @@ fn main() {
 }
 
 fn run(start: Option<std::ffi::OsString>, preferences: Option<Option<String>>) -> Result<()> {
-    let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
+    let read = standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)?;
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
