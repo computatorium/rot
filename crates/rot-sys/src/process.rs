@@ -502,9 +502,6 @@ impl Cmd {
             .with_context(|| format!("could not start {}", self.program.display()))?;
         let pgid = child.id() as i32;
         let stdin = child.stdin.take();
-        if let Some(s) = &stdin {
-            poll::set_nonblocking(s.as_fd()).context("making the program's input non-blocking")?;
-        }
         let stderr = child.stderr.take().map(|e| {
             thread::spawn(move || {
                 let mut buf = Vec::new();
@@ -514,12 +511,16 @@ impl Cmd {
                 buf
             })
         });
-        Ok(Feed {
+        let feed = Feed {
             stdin,
             child: Some(child),
             stderr,
             pgid,
-        })
+        };
+        if let Some(s) = &feed.stdin {
+            poll::set_nonblocking(s.as_fd()).context("making the program's input non-blocking")?;
+        }
+        Ok(feed)
     }
 
     pub fn spawn_lines(&self, cancel: &CancelToken) -> Result<Lines> {
@@ -822,7 +823,9 @@ impl Drop for Feed {
     fn drop(&mut self) {
         drop(self.stdin.take());
         if let Some(mut child) = self.child.take() {
-            unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
+            if matches!(child.try_wait(), Ok(None)) {
+                unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
+            }
             let _ = child.wait();
         }
     }

@@ -13,6 +13,7 @@ use crate::Format;
 const CHROMA: &CStr = c"chroma";
 const FULL_CHROMA: &CStr = c"444";
 const LOSSLESS: u8 = 100;
+const AOM: &CStr = c"aom";
 
 struct Owned<T>(*mut T, unsafe extern "C" fn(*mut T));
 
@@ -56,7 +57,9 @@ unsafe extern "C" fn collect(
     out: *mut c_void,
 ) -> lh::heif_error {
     let out = unsafe { &mut *out.cast::<Vec<u8>>() };
-    out.extend_from_slice(unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) });
+    if size > 0 && !data.is_null() {
+        out.extend_from_slice(unsafe { std::slice::from_raw_parts(data.cast::<u8>(), size) });
+    }
     lh::heif_error {
         code: lh::heif_error_code_heif_error_Ok,
         subcode: lh::heif_suberror_code_heif_suberror_Unspecified,
@@ -65,6 +68,7 @@ unsafe extern "C" fn collect(
 }
 
 pub(crate) fn encode(format: Format, rgba: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>> {
+    let _lib = libheif_rs::LibHeif::new();
     let (wi, hi) = (c_int::try_from(w)?, c_int::try_from(h)?);
     if w == 0 || h == 0 || rgba.len() != w as usize * h as usize * 4 {
         bail!("pixel data does not match {w}x{h}");
@@ -138,11 +142,17 @@ pub(crate) fn encode(format: Format, rgba: &[u8], w: u32, h: u32, quality: u8) -
         lh::heif_context_free,
         "context",
     )?;
+    let mut aom: *const lh::heif_encoder_descriptor = std::ptr::null();
+    if format == Format::Avif {
+        unsafe { lh::heif_get_encoder_descriptors(compression, AOM.as_ptr(), &mut aom, 1) };
+    }
     let mut raw = std::ptr::null_mut();
-    check(
-        unsafe { lh::heif_context_get_encoder_for_format(ctx.0, compression, &mut raw) },
-        &format!("no {ext} encoder in libheif"),
-    )?;
+    let got = if aom.is_null() {
+        unsafe { lh::heif_context_get_encoder_for_format(ctx.0, compression, &mut raw) }
+    } else {
+        unsafe { lh::heif_context_get_encoder(ctx.0, aom, &mut raw) }
+    };
+    check(got, &format!("no {ext} encoder in libheif"))?;
     let enc = Owned::new(raw, lh::heif_encoder_release, "encoder")?;
     if quality >= LOSSLESS {
         check(
