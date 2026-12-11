@@ -139,6 +139,12 @@ fn write(env: &Env, records: Vec<Value>) -> Result<()> {
     Ok(())
 }
 
+pub fn lock() -> Result<()> {
+    rot_desktop::wm::action("lock")
+        .map(|_| ())
+        .map_err(|e| anyhow!("{e}; start a rot-wm session first"))
+}
+
 pub fn run(json: bool, cmd: DisplayCmd) -> Result<()> {
     match cmd {
         DisplayCmd::List => {

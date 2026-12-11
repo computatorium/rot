@@ -19,7 +19,7 @@ pub enum BatteryCmd {
 pub enum FingerprintCmd {
     #[command(
         about = "Unlock the lock screen with a fingerprint",
-        long_about = "Let the lock screen (swaylock) accept an enrolled finger after you press Enter on an empty password. Needs fprintd and administrator authorization. Enroll fingers with `fprintd-enroll`.",
+        long_about = "Let the lock screen (rot-lock) unlock with an enrolled finger: touch the reader without typing anything, while the password field stays ready. After three unrecognised touches only the password unlocks. The setting is machine-wide (lock.fingerprint in /etc/rot/lock.toml). Needs fprintd and administrator authorization. Enroll fingers with `fprintd-enroll`.",
         after_help = "Examples:\n  rot fingerprint lock on\n  rot fingerprint lock"
     )]
     Lock {

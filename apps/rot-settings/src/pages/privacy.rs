@@ -93,9 +93,9 @@ fn fingerprint() -> Vec<Item> {
             },
         )
         .describe(if on {
-            "The lock screen takes your password first. Press Enter on an empty password, then touch the reader. The sign-in screen never uses it. Asks for your password (polkit)."
+            "Touch the reader on the lock screen to unlock without typing; the password field stays ready. After three unrecognised touches only the password unlocks. The sign-in screen never uses it. Applies to every user. Asks for your password (polkit)."
         } else {
-            "Let the lock screen accept an enrolled finger: press Enter on an empty password, then touch the reader. Passwords still work first, and the sign-in screen never uses the fingerprint. Asks for your password (polkit)."
+            "Let an enrolled finger unlock the lock screen without typing; the password field stays ready. The sign-in screen never uses the fingerprint. Applies to every user. Asks for your password (polkit)."
         })
         .keywords(["biometric", "fprintd", "lock"]),
     ]
