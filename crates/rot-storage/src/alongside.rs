@@ -8,7 +8,7 @@ use crate::units::{GIB, MIB, align_down, align_sectors, align_up};
 use rot_core::fmt;
 
 pub const MIN_ROOT: u64 = 16 * GIB;
-pub const RECOMMENDED_ROOT: u64 = 40 * GIB;
+pub const RECOMMENDED_ROOT: u64 = 32 * GIB;
 
 pub const BOOT_SIZE: u64 = GIB;
 pub const MIN_TOTAL: u64 = BOOT_SIZE + MIN_ROOT;

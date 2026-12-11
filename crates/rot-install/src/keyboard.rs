@@ -36,11 +36,11 @@ impl Active {
         };
         if self.console == chosen || (self.console.is_empty() && chosen == "us") {
             format!(
-                "Keyboard layout while typing: {typing}. The new system asks for its passphrase at start-up with the same layout ({chosen})."
+                "Keyboard layout while typing: {typing}. The new system uses the same layout ({chosen})."
             )
         } else {
             format!(
-                "Keyboard layout while typing: {typing}, but the new system uses {chosen} at start-up. Go back to Language and keyboard and choose it again, or use only characters that are on the same keys in both layouts."
+                "Keyboard layout while typing: {typing}, but the new system uses {chosen}. Go back to Language and keyboard and choose it again, or use only characters that are on the same keys in both layouts."
             )
         }
     }

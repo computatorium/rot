@@ -1094,10 +1094,11 @@ def cmd_iso_vm(args: argparse.Namespace) -> None:
             src = vm.path("src.tar")
             run(["git", "-C", ROOT, "archive", "--format=tar", "--prefix=rot/", "-o", src, "HEAD"])
             vm.copy_in([src, rot, *pkgs])
+            tools = ["archiso", "librsvg", *runtime_depends(pkgs, "rot-cli")]
             script = " && ".join([
                 "set -e",
                 "sudo pacman -Sy --noconfirm --needed archlinux-keyring",
-                "sudo pacman -Su --noconfirm --needed archiso librsvg",
+                "sudo pacman -Su --noconfirm --needed -- " + " ".join(shlex_quote(t) for t in tools),
                 "rm -rf ~/rot && tar -xf /tmp/src.tar -C ~",
                 "mkdir -p ~/rot/target/pkg/rot ~/rot/target/release",
                 "mv /tmp/*.pkg.tar.zst ~/rot/target/pkg/rot/",
@@ -1231,6 +1232,7 @@ def packaging_problems(pkgbuild: str, catalog: dict[str, Any], ui_apps: set[str]
     return problems
 
 CODEC_LIBS = {"libheif.so", "liblcms2.so"}
+CODEC_REQUIRED = {"libheif.so"}
 
 def codec_users() -> set[str]:
     meta = json.loads(run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=ROOT, capture=True))
@@ -1258,9 +1260,11 @@ def codec_link_problems(pkgbuild: str) -> list[str]:
         deps = re.search(r"^\s*depends=\((.*?)\)", body.group(1), re.M | re.S)
         have = {d for word in (deps.group(1).split() if deps else [])
                 for d in (ui_depends if word == '"${_ui_depends[@]}"' else [word])}
-        wanted = CODEC_LIBS if name.group(1) in users else set()
+        user = name.group(1) in users
+        wanted = CODEC_REQUIRED if user else set()
+        allowed = CODEC_LIBS if user else set()
         problems += [f"package_{pkg}() links {lib} through rot-codec but does not depend on it" for lib in sorted(wanted - have)]
-        problems += [f"package_{pkg}() depends on {lib} but its binary does not link it" for lib in sorted(CODEC_LIBS & have - wanted)]
+        problems += [f"package_{pkg}() depends on {lib} but its binary does not link it" for lib in sorted(CODEC_LIBS & have - allowed)]
     return problems
 
 def cmd_vendor(args: argparse.Namespace) -> None:
@@ -1284,10 +1288,19 @@ def sync_provides(sync_dir: Path) -> set[str]:
             provided |= set(fields.get("PROVIDES", []))
     return provided
 
-def soname_depends(package: Path) -> list[str]:
+def pkginfo(package: Path, key: str) -> list[str]:
     info = run(["bsdtar", "-xOqf", package, ".PKGINFO"], capture=True)
-    return [line.split(" = ", 1)[1] for line in info.splitlines()
-            if line.startswith("depend = ") and re.search(r"\.so=", line)]
+    return [line.split(" = ", 1)[1] for line in info.splitlines() if line.startswith(f"{key} = ")]
+
+def soname_depends(package: Path) -> list[str]:
+    return [d for d in pkginfo(package, "depend") if re.search(r"\.so=", d)]
+
+def runtime_depends(pkgs: list[Path], name: str) -> list[str]:
+    found = [p for p in pkgs if pkginfo(p, "pkgname") == [name]]
+    if len(found) != 1:
+        die(f"expected one {name} package in target/pkg, found {len(found)}")
+    return sorted({dep_name(d) for p in found for d in pkginfo(p, "depend")
+                   if not dep_name(d).startswith("rot-")})
 
 def cmd_rebuild_check(args: argparse.Namespace) -> None:
     pkgs = sorted(pkg_root(args.arch).glob("*/*.pkg.tar.zst"))

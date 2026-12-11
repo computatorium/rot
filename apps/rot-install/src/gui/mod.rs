@@ -463,7 +463,7 @@ impl Installer {
             Screen::Packages => self.w.packages.profile.id(),
             Screen::Review => {
                 self.enter_review(ui);
-                self.w.review.confirm.id()
+                self.w.back.id()
             }
             Screen::Progress => self.w.next.id(),
         };
@@ -787,6 +787,7 @@ impl Installer {
         ui.set_hidden(more.toggle, true);
         self.apply_details(ui, more);
         ui.update(confirm, |t| t.set_value(""));
+        ui.set_hidden(confirm, true);
         ui.set_disabled(self.w.next, true);
         let mut cfg = self.cfg.clone();
         cfg.storage = self.choice.clone();
@@ -812,8 +813,8 @@ impl Installer {
             return;
         }
         let w = &self.w.review;
-        let (status, digest, prompt, summary, more) =
-            (w.status, w.digest, w.prompt, w.summary, w.more);
+        let (status, digest, prompt, summary, more, confirm) =
+            (w.status, w.digest, w.prompt, w.summary, w.more, w.confirm);
         match r {
             Ok(b) => {
                 let (p, lines) = *b;
@@ -855,6 +856,8 @@ impl Installer {
                 self.set_text(ui, wl, warnings.join("\n"));
                 self.set_text(ui, more.detail, lines.join("\n"));
                 ui.set_hidden(more.toggle, false);
+                ui.set_hidden(confirm, false);
+                ui.set_focus(Some(confirm.id()));
                 self.prepared = Some(p);
             }
             Err(e) => {

@@ -121,10 +121,10 @@ fn report(s: &LoginState) -> Report {
 
 pub fn run(json: bool, cmd: LoginCmd) -> Result<()> {
     let dirs: Vec<PathBuf> = session_dirs();
-    let state = login::read_state(Path::new(CONFIG), &dirs).map_err(|e| anyhow!(e))?;
+    let read = || login::read_state(Path::new(CONFIG), &dirs).map_err(|e| anyhow!(e));
     let done = |c: Change| login::set(&c).map_err(|e| anyhow!(e));
     match cmd {
-        LoginCmd::Status => emit(json, &report(&state), |r| {
+        LoginCmd::Status => emit(json, &report(&read()?), |r| {
             print!(
                 "{}",
                 fmt::kv(&[
@@ -143,7 +143,7 @@ pub fn run(json: bool, cmd: LoginCmd) -> Result<()> {
             crate::ui::print_table(&t);
         }),
         LoginCmd::Greeter { kind: None } => {
-            emit(json, &kind_name(state.greeter.kind), |k| println!("{k}"))
+            emit(json, &kind_name(read()?.greeter.kind), |k| println!("{k}"))
         }
         LoginCmd::Greeter { kind: Some(k) } => {
             let kind = Kind::ALL
@@ -152,11 +152,11 @@ pub fn run(json: bool, cmd: LoginCmd) -> Result<()> {
                 .ok_or_else(|| anyhow!("use rot or tuigreet"))?;
             done(Change::Kind(kind))
         }
-        LoginCmd::Session { session: None } => emit(json, &state.greeter.cmd, |c| {
+        LoginCmd::Session { session: None } => emit(json, &read()?.greeter.cmd, |c| {
             println!("{}", c.clone().unwrap_or_default())
         }),
         LoginCmd::Session { session: Some(s) } => {
-            let command = state
+            let command = read()?
                 .sessions
                 .iter()
                 .find(|x| x.name == s)
@@ -167,7 +167,7 @@ pub fn run(json: bool, cmd: LoginCmd) -> Result<()> {
             let Some(flag) = flag_of(&name) else {
                 usage!("no option {name:?}");
             };
-            let on = state.greeter.get(flag);
+            let on = read()?.greeter.get(flag);
             emit(json, &on, |on| {
                 println!("{}", if *on { "on" } else { "off" })
             })

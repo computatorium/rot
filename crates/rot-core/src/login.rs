@@ -50,7 +50,11 @@ pub fn read_state(path: &Path, dirs: &[PathBuf]) -> Result<LoginState, String> {
 
 pub fn apply(text: &str, change: &Change) -> Result<String, String> {
     let t: Table = toml::from_str(text).map_err(|e| format!("{CONFIG}: {}", e.message()))?;
-    let mut g = Greeter::parse(command_of(&t).ok_or("no default_session command")?)?;
+    let current = Greeter::parse(command_of(&t).ok_or("no default_session command")?);
+    let mut g = match (change, current) {
+        (Change::Kind(kind), Err(_)) => Greeter::default().into_kind(*kind),
+        (_, current) => current?,
+    };
     match change {
         Change::Flag(flag, on) => g.set(*flag, *on),
         Change::Kind(kind) => g = g.into_kind(*kind),

@@ -138,18 +138,6 @@ pub fn grub_chainload(loaders: &[Loader], esp_uuid: &str) -> String {
     s
 }
 
-pub fn with_cache_dir(conf: &str, dir: &str) -> String {
-    let mut out = String::new();
-    for line in conf.lines() {
-        out.push_str(line);
-        out.push('\n');
-        if line.trim() == "[options]" {
-            out.push_str(&format!("CacheDir = {dir}/\n"));
-        }
-    }
-    out
-}
-
 pub fn grub_cmdline(cmdline: &str) -> String {
     cmdline
         .split_whitespace()
