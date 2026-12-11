@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use rot_ui::{Event, Message, ProgressState, Ui, Waker};
 
@@ -10,19 +11,21 @@ use crate::msg::{
 };
 use crate::view::base_ranks;
 
+const USER_SAVE_DELAY: Duration = Duration::from_secs(3);
+
 impl Music {
     pub(super) fn start_library(&mut self, ui: &mut Ui, waker: &Waker) {
-        let user = self.user.clone();
         let spawned = waker.spawn_job("library-load", move || {
+            let (user, note) = library::user::UserData::load();
             let mut lib = library::load("library");
             user.apply(&mut lib);
             let ranks = base_ranks(&lib);
-            LibraryLoaded { lib, ranks }
+            crate::art::prune();
+            LibraryLoaded { user, note, lib, ranks }
         });
         if spawned.is_err() {
             self.problem(ui, "Cannot load the library.");
         }
-        crate::art::prune();
     }
 
     pub(super) fn rescan(&mut self, ui: &mut Ui) {
@@ -45,7 +48,7 @@ impl Music {
                 progress.send_latest("music.scan", ScanProgress(p));
             };
             let mut s = library::scan::scan(&folders, &previous, rot_core::fmt::now(), &report);
-            let _ = library::save("library", &mut s.library);
+            let saved = library::save("library", &mut s.library);
             user.apply(&mut s.library);
             let ranks = base_ranks(&s.library);
             LibraryScanned {
@@ -54,6 +57,7 @@ impl Music {
                 dirs: s.dirs,
                 changed: s.changed,
                 removed: s.removed,
+                save_error: saved.err().map(|e| format!("Cannot save the library index: {e:#}")),
             }
         });
         if spawned.is_err() {
@@ -67,6 +71,10 @@ impl Music {
     }
 
     fn library_loaded(&mut self, ui: &mut Ui, l: LibraryLoaded) {
+        self.user = l.user;
+        if let Some(n) = l.note {
+            self.problem(ui, n);
+        }
         if let Some(c) = self.corpora.first_mut() {
             c.lib = std::sync::Arc::new(l.lib);
             c.ranks = std::sync::Arc::new(l.ranks);
@@ -79,6 +87,9 @@ impl Music {
     fn library_scanned(&mut self, ui: &mut Ui, s: LibraryScanned) {
         self.scanning = false;
         ui.update(self.ids.status, |st| st.set_progress(None));
+        if let Some(e) = s.save_error.clone() {
+            self.problem(ui, e);
+        }
         if let Some(c) = self.corpora.first_mut() {
             c.lib = std::sync::Arc::new(s.lib);
             c.ranks = std::sync::Arc::new(s.ranks);
@@ -147,6 +158,10 @@ impl Music {
             }
             Err(m) => m,
         };
+        let msg = match msg.downcast::<crate::msg::UserSave>() {
+            Ok(s) => return self.on_user_save(ui, *s),
+            Err(m) => m,
+        };
         let msg = match msg.downcast::<WatchBatch>() {
             Ok(_) => return self.rescan(ui),
             Err(m) => m,
@@ -158,6 +173,7 @@ impl Music {
         let msg = match msg.downcast::<Said>() {
             Ok(s) => {
                 return match s.0 {
+                    Ok(t) if t.is_empty() => {}
                     Ok(t) => self.say(ui, t),
                     Err(e) => self.problem(ui, e),
                 };
@@ -441,7 +457,7 @@ impl Music {
                 s.rating = rating;
                 self.user.set(loc, s);
             }
-            let _ = self.user.save();
+            self.touch_user();
             if self.cfg.library.write_ratings {
                 self.write_rating_tags(ui, paths.into_iter().map(|p| p.0).collect(), rating);
             }
@@ -493,7 +509,30 @@ impl Music {
             s.plays = plays;
             s.last_played = last;
             self.user.set(&location, s);
-            let _ = self.user.save();
+            self.touch_user();
+        }
+    }
+
+    pub(super) fn touch_user(&mut self) {
+        self.user_gen += 1;
+        if let Some(w) = &self.waker {
+            w.send_after(USER_SAVE_DELAY, crate::msg::UserSave(self.user_gen));
+        }
+    }
+
+    fn on_user_save(&mut self, ui: &mut Ui, s: crate::msg::UserSave) {
+        if s.0 != self.user_gen {
+            return;
+        }
+        let (Some(w), user) = (self.waker.clone(), self.user.clone()) else {
+            return;
+        };
+        if w.spawn_job("user-save", move || {
+            Said(user.save().map(|()| String::new()).map_err(|e| format!("Cannot save ratings and play counts: {e:#}")))
+        })
+        .is_err()
+        {
+            self.problem(ui, "Cannot save ratings and play counts.");
         }
     }
 }

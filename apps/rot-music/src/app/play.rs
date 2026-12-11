@@ -760,7 +760,9 @@ impl Music {
     pub(super) fn shutdown(&mut self, ui: &mut Ui) {
         self.report(ui, true);
         self.cancel.cancel();
-        let _ = self.user.save();
+        if let Err(e) = self.user.save() {
+            eprintln!("rot-music: cannot save ratings and play counts: {e:#}");
+        }
         ui.quit();
     }
 }

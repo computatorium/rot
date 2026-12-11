@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use super::Library;
 
-const CAP: u64 = 256 << 20;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stats {
     pub rating: u32,
@@ -27,11 +25,30 @@ fn path() -> Option<PathBuf> {
 }
 
 impl UserData {
-    pub fn load() -> UserData {
-        path()
-            .and_then(|p| fsutil::read_capped(&p, CAP).ok())
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default()
+    pub fn load() -> (UserData, Option<String>) {
+        let Some(p) = path() else {
+            return (UserData::default(), None);
+        };
+        let Ok(Some(text)) = fsutil::read_opt(&p) else {
+            return (UserData::default(), None);
+        };
+        match serde_json::from_str(&text) {
+            Ok(d) => (d, None),
+            Err(e) => {
+                let aside = p.with_extension("json.bad");
+                let note = match std::fs::rename(&p, &aside) {
+                    Ok(()) => format!("The ratings file was unreadable ({e}); it was kept as {}.", aside.display()),
+                    Err(m) => format!("The ratings file is unreadable ({e}) and could not be moved aside: {m}."),
+                };
+                (UserData::default(), Some(note))
+            }
+        }
+    }
+
+    pub fn rekey(&mut self, from: &str, to: &str) {
+        if let Some(s) = self.entries.remove(from) {
+            self.entries.insert(to.to_owned(), s);
+        }
     }
 
     pub fn save(&self) -> anyhow::Result<()> {

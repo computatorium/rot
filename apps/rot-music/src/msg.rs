@@ -6,6 +6,8 @@ use crate::library::scan::Progress;
 use crate::view::Bucket;
 
 pub struct LibraryLoaded {
+    pub user: crate::library::user::UserData,
+    pub note: Option<String>,
     pub lib: Library,
     pub ranks: Vec<u32>,
 }
@@ -16,6 +18,7 @@ pub struct LibraryScanned {
     pub dirs: Vec<std::path::PathBuf>,
     pub changed: usize,
     pub removed: usize,
+    pub save_error: Option<String>,
 }
 
 pub struct ScanProgress(pub Progress);
@@ -101,4 +104,7 @@ pub struct FilesChanged {
     pub done: usize,
     pub failed: Vec<String>,
     pub rescan: bool,
+    pub moved: Vec<(String, String)>,
 }
+
+pub struct UserSave(pub u64);

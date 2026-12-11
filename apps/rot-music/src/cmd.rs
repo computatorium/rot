@@ -58,10 +58,12 @@ pub enum Command {
     Preferences,
     Quit,
     DeleteList,
+    Undo,
 }
 
-const NAMED: [(Command, &str); 52] = [
+const NAMED: [(Command, &str); 53] = [
     (Command::PlayPause, "play_pause"),
+    (Command::Undo, "undo"),
     (Command::Stop, "stop"),
     (Command::Next, "next"),
     (Command::Previous, "previous"),

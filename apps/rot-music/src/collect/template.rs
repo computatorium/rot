@@ -90,7 +90,7 @@ fn render(pieces: &[Piece], t: &Track<'_>, complete: &mut bool) -> String {
         match p {
             Piece::Literal(s) => out.push_str(s),
             Piece::Field { field, pad } => {
-                let v = field.text(t);
+                let v = file_component(&field.text(t));
                 if v.is_empty() {
                     *complete = false;
                 }

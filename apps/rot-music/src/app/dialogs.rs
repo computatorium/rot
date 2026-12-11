@@ -8,7 +8,7 @@ use rot_ui::{
 
 use super::{Music, Page, Pending, Place};
 use crate::cmd::Command;
-use crate::collect::{export, rename, stats, tags, template::Template};
+use crate::collect::{export, journal, rename, stats, tags, template::Template};
 use crate::field::{FIELDS, Field};
 use crate::library::TrackId;
 use crate::msg::{FilesChanged, Said};
@@ -135,6 +135,7 @@ impl Music {
             Command::RenameFiles => self.rename_form(ui),
             Command::Properties => self.properties(ui),
             Command::Statistics => self.statistics(ui),
+            Command::Undo => self.undo_files(ui),
             Command::PlexSignIn => self.plex_sign_in(ui),
             Command::PlexSignOut => self.plex_sign_out(ui),
             Command::PlexRadio => self.plex_radio(ui),
@@ -211,7 +212,7 @@ impl Music {
     fn edit_tags(&mut self, ui: &mut Ui) {
         let (corpus, ids) = self.selected_ids_local(ui);
         if ids.is_empty() {
-            return self.say(ui, "Select local tracks to edit.");
+            return self.say(ui, "Select the local tracks to edit first.");
         }
         let Some(c) = self.corpora.get(corpus) else {
             return;
@@ -229,7 +230,7 @@ impl Music {
         let mut spec = DialogSpec::new(
             format!("Edit tags ({})", count(ids.len(), "track", "tracks")),
             DialogBody::Text(
-                "Fields left empty on a mixed selection are kept. Use %artist%, %title%, %track:2% style names to build values from the other tags.".into(),
+                "Fields left empty on a mixed selection are kept. Separate several artists, genres or composers with a semicolon and a space.".into(),
             ),
         )
         .width(DialogWidth::Wide);
@@ -251,7 +252,7 @@ impl Music {
     }
 
     fn selected_ids_local(&self, ui: &Ui) -> (usize, Vec<u32>) {
-        let (corpus, ids) = self.scoped(ui);
+        let (corpus, ids) = (self.browse.corpus, self.selected_ids(ui));
         let local = self.corpora.get(corpus).is_some_and(|c| c.plex.is_none());
         (corpus, if local { ids } else { Vec::new() })
     }
@@ -259,7 +260,7 @@ impl Music {
     fn rename_form(&mut self, ui: &mut Ui) {
         let (corpus, ids) = self.selected_ids_local(ui);
         if ids.is_empty() {
-            return self.say(ui, "Select local tracks to rename.");
+            return self.say(ui, "Select the local tracks to rename first.");
         }
         let root = self
             .cfg
@@ -381,7 +382,7 @@ impl Music {
             let failed: Vec<String> = paths
                 .iter()
                 .filter_map(|p| {
-                    tags::write(std::path::Path::new(p), &[], Some(rating))
+                    tags::write(std::path::Path::new(p), &[], Some(rating / 2))
                         .err()
                         .map(|e| format!("{p}: {e}"))
                 })
@@ -390,6 +391,7 @@ impl Music {
                 done: paths.len() - failed.len(),
                 failed,
                 rescan: false,
+                moved: Vec::new(),
             }
         });
         if r.is_err() {
@@ -486,6 +488,7 @@ impl Music {
             } => self.apply_tags(ui, ids, corpus, initial, &r),
             Pending::RenameForm { ids, corpus } => self.preview_rename(ui, ids, corpus, &r),
             Pending::RenamePlan(plan) => self.run_rename(ui, plan),
+            Pending::TagPlan { ids, corpus, changes } => self.run_tags(ui, ids, corpus, changes),
             Pending::PlexCode | Pending::PlexBrowser => {}
         }
     }
@@ -498,45 +501,79 @@ impl Music {
         initial: Vec<(Field, String)>,
         r: &DialogResult,
     ) {
-        let mut edits = Vec::new();
+        let mut changes: Vec<(Field, String)> = Vec::new();
+        let mut lines: Vec<String> = Vec::new();
         for (f, before) in &initial {
-            let now = r.text(f.info().key).unwrap_or_default();
-            if now != before {
-                match Template::parse(now) {
-                    Ok(template) => edits.push(tags::Edit {
-                        field: *f,
-                        template,
-                    }),
-                    Err(e) => return self.problem(ui, format!("{}: {e}", f.info().title)),
-                }
+            let now = r.text(f.info().key).unwrap_or_default().trim();
+            if now == before.trim() {
+                continue;
             }
+            let stored = if tags::MULTI_FIELDS.contains(f) {
+                now.replace("; ", &crate::library::MULTI.to_string())
+            } else {
+                now.to_owned()
+            };
+            lines.push(format!("{}: \"{}\" becomes \"{}\"", f.info().title, before, now));
+            changes.push((*f, stored));
         }
-        if edits.is_empty() {
+        if changes.is_empty() {
             return;
         }
+        let mut d = MessageDialog::confirm(
+            "Write tags",
+            format!(
+                "{} will be rewritten. The originals are kept so Undo can restore them.",
+                count(ids.len(), "file", "files")
+            ),
+            "Write tags",
+        );
+        for l in lines {
+            d = d.change(l);
+        }
+        self.pending(ui, d.spec(), Pending::TagPlan { ids, corpus, changes });
+    }
+
+    fn run_tags(&mut self, ui: &mut Ui, ids: Vec<u32>, corpus: usize, changes: Vec<(Field, String)>) {
         let Some(lib) = self.corpora.get(corpus).map(|c| c.lib.clone()) else {
             return;
         };
-        let rating_too = self.cfg.library.write_ratings;
         let Some(w) = self.waker.clone() else { return };
         let spawned = w.spawn_job("tag-edit", move || {
             let mut failed = Vec::new();
             let mut done = 0;
+            let mut journal = match journal::Journal::begin("Tag edit") {
+                Ok(j) => j,
+                Err(e) => {
+                    return FilesChanged {
+                        done: 0,
+                        failed: vec![format!("cannot keep the originals: {e}")],
+                        rescan: false,
+                        moved: Vec::new(),
+                    };
+                }
+            };
             for id in &ids {
                 let Some(t) = lib.track(TrackId(*id)) else {
                     continue;
                 };
-                let changes = tags::compute(&edits, &t);
-                let rating = rating_too.then_some(t.rec.rating);
-                match tags::write(std::path::Path::new(t.location()), &changes, rating) {
+                let path = std::path::Path::new(t.location());
+                let result = journal
+                    .backup(path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|()| tags::write(path, &changes, None).map_err(|e| e.to_string()));
+                match result {
                     Ok(()) => done += 1,
                     Err(e) => failed.push(format!("{}: {e}", t.location())),
                 }
+            }
+            if let Err(e) = journal.finish() {
+                failed.push(format!("undo information: {e:#}"));
             }
             FilesChanged {
                 done,
                 failed,
                 rescan: true,
+                moved: Vec::new(),
             }
         });
         if spawned.is_err() {
@@ -548,7 +585,10 @@ impl Music {
 
     fn preview_rename(&mut self, ui: &mut Ui, ids: Vec<u32>, corpus: usize, r: &DialogResult) {
         let text = r.text("template").unwrap_or_default().to_owned();
-        let root = PathBuf::from(r.text("root").unwrap_or_default());
+        let root = PathBuf::from(r.text("root").unwrap_or_default().trim());
+        if root.as_os_str().is_empty() || !root.is_dir() {
+            return self.problem(ui, "Choose an existing folder to rename into.");
+        }
         let template = match Template::parse(&text) {
             Ok(t) => t,
             Err(e) => return self.problem(ui, format!("Format: {e}")),
@@ -581,7 +621,7 @@ impl Music {
         }
         let mut d = MessageDialog::confirm(
             "Rename and move",
-            format!("{} will move.", count(plan.moves.len(), "file", "files")),
+            format!("{} will move. Undo can move them back.", count(plan.moves.len(), "file", "files")),
             "Rename",
         );
         for l in lines {
@@ -593,14 +633,35 @@ impl Music {
     fn run_rename(&mut self, ui: &mut Ui, plan: rename::Plan) {
         let Some(w) = self.waker.clone() else { return };
         let spawned = w.spawn_job("rename", move || {
-            let (done, errors) = rename::apply(&plan);
+            let mut journal = match journal::Journal::begin("Rename") {
+                Ok(j) => j,
+                Err(e) => {
+                    return FilesChanged {
+                        done: 0,
+                        failed: vec![format!("cannot keep undo information: {e}")],
+                        rescan: false,
+                        moved: Vec::new(),
+                    };
+                }
+            };
+            let applied = rename::apply(&plan, &mut journal);
+            let mut failed: Vec<String> = applied
+                .failed
+                .into_iter()
+                .map(|(p, e)| format!("{}: {e}", p.display()))
+                .collect();
+            if let Err(e) = journal.finish() {
+                failed.push(format!("undo information: {e:#}"));
+            }
             FilesChanged {
-                done,
-                failed: errors
-                    .into_iter()
-                    .map(|(p, e)| format!("{}: {e}", p.display()))
-                    .collect(),
+                done: applied.done.len(),
+                failed,
                 rescan: true,
+                moved: applied
+                    .done
+                    .into_iter()
+                    .map(|m| (m.from.to_string_lossy().into_owned(), m.to.to_string_lossy().into_owned()))
+                    .collect(),
             }
         });
         if spawned.is_err() {
@@ -608,7 +669,49 @@ impl Music {
         }
     }
 
+    pub(super) fn undo_files(&mut self, ui: &mut Ui) {
+        let Some(w) = self.waker.clone() else { return };
+        let spawned = w.spawn_job("undo", || {
+            match journal::undo_last() {
+                Ok(Some(u)) => FilesChanged {
+                    done: u.restored + u.moves.len(),
+                    failed: u.failed,
+                    rescan: true,
+                    moved: u
+                        .moves
+                        .into_iter()
+                        .map(|(a, b)| (a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned()))
+                        .collect(),
+                },
+                Ok(None) => FilesChanged {
+                    done: 0,
+                    failed: vec!["There is nothing to undo.".to_owned()],
+                    rescan: false,
+                    moved: Vec::new(),
+                },
+                Err(e) => FilesChanged {
+                    done: 0,
+                    failed: vec![format!("{e:#}")],
+                    rescan: false,
+                    moved: Vec::new(),
+                },
+            }
+        });
+        if spawned.is_err() {
+            self.problem(ui, "Cannot start the undo.");
+        }
+    }
+
     pub(super) fn files_changed(&mut self, ui: &mut Ui, f: FilesChanged) {
+        for (from, to) in &f.moved {
+            self.user.rekey(from, to);
+            if let Err(e) = playlist::rekey_saved(from, to) {
+                self.problem(ui, format!("Cannot update the playlists: {e:#}"));
+            }
+        }
+        if !f.moved.is_empty() {
+            self.touch_user();
+        }
         if let Some(first) = f.failed.first() {
             self.problem(
                 ui,

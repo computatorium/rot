@@ -88,6 +88,8 @@ pub fn bar(shown: &[Field], quality: usize, facets: bool, sidebar: bool, mini: b
             item("Properties", Command::Properties),
         ],
         edit: vec![
+            item("Undo the last file change", Command::Undo),
+            MenuItem::separator(),
             item("Select all", Command::SelectAll),
             item("Copy locations", Command::Copy),
             item("Find", Command::Find),

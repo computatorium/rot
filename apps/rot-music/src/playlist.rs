@@ -276,3 +276,18 @@ pub fn smart_save(list: &[Smart]) -> anyhow::Result<()> {
     let p = smart_path().ok_or_else(|| anyhow::anyhow!("no data directory"))?;
     fsutil::atomic_write(&p, &serde_json::to_vec_pretty(list)?, 0o644)
 }
+
+pub fn rekey_saved(from: &str, to: &str) -> anyhow::Result<()> {
+    for name in saved() {
+        let mut entries = load_saved(&name);
+        if entries.iter().any(|e| e.target == from) {
+            for e in &mut entries {
+                if e.target == from {
+                    e.target = to.to_owned();
+                }
+            }
+            save(&name, &entries)?;
+        }
+    }
+    Ok(())
+}
