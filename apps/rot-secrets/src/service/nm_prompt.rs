@@ -1,12 +1,14 @@
+use std::collections::VecDeque;
+
 use rot_sys::secret::Secret;
 use rot_ui::{
-    ButtonRole, DialogBody, DialogButton, DialogId, DialogSpec, Event, Host, Metrics, SurfaceId,
-    Tokens, Ui, WindowSpec,
+    Align, Button, ButtonStyle, Checkbox, Container, Edge, Event, Host, Id, Key, KeyPress, Label,
+    Layout, LookOverride, Space, SurfaceId, TextInput, TextRole, Tokens, Tone, Ui, WindowSpec,
 };
 
-const ANSWER: u32 = 1;
-const CANCEL: u32 = 0;
-const SAVE: &str = "save";
+use super::approve;
+
+const NAMESPACE: &str = "rot-secrets-network";
 
 pub struct Field {
     pub key: String,
@@ -29,94 +31,208 @@ pub struct Request {
 
 pub struct Close(pub u64);
 
-struct Open {
+struct Active {
     surface: SurfaceId,
-    dialog: DialogId,
     id: u64,
-    keys: Vec<String>,
+    inputs: Vec<(String, Id<TextInput>)>,
+    save: Option<Id<Checkbox>>,
+    connect: Id<Button>,
+    cancel: Id<Button>,
     reply: async_channel::Sender<Option<Answer>>,
 }
 
 #[derive(Default)]
 pub struct Prompts {
-    open: Vec<Open>,
+    active: Option<Active>,
+    queue: VecDeque<Request>,
+}
+
+struct Built {
+    inputs: Vec<(String, Id<TextInput>)>,
+    save: Option<Id<Checkbox>>,
+    connect: Id<Button>,
+    cancel: Id<Button>,
+}
+
+fn build(ui: &mut Ui, request: &Request) -> Built {
+    let colors = ui.theme().tokens.colors.clone();
+    let root = ui.root();
+    ui.set_layout(
+        root,
+        Layout::column()
+            .align(Align::Stretch)
+            .pad(Space::Lg)
+            .gap(Space::Md),
+    );
+    ui.set_look(
+        root,
+        LookOverride {
+            bg: Some(Some(colors.surface)),
+            edge: Some(Edge::Border),
+            border: Some(colors.separator),
+            ..LookOverride::default()
+        },
+    );
+    let title = ui.add(root, Label::new(request.title.clone()), Layout::default());
+    ui.set_look(
+        title,
+        LookOverride {
+            text: Some(TextRole::Title),
+            ..LookOverride::default()
+        },
+    );
+    ui.add(
+        root,
+        Label::new(request.text.clone()).tone(Tone::Muted).wrap(true),
+        Layout::default(),
+    );
+    let mut inputs = Vec::new();
+    for f in &request.fields {
+        ui.add(root, Label::new(f.label.clone()), Layout::default());
+        let input = ui.add(root, TextInput::password(), Layout::default());
+        inputs.push((f.key.clone(), input));
+    }
+    let save = request.can_save.then(|| {
+        ui.add(
+            root,
+            Checkbox::new("Keep in the Secrets vault", true),
+            Layout::default(),
+        )
+    });
+    let foot = ui.add(root, Container::new(), Layout::row().gap(Space::Sm));
+    ui.add(foot, Container::new(), Layout::default().grow(1.0));
+    let cancel = ui.add(foot, Button::new("Cancel"), Layout::default());
+    let connect = ui.add(
+        foot,
+        Button::new("Connect").style(ButtonStyle::Primary),
+        Layout::default(),
+    );
+    if let Some((_, first)) = inputs.first() {
+        ui.set_focus(Some(first.id()));
+    }
+    Built {
+        inputs,
+        save,
+        connect,
+        cancel,
+    }
 }
 
 impl Prompts {
     pub fn owns(&self, surface: SurfaceId) -> bool {
-        self.open.iter().any(|o| o.surface == surface)
+        self.active.as_ref().is_some_and(|a| a.surface == surface)
     }
 
     pub fn push(&mut self, host: &mut Host<'_>, tokens: &Tokens, request: Request) {
-        let m = Metrics::from_tokens(tokens);
-        let side = u32::try_from(rot_ui::geom::px(m.dialog_normal + 2.0 * m.lg, 1.0)).unwrap_or(0);
-        let mut spec = DialogSpec::new(request.title, DialogBody::Text(request.text));
-        for f in &request.fields {
-            spec = spec.password_field(f.key.clone(), f.label.clone());
+        if !approve::protected() {
+            eprintln!(
+                "rot-secrets: network sign-ins are refused because Secrets is not running as rot-secrets.service, so the compositor cannot protect them"
+            );
+            let _ = request.reply.try_send(None);
+            return;
         }
-        if request.can_save {
-            spec = spec.check_field(SAVE, "Keep in the Secrets vault", true);
-        }
-        let spec = spec
-            .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-            .button(DialogButton::new(ANSWER, "Connect", ButtonRole::Primary));
-        let mut ui = Ui::new(tokens);
-        let dialog = ui.open_dialog(spec);
-        match host.open(
-            WindowSpec::toplevel("Network sign-in", "org.rot.Secrets.Network", side, side),
-            None,
-            ui,
-        ) {
-            Ok(surface) => self.open.push(Open {
-                surface,
-                dialog,
-                id: request.id,
-                keys: request.fields.into_iter().map(|f| f.key).collect(),
-                reply: request.reply,
-            }),
-            Err(e) => {
-                eprintln!("rot-secrets: cannot show the network sign-in: {e:#}");
-                let _ = request.reply.try_send(None);
+        self.queue.push_back(request);
+        self.next(host, tokens);
+    }
+
+    fn next(&mut self, host: &mut Host<'_>, tokens: &Tokens) {
+        while self.active.is_none() {
+            let Some(request) = self.queue.pop_front() else {
+                return;
+            };
+            let mut ui = Ui::new(tokens);
+            let built = build(&mut ui, &request);
+            match host.open(
+                WindowSpec::layer("Network sign-in", approve::layer(tokens, NAMESPACE)),
+                None,
+                ui,
+            ) {
+                Ok(surface) => {
+                    self.active = Some(Active {
+                        surface,
+                        id: request.id,
+                        inputs: built.inputs,
+                        save: built.save,
+                        connect: built.connect,
+                        cancel: built.cancel,
+                        reply: request.reply,
+                    });
+                }
+                Err(e) => {
+                    eprintln!("rot-secrets: cannot show the network sign-in: {e:#}");
+                    let _ = request.reply.try_send(None);
+                }
             }
         }
     }
 
-    pub fn close(&mut self, host: &mut Host<'_>, id: u64) {
-        if let Some(i) = self.open.iter().position(|o| o.id == id) {
-            let o = self.open.swap_remove(i);
-            host.close(o.surface);
+    fn finish(&mut self, host: &mut Host<'_>, tokens: &Tokens, accept: bool) {
+        let Some(active) = self.active.take() else {
+            return;
+        };
+        let answer = accept
+            .then(|| {
+                let ui = host.ui(active.surface)?;
+                let values: Vec<(String, Secret)> = active
+                    .inputs
+                    .iter()
+                    .filter_map(|(k, id)| {
+                        let v = ui.get(*id)?.value().to_string();
+                        Some((k.clone(), Secret::new(v)))
+                    })
+                    .filter(|(_, s)| !s.is_empty())
+                    .collect();
+                let save = active
+                    .save
+                    .and_then(|id| ui.get(id))
+                    .is_some_and(Checkbox::value);
+                for (_, id) in &active.inputs {
+                    ui.update(*id, |w: &mut TextInput| w.set_value(""));
+                }
+                Some(Answer { values, save })
+            })
+            .flatten();
+        let _ = active.reply.try_send(answer);
+        host.close(active.surface);
+        self.next(host, tokens);
+    }
+
+    pub fn close(&mut self, host: &mut Host<'_>, tokens: &Tokens, id: u64) {
+        self.queue.retain(|r| {
+            let keep = r.id != id;
+            if !keep {
+                let _ = r.reply.try_send(None);
+            }
+            keep
+        });
+        if self.active.as_ref().is_some_and(|a| a.id == id) {
+            self.finish(host, tokens, false);
         }
     }
 
-    pub fn event(&mut self, host: &mut Host<'_>, surface: SurfaceId, e: Event) {
-        let Event::DialogClosed(id, mut result) = e else {
-            return;
-        };
-        let Some(i) = self
-            .open
-            .iter()
-            .position(|o| o.surface == surface && o.dialog == id)
-        else {
-            return;
-        };
-        let o = self.open.swap_remove(i);
-        let answer = result.is(ANSWER).then(|| Answer {
-            values: o
-                .keys
-                .iter()
-                .filter_map(|k| Some((k.clone(), Secret::new(result.take_text(k)?))))
-                .filter(|(_, s)| !s.is_empty())
-                .collect(),
-            save: result.bool(SAVE).unwrap_or(false),
-        });
-        let _ = o.reply.try_send(answer);
-        host.close(o.surface);
+    pub fn key(&mut self, host: &mut Host<'_>, tokens: &Tokens, k: &KeyPress) {
+        if k.key == Key::Escape {
+            self.finish(host, tokens, false);
+        }
     }
 
-    pub fn surface_closed(&mut self, surface: SurfaceId) {
-        if let Some(i) = self.open.iter().position(|o| o.surface == surface) {
-            let o = self.open.swap_remove(i);
-            let _ = o.reply.try_send(None);
+    pub fn event(&mut self, host: &mut Host<'_>, tokens: &Tokens, e: &Event) {
+        let Some(active) = &self.active else { return };
+        match e {
+            Event::Clicked(w) if *w == active.connect.id() => self.finish(host, tokens, true),
+            Event::Submitted(_) => self.finish(host, tokens, true),
+            Event::Clicked(w) if *w == active.cancel.id() => self.finish(host, tokens, false),
+            Event::Cancel | Event::CloseRequested => self.finish(host, tokens, false),
+            _ => {}
+        }
+    }
+
+    pub fn surface_closed(&mut self, host: &mut Host<'_>, tokens: &Tokens, surface: SurfaceId) {
+        if self.owns(surface)
+            && let Some(active) = self.active.take()
+        {
+            let _ = active.reply.try_send(None);
+            self.next(host, tokens);
         }
     }
 }

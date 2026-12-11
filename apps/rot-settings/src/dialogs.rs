@@ -6,6 +6,8 @@ pub const CANCEL: u32 = 0;
 
 pub const PASSWORD: &str = "password";
 
+pub const ALL_USERS_KEY: &str = "all-users";
+
 pub const CODE: &str = "code";
 
 pub fn with_buttons(spec: DialogSpec, action: &str) -> DialogSpec {
@@ -15,11 +17,12 @@ pub fn with_buttons(spec: DialogSpec, action: &str) -> DialogSpec {
 
 pub fn wifi(ssid: &str) -> DialogSpec {
     let text = format!(
-        "Enter the password for {ssid}. It goes to NetworkManager only; Settings does not keep it."
+        "Enter the password for {ssid}. It is kept in your Secrets vault and goes to NetworkManager; Settings does not keep it."
     );
     with_buttons(
         DialogSpec::new("Connect to Wi-Fi", DialogBody::Text(text))
-            .password_field(PASSWORD, "Password"),
+            .password_field(PASSWORD, "Password")
+            .check_field(ALL_USERS_KEY, crate::netforms::ALL_USERS, false),
         "Connect",
     )
 }

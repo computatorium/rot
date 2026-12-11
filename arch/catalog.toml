@@ -154,18 +154,11 @@ description = "The NetworkManager OpenVPN plugin, so Settings and `rot network v
 packages = ["networkmanager-openvpn"]
 
 [[group]]
-id = "vpn-openconnect"
-name = "OpenConnect (AnyConnect, GlobalProtect, Pulse)"
-category = "system"
-description = "The NetworkManager OpenConnect plugin for Cisco AnyConnect, Palo Alto GlobalProtect and Pulse Connect Secure VPNs."
-packages = ["networkmanager-openconnect"]
-
-[[group]]
 id = "vpn-ipsec"
 name = "IPsec/IKEv2 (strongSwan)"
 category = "system"
-description = "strongSwan with its NetworkManager plugin for IKEv2 VPNs that use a password or a certificate."
-packages = ["strongswan"]
+description = "The NetworkManager strongSwan plugin for IKEv2 VPNs that use a password or a certificate."
+packages = ["networkmanager-strongswan"]
 
 [[group]]
 id = "console-tools"

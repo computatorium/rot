@@ -501,7 +501,7 @@ enum Cmd {
 
     #[command(
         about = "Network devices, Wi-Fi and VPN",
-        long_about = "Show what NetworkManager reports and manage it: devices, Wi-Fi networks in range (join open, WPA, WPA3, WEP and WPA-Enterprise networks, hidden ones too), wired 802.1X, saved connection settings, a Wi-Fi hotspot, and VPN connections (WireGuard, OpenVPN, OpenConnect, IPsec). Without a subcommand this is `rot network status`."
+        long_about = "Show what NetworkManager reports and manage it: devices, Wi-Fi networks in range (join open, WPA, WPA3 and WPA-Enterprise networks, hidden ones too; WEP is refused), wired 802.1X, saved connection settings, a Wi-Fi hotspot, and VPN connections (WireGuard, OpenVPN, IPsec). Without a subcommand this is `rot network status`."
     )]
     Network {
         #[command(subcommand)]

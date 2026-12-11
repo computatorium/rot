@@ -6,7 +6,8 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 use crate::abus::{uncached, watch};
 use crate::backend::Reporter;
-use crate::nm_eap::Eap;
+use crate::nm_eap::{Eap, secret_flags};
+use crate::nm_types::{Dict, Settings, text};
 
 pub const NM: &str = "org.freedesktop.NetworkManager";
 pub const NM_PATH: &str = "/org/freedesktop/NetworkManager";
@@ -186,7 +187,6 @@ const PORTAL_FALLBACK: &str = "http://neverssl.com";
 const ACTIVATING: u32 = 1;
 const ACTIVATED: u32 = 2;
 
-type Dict = std::collections::HashMap<String, std::collections::HashMap<String, OwnedValue>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VpnState {
@@ -209,10 +209,6 @@ impl Vpn {
     }
 }
 
-fn text(v: &OwnedValue) -> Option<String> {
-    String::try_from(v.try_clone().ok()?).ok()
-}
-
 async fn saved_vpns(conn: &Connection) -> zbus::Result<Vec<(Vpn, OwnedObjectPath)>> {
     let settings = proxy(conn, SETTINGS_PATH, I_SETTINGS).await?;
     let list: Vec<OwnedObjectPath> = settings.call("ListConnections", &()).await?;
@@ -225,13 +221,13 @@ async fn saved_vpns(conn: &Connection) -> zbus::Result<Vec<(Vpn, OwnedObjectPath
         let Some(head) = s.get("connection") else {
             continue;
         };
-        let kind = head.get("type").and_then(text).unwrap_or_default();
+        let kind = text(head, "type").unwrap_or_default();
         if kind != "vpn" && kind != "wireguard" {
             continue;
         }
         let (Some(uuid), Some(name)) = (
-            head.get("uuid").and_then(text),
-            head.get("id").and_then(text),
+            text(head, "uuid"),
+            text(head, "id"),
         ) else {
             continue;
         };
@@ -469,15 +465,18 @@ impl Security {
         }
     }
 
+    pub fn supported(self) -> bool {
+        self != Security::Wep
+    }
+
     pub fn needs_password(self) -> bool {
-        matches!(self, Security::WpaPsk | Security::Sae | Security::Wep)
+        matches!(self, Security::WpaPsk | Security::Sae)
     }
 
     pub const JOINABLE_HIDDEN: &'static [Security] = &[
         Security::WpaPsk,
         Security::Sae,
         Security::Enterprise,
-        Security::Wep,
         Security::Open,
     ];
 
@@ -495,7 +494,6 @@ impl Security {
     pub fn from_name(name: &str) -> Option<Security> {
         [
             Security::Open,
-            Security::Wep,
             Security::WpaPsk,
             Security::Sae,
             Security::Owe,
@@ -514,7 +512,7 @@ impl Security {
             Security::WpaPsk => Some("wpa-psk"),
             Security::Sae => Some("sae"),
             Security::Owe => Some("owe"),
-            Security::Wep => Some("none"),
+            Security::Wep => None,
             Security::Enterprise => Some("wpa-eap"),
             Security::Open => None,
         }
@@ -524,7 +522,8 @@ impl Security {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
     NoSecrets,
-    Rejected,
+    SignInFailed,
+    Timeout,
     NotFound,
     NoAddress,
     Other(u32),
@@ -535,7 +534,8 @@ impl Failure {
         match reason {
             0 | 1 => None,
             7 => Some(Failure::NoSecrets),
-            8..=11 => Some(Failure::Rejected),
+            8..=10 => Some(Failure::SignInFailed),
+            11 => Some(Failure::Timeout),
             5 | 15..=17 => Some(Failure::NoAddress),
             53 => Some(Failure::NotFound),
             other => Some(Failure::Other(other)),
@@ -545,11 +545,12 @@ impl Failure {
     pub fn explain(self) -> String {
         match self {
             Failure::NoSecrets => {
-                "The password was missing or wrong. Connect again and enter it.".into()
+                "A password was missing or wrong. Connect again and enter it.".into()
             }
-            Failure::Rejected => "The network refused the sign-in: the user name or password is wrong, or it did not accept your certificate. Check them and connect again.".into(),
+            Failure::SignInFailed => "The sign-in did not complete. Either the network refused the credentials, or this computer rejected the server's certificate because the CA file or server name does not match. Check the user name and password, then the certificate and server name.".into(),
+            Failure::Timeout => "The network did not answer in time. Move closer to the access point and try again.".into(),
             Failure::NotFound => {
-                "The network could not be reached. Move closer to the access point or check the name.".into()
+                "The network could not be found. Move closer to the access point or check the name.".into()
             }
             Failure::NoAddress => {
                 "Connected to the network but it gave no address. Try again, or set an address by hand.".into()
@@ -557,6 +558,88 @@ impl Failure {
             Failure::Other(code) => format!("The connection failed (NetworkManager reason {code})."),
         }
     }
+}
+
+const STATE_PREPARE: u32 = 40;
+const STATE_ACTIVATED: u32 = 100;
+const STATE_FAILED: u32 = 120;
+const I_DEVICE_STATE: &str = "org.freedesktop.NetworkManager.Device";
+
+fn state_change(msg: &zbus::Message) -> Option<(String, u32, Failure)> {
+    let header = msg.header();
+    if header.member()?.as_str() != "StateChanged" || header.interface()?.as_str() != I_DEVICE_STATE {
+        return None;
+    }
+    let (new, _old, reason): (u32, u32, u32) = msg.body().deserialize().ok()?;
+    let path = header.path()?.to_string();
+    Some((
+        path,
+        new,
+        Failure::from_reason(reason).unwrap_or(Failure::Other(reason)),
+    ))
+}
+
+#[derive(Clone, Default)]
+pub struct Latch(std::sync::Arc<std::sync::Mutex<HashMap<String, Failure>>>);
+
+impl Latch {
+    fn get(&self, device: &str) -> Option<Failure> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(device)
+            .copied()
+    }
+
+    fn note(&self, device: String, state: u32, failure: Failure) {
+        let mut map = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match state {
+            STATE_FAILED => {
+                map.insert(device, failure);
+            }
+            STATE_PREPARE | STATE_ACTIVATED => {
+                map.remove(&device);
+            }
+            _ => {}
+        }
+    }
+
+    pub async fn track(&self, conn: &Connection) -> Result<(), String> {
+        let rule = rule(false)?;
+        let mut stream = zbus::MessageStream::for_match_rule(rule, conn, None)
+            .await
+            .map_err(|e| e.to_string())?;
+        while let Some(Ok(msg)) = futures_lite::StreamExt::next(&mut stream).await {
+            if let Some((device, state, failure)) = state_change(&msg) {
+                self.note(device, state, failure);
+            }
+        }
+        Err("the NetworkManager signal stream ended".into())
+    }
+}
+
+pub async fn wait_activation(conn: &Connection, device: &str, limit: std::time::Duration) -> Result<(), String> {
+    let rule = rule(false)?;
+    let mut stream = zbus::MessageStream::for_match_rule(rule, conn, None)
+        .await
+        .map_err(|e| e.to_string())?;
+    let watch = async {
+        while let Some(Ok(msg)) = futures_lite::StreamExt::next(&mut stream).await {
+            match state_change(&msg) {
+                Some((path, STATE_ACTIVATED, _)) if path == device => return Ok(()),
+                Some((path, STATE_FAILED, failure)) if path == device => {
+                    return Err(failure.explain());
+                }
+                _ => {}
+            }
+        }
+        Err("the NetworkManager signal stream ended".to_string())
+    };
+    let timeout = async {
+        crate::abus::sleep(limit).await;
+        Err("still connecting after waiting; check `rot network status`".to_string())
+    };
+    futures_lite::future::or(watch, timeout).await
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -682,6 +765,10 @@ async fn read_ip4(conn: &Connection, device: &Proxy<'_>) -> Option<String> {
 }
 
 pub async fn read(conn: &Connection) -> zbus::Result<NetState> {
+    read_with(conn, &Latch::default()).await
+}
+
+pub async fn read_with(conn: &Connection, latch: &Latch) -> zbus::Result<NetState> {
     let nm = proxy(conn, NM_PATH, I_NM).await?;
     let wifi_enabled: bool = nm.get_property("WirelessEnabled").await?;
     let wwan_enabled: bool = nm.get_property("WwanEnabled").await.unwrap_or(false);
@@ -751,14 +838,7 @@ pub async fn read(conn: &Connection) -> zbus::Result<NetState> {
         } else {
             None
         };
-        let failure = if state == DevState::Failed {
-            dev.get_property::<(u32, u32)>("StateReason")
-                .await
-                .ok()
-                .and_then(|(_, reason)| Failure::from_reason(reason))
-        } else {
-            None
-        };
+        let failure = latch.get(p.as_str());
         st.devices.push(Device {
             path: p.to_string(),
             iface: dev.get_property("Interface").await?,
@@ -772,12 +852,45 @@ pub async fn read(conn: &Connection) -> zbus::Result<NetState> {
     Ok(st)
 }
 
+fn is_denied(e: &zbus::Error) -> bool {
+    matches!(e, zbus::Error::MethodError(name, _, _)
+        if name.as_str().ends_with("PermissionDenied") || name.as_str().ends_with("NotAuthorized"))
+}
+
 fn failed(what: &str, e: zbus::Error) -> String {
-    format!("{what}: {e}")
+    if is_denied(&e) {
+        format!(
+            "{what}: you are not allowed to do this. Ask an administrator, or keep the connection to your own account"
+        )
+    } else {
+        format!("{what}: {e}")
+    }
 }
 
 fn path(s: &str) -> Result<OwnedObjectPath, String> {
     OwnedObjectPath::try_from(s).map_err(|e| format!("bad object path {s:?}: {e}"))
+}
+
+pub fn current_user() -> String {
+    rot_sys::user::user_name(rot_sys::user::uid()).unwrap_or_default()
+}
+
+pub async fn add_connection(
+    conn: &Connection,
+    settings: Settings,
+    all_users: bool,
+) -> Result<(), String> {
+    let nm = |e| failed("NetworkManager", e);
+    let p = proxy(conn, SETTINGS_PATH, I_SETTINGS).await.map_err(nm)?;
+    let flags = if all_users {
+        zbus::proxy::MethodFlags::AllowInteractiveAuth.into()
+    } else {
+        Default::default()
+    };
+    p.call_with_flags::<_, _, OwnedObjectPath>("AddConnection", flags, &(settings,))
+        .await
+        .map(|_| ())
+        .map_err(|e| failed("saving the connection", e))
 }
 
 pub enum Credential<'a> {
@@ -792,22 +905,24 @@ pub struct Join<'a> {
     pub ssid: &'a str,
     pub security: Security,
     pub hidden: bool,
+    pub all_users: bool,
     pub credential: Credential<'a>,
 }
 
-fn wep_key_type(key: &str) -> u32 {
-    if matches!(key.len(), 5 | 10 | 13 | 26) { 1 } else { 2 }
+fn personal(head: &mut crate::nm_types::Section, all_users: bool) {
+    if !all_users {
+        head.insert("permissions", Value::from(vec![format!("user:{}:", current_user())]));
+    }
 }
 
 fn new_connection(j: &Join<'_>) -> Settings {
     let mut s = Settings::new();
-    s.insert(
-        "connection",
-        HashMap::from([
-            ("type", Value::from("802-11-wireless")),
-            ("id", Value::from(j.ssid.to_string())),
-        ]),
-    );
+    let mut head = HashMap::from([
+        ("type", Value::from("802-11-wireless")),
+        ("id", Value::from(j.ssid.to_string())),
+    ]);
+    personal(&mut head, j.all_users);
+    s.insert("connection", head);
     let mut wireless = HashMap::from([
         ("ssid", Value::from(j.ssid.as_bytes().to_vec())),
         ("mode", Value::from("infrastructure")),
@@ -818,27 +933,17 @@ fn new_connection(j: &Join<'_>) -> Settings {
     s.insert("802-11-wireless", wireless);
     if let Some(km) = j.security.key_mgmt() {
         let mut sec = HashMap::from([("key-mgmt", Value::from(km))]);
-        match (&j.credential, j.security) {
-            (Credential::Password(p), Security::Wep) => {
-                sec.insert("wep-key0", Value::from(p.expose().to_string()));
-                sec.insert("wep-key-type", Value::from(wep_key_type(p.expose())));
-                sec.insert("wep-tx-keyidx", Value::from(0u32));
-                sec.insert("auth-alg", Value::from("open"));
-            }
-            (Credential::Password(p), _) => {
-                sec.insert("psk", Value::from(p.expose().to_string()));
-            }
-            _ => {}
+        if let Credential::Password(p) = &j.credential {
+            sec.insert("psk", Value::from(p.expose().to_string()));
+            sec.insert("psk-flags", Value::from(secret_flags(!j.all_users)));
         }
         s.insert("802-11-wireless-security", sec);
     }
     if let Credential::Eap(eap) = &j.credential {
-        s.insert("802-1x", eap.settings());
+        s.insert("802-1x", eap.settings(!j.all_users));
     }
     s
 }
-
-type Settings = HashMap<&'static str, HashMap<&'static str, Value<'static>>>;
 
 pub async fn set_airplane(conn: &Connection, on: bool) -> Result<(), String> {
     let nm = |e| failed("NetworkManager", e);
@@ -874,62 +979,53 @@ pub async fn wifi_scan(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn wifi_connect(
-    conn: &Connection,
-    device: &str,
-    ap: &str,
-    ssid: &str,
-    security: Security,
-    secret: Option<&Secret>,
-) -> Result<(), String> {
-    wifi_join(
-        conn,
-        &Join {
-            device,
-            ap: Some(ap),
-            ssid,
-            security,
-            hidden: false,
-            credential: secret.map_or(Credential::None, Credential::Password),
-        },
-    )
-    .await
-}
-
 pub async fn wifi_join(conn: &Connection, j: &Join<'_>) -> Result<(), String> {
+    if !j.security.supported() {
+        return Err(format!(
+            "{} uses WEP, which Rot does not support because it can be broken in minutes. Ask the network owner for WPA2 or WPA3",
+            j.ssid
+        ));
+    }
     let nm = |e| failed("NetworkManager", e);
     let nmp = proxy(conn, NM_PATH, I_NM).await.map_err(nm)?;
     let (dev, ap) = (path(j.device)?, path(j.ap.unwrap_or("/"))?);
     let saved = saved_wifi(conn).await.map_err(nm)?;
     let what = format!("connect to {}", j.ssid);
-    match saved.iter().find(|s| s.0 == j.ssid) {
-        Some((_, c)) if matches!(j.credential, Credential::None) => nmp
+    let known = saved.iter().find(|s| s.0 == j.ssid);
+    if let (Some((_, c)), Credential::None) = (known, &j.credential) {
+        return nmp
             .call::<_, _, OwnedObjectPath>("ActivateConnection", &(path(c)?, dev, ap))
             .await
             .map(|_| ())
-            .map_err(|e| failed(&what, e)),
-        _ => {
-            if j.security.needs_password()
-                && !matches!(j.credential, Credential::Password(p) if !p.is_empty())
-            {
-                return Err(format!("{} needs a password", j.ssid));
-            }
-            if j.security.needs_eap() && !matches!(j.credential, Credential::Eap(_)) {
-                return Err(format!(
-                    "{} is a WPA-Enterprise network and needs a user name and certificate settings",
-                    j.ssid
-                ));
-            }
-            let settings = new_connection(j);
-            nmp.call::<_, _, (OwnedObjectPath, OwnedObjectPath)>(
-                "AddAndActivateConnection",
-                &(settings, dev, ap),
-            )
-            .await
-            .map(|_| ())
-            .map_err(|e| failed(&what, e))
-        }
+            .map_err(|e| failed(&what, e));
     }
+    if j.security.needs_password()
+        && !matches!(j.credential, Credential::Password(p) if !p.is_empty())
+    {
+        return Err(format!("{} needs a password", j.ssid));
+    }
+    if j.security.needs_eap() && !matches!(j.credential, Credential::Eap(_)) {
+        return Err(format!(
+            "{} is a WPA-Enterprise network and needs a user name and certificate settings",
+            j.ssid
+        ));
+    }
+    if known.is_some() {
+        wifi_forget(conn, j.ssid).await?;
+    }
+    let flags = if j.all_users {
+        zbus::proxy::MethodFlags::AllowInteractiveAuth.into()
+    } else {
+        Default::default()
+    };
+    nmp.call_with_flags::<_, _, (OwnedObjectPath, OwnedObjectPath)>(
+        "AddAndActivateConnection",
+        flags,
+        &(new_connection(j), dev, ap),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| failed(&what, e))
 }
 
 pub async fn wired_connect_8021x(
@@ -937,21 +1033,27 @@ pub async fn wired_connect_8021x(
     device: &str,
     name: &str,
     eap: &Eap,
+    all_users: bool,
 ) -> Result<(), String> {
     let nm = |e| failed("NetworkManager", e);
     let nmp = proxy(conn, NM_PATH, I_NM).await.map_err(nm)?;
     let mut s = Settings::new();
-    s.insert(
-        "connection",
-        HashMap::from([
-            ("type", Value::from("802-3-ethernet")),
-            ("id", Value::from(name.to_string())),
-        ]),
-    );
+    let mut head = HashMap::from([
+        ("type", Value::from("802-3-ethernet")),
+        ("id", Value::from(name.to_string())),
+    ]);
+    personal(&mut head, all_users);
+    s.insert("connection", head);
     s.insert("802-3-ethernet", HashMap::new());
-    s.insert("802-1x", eap.settings());
-    nmp.call::<_, _, (OwnedObjectPath, OwnedObjectPath)>(
+    s.insert("802-1x", eap.settings(!all_users));
+    let flags = if all_users {
+        zbus::proxy::MethodFlags::AllowInteractiveAuth.into()
+    } else {
+        Default::default()
+    };
+    nmp.call_with_flags::<_, _, (OwnedObjectPath, OwnedObjectPath)>(
         "AddAndActivateConnection",
+        flags,
         &(s, path(device)?, path("/")?),
     )
     .await

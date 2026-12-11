@@ -43,6 +43,16 @@ fn ap_text(a: &Ap) -> String {
 
 fn ap_item(a: &Ap) -> Item {
     let id = format!("network.wifi.{}", a.ssid);
+    if !a.security.supported() {
+        return Item::new(
+            id,
+            a.ssid.clone(),
+            Kind::Value(format!(
+                "WEP, {}%. WEP can be broken in minutes and is not supported. Ask the network owner for WPA2 or WPA3.",
+                a.strength
+            )),
+        );
+    }
     let (button, op) = if a.active {
         (
             "Disconnect",
@@ -59,6 +69,7 @@ fn ap_item(a: &Ap) -> Item {
                 ssid: a.ssid.clone(),
                 security: a.security,
                 hidden: false,
+                all_users: false,
             },
         )
     };
@@ -328,8 +339,8 @@ fn vpn_items(vpns: &[Vpn]) -> Vec<Item> {
                 enabled: true,
             },
         )
-        .describe("WireGuard, OpenVPN, OpenConnect or IPsec.")
-        .keywords(["vpn", "wireguard", "openvpn", "openconnect", "ipsec", "anyconnect"]),
+        .describe("WireGuard, OpenVPN or IPsec.")
+        .keywords(["vpn", "wireguard", "openvpn", "ipsec"]),
     );
     let missing: Vec<String> = nm_vpn::Kind::ALL
         .iter()

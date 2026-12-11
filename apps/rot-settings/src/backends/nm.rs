@@ -1,6 +1,6 @@
 use rot_desktop::abus::watch;
 use rot_desktop::backend::Reporter;
-use rot_desktop::nm::{self, NM, Security, read};
+use rot_desktop::nm::{self, Latch, NM, Security, read_with};
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
 use zbus::Connection;
@@ -10,20 +10,21 @@ use crate::live::{Op, Update};
 pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {
     let rule = rot_desktop::nm::rule(false)?;
     let mut rep = Reporter::new("rot-settings", "network");
-    watch(
+    let latch = Latch::default();
+    let watching = watch(
         conn,
         &mut rep,
         NM,
         vec![rule],
-        async |c: &Connection| read(c).await.map_err(|e| e.to_string()),
+        async |c: &Connection| read_with(c, &latch).await.map_err(|e| e.to_string()),
         |n| {
             waker.send_latest(
                 "net",
                 Update::Net(n.ok_or_else(|| "NetworkManager is not running".to_string())),
             )
         },
-    )
-    .await
+    );
+    futures_lite::future::or(watching, latch.track(conn)).await
 }
 
 pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<(), String> {
@@ -36,6 +37,7 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
             ssid,
             security,
             hidden,
+            all_users,
         } => {
             nm::wifi_join(
                 conn,
@@ -45,6 +47,7 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
                     ssid,
                     security: *security,
                     hidden: *hidden,
+                    all_users: *all_users,
                     credential: secret.map_or(nm::Credential::None, nm::Credential::Password),
                 },
             )
@@ -55,6 +58,7 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
             ap,
             ssid,
             hidden,
+            all_users,
             eap,
         } => {
             nm::wifi_join(
@@ -65,14 +69,18 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
                     ssid,
                     security: Security::Enterprise,
                     hidden: *hidden,
+                    all_users: *all_users,
                     credential: nm::Credential::Eap(eap),
                 },
             )
             .await
         }
-        Op::WiredEnterprise { device, name, eap } => {
-            nm::wired_connect_8021x(conn, device, name, eap).await
-        }
+        Op::WiredEnterprise {
+            device,
+            name,
+            all_users,
+            eap,
+        } => nm::wired_connect_8021x(conn, device, name, eap, *all_users).await,
         Op::WifiDisconnect { device } => nm::wifi_disconnect(conn, device).await,
         Op::WifiForget { ssid } => nm::wifi_forget(conn, ssid).await,
         Op::VpnConnect { uuid } => nm::vpn_connect(conn, uuid).await,

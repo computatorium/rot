@@ -293,6 +293,7 @@ enum Ask {
     Vpn(Box<netforms::VpnFlow>),
     Conn(Box<netforms::ConnFlow>),
     Hotspot(String),
+    Confirm(Box<Op>),
     ResetPage(Vec<(Target, String)>),
 
     Bluetooth { id: u64, kind: AskKind },
@@ -2201,6 +2202,14 @@ impl Settings {
             ) => {
                 self.say(ui, &format!("Connecting to {ssid}\u{2026}"), false);
             }
+            (Ok(()), Op::Hotspot { ssid, password, .. }) => self.say(
+                ui,
+                &format!(
+                    "Hotspot {ssid} is on. Password: {}. Write it down; it is not shown again.",
+                    password.expose()
+                ),
+                false,
+            ),
             (Ok(()), _) => self.clear_as(ui, "op"),
         }
     }
@@ -2329,6 +2338,7 @@ impl Settings {
             ssid,
             security,
             hidden,
+            ..
         } = &op
         else {
             return;
@@ -2348,6 +2358,10 @@ impl Settings {
         } else {
             self.act_async(ui, op, None);
         }
+    }
+
+    fn hotspot_drops_uplink(&self) -> bool {
+        matches!(&self.data.net, Feed::Up(n) if rot_desktop::nm_conn::drops_uplink(n))
     }
 
     fn ask(&mut self, ui: &mut Ui, kind: FormKind) {
@@ -2514,11 +2528,25 @@ impl Settings {
                     netforms::ConnNext::Run(op) => self.act_async(ui, *op, None),
                 }
             }
+            Ask::Confirm(op) => {
+                if r.is(MESSAGE_CONFIRM) {
+                    self.act_async(ui, *op, None);
+                }
+            }
             Ask::Hotspot(device) => {
                 if !r.is(dialogs::CONNECT) {
                     return;
                 }
                 match netforms::hotspot_op(device, &mut r) {
+                    Ok(op) if self.hotspot_drops_uplink() => {
+                        let spec = MessageDialog::confirm(
+                            "Start the hotspot?",
+                            "Wi-Fi is your only connection to the internet. The hotspot uses the same adapter, so this computer will go offline and have nothing to share.",
+                            "Start anyway",
+                        )
+                        .spec();
+                        ui.open_dialog_tagged(spec, Ask::Confirm(Box::new(op)));
+                    }
                     Ok(op) => self.act_async(ui, op, None),
                     Err(e) => self.say(ui, &e, true),
                 }
@@ -2527,6 +2555,25 @@ impl Settings {
                 if !r.is(dialogs::CONNECT) {
                     return;
                 }
+                let all = r.bool(dialogs::ALL_USERS_KEY).unwrap_or(false);
+                let op = match op {
+                    Op::WifiConnect {
+                        device,
+                        ap,
+                        ssid,
+                        security,
+                        hidden,
+                        ..
+                    } => Op::WifiConnect {
+                        device,
+                        ap,
+                        ssid,
+                        security,
+                        hidden,
+                        all_users: all,
+                    },
+                    other => other,
+                };
                 match r.take_text(dialogs::PASSWORD).filter(|t| !t.is_empty()) {
                     Some(typed) => self.act_async(ui, op, Some(Secret::new(typed))),
                     None => self.say(ui, "A password is needed to connect.", true),

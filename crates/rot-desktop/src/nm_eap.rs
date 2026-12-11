@@ -1,11 +1,11 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use rot_sys::secret::Secret;
 use zbus::zvariant::Value;
 
-pub type Section = HashMap<&'static str, Value<'static>>;
+use crate::nm_types::{Section, UnknownName, named_enum};
+
+pub const SYSTEM_CA_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
 
 const MAX_DOMAIN: usize = 253;
 
@@ -18,7 +18,7 @@ pub enum EapError {
     #[error("{0} is not an existing file; choose it with the file picker")]
     NotAFile(String),
     #[error(
-        "validating with the system certificates needs the server name the certificate must carry (for example radius.example.edu); enter it, or choose a CA certificate file"
+        "validating the server needs the name its certificate must carry (for example radius.example.edu); enter it"
     )]
     NoDomain,
     #[error("{0:?} is not a valid server name (letters, digits, dots and hyphens only)")]
@@ -33,46 +33,11 @@ pub enum EapError {
         phase2: &'static str,
         allowed: String,
     },
-    #[error("{0} is not a known {1}")]
-    Unknown(String, &'static str),
+    #[error(transparent)]
+    Unknown(#[from] UnknownName),
 }
 
-macro_rules! named {
-    ($ty:ident, $what:literal, { $($variant:ident => $name:literal, $label:literal;)+ }) => {
-        impl $ty {
-            pub const ALL: &'static [$ty] = &[$($ty::$variant),+];
-
-            pub fn name(self) -> &'static str {
-                match self { $($ty::$variant => $name),+ }
-            }
-
-            pub fn label(self) -> &'static str {
-                match self { $($ty::$variant => $label),+ }
-            }
-        }
-
-        impl FromStr for $ty {
-            type Err = EapError;
-
-            fn from_str(s: &str) -> Result<$ty, EapError> {
-                $ty::ALL
-                    .iter()
-                    .copied()
-                    .find(|v| v.name().eq_ignore_ascii_case(s.trim()))
-                    .ok_or_else(|| EapError::Unknown(s.to_string(), $what))
-            }
-        }
-    };
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Peap,
-    Ttls,
-    Tls,
-}
-
-named!(Kind, "authentication method", {
+named_enum!(Kind, "authentication method", {
     Peap => "peap", "PEAP (user name and password)";
     Ttls => "ttls", "Tunnelled TLS (user name and password)";
     Tls => "tls", "TLS (client certificate)";
@@ -92,28 +57,14 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Phase2 {
-    MsChapV2,
-    Pap,
-    Gtc,
-}
-
-named!(Phase2, "inner authentication", {
+named_enum!(Phase2, "inner authentication", {
     MsChapV2 => "mschapv2", "MSCHAPv2";
     Pap => "pap", "PAP";
     Gtc => "gtc", "GTC";
 });
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Validation {
-    System,
-    CaFile,
-    Unvalidated,
-}
-
-named!(Validation, "certificate validation", {
-    System => "system", "Use the system certificates";
+named_enum!(Validation, "certificate validation", {
+    System => "system", "Use the system certificate bundle";
     CaFile => "ca-file", "Choose a CA certificate file";
     Unvalidated => "none", "Do not validate the server (insecure)";
 });
@@ -187,19 +138,23 @@ impl Draft {
                 }
             }
         };
-        let domain = Some(self.domain.trim().to_string()).filter(|d| !d.is_empty());
-        if let Some(d) = &domain {
-            valid_domain(d)?;
-        }
+        let domain = self.domain.trim().to_string();
         let trust = match self.validation {
-            Validation::System => Trust::System {
-                domain: domain.ok_or(EapError::NoDomain)?,
-            },
-            Validation::CaFile => Trust::File {
-                ca: file(&self.ca_file).map_err(|_| EapError::NoCa)?,
-                domain,
-            },
             Validation::Unvalidated => Trust::Unvalidated,
+            checked => {
+                if domain.is_empty() {
+                    return Err(EapError::NoDomain);
+                }
+                valid_domain(&domain)?;
+                if checked == Validation::System {
+                    Trust::System { domain }
+                } else {
+                    Trust::File {
+                        ca: file(&self.ca_file).map_err(|_| EapError::NoCa)?,
+                        domain,
+                    }
+                }
+            }
         };
         Ok(Eap {
             identity,
@@ -253,7 +208,7 @@ pub enum Trust {
     },
     File {
         ca: PathBuf,
-        domain: Option<String>,
+        domain: String,
     },
     Unvalidated,
 }
@@ -266,6 +221,10 @@ pub struct Eap {
     pub trust: Trust,
 }
 
+pub fn secret_flags(agent_owned: bool) -> u32 {
+    u32::from(agent_owned)
+}
+
 pub fn file_url(p: &Path) -> Vec<u8> {
     let mut v = b"file://".to_vec();
     v.extend_from_slice(p.as_os_str().as_encoded_bytes());
@@ -274,7 +233,7 @@ pub fn file_url(p: &Path) -> Vec<u8> {
 }
 
 impl Eap {
-    pub fn settings(&self) -> Section {
+    pub fn settings(&self, agent_owned: bool) -> Section {
         let mut s = Section::new();
         s.insert("identity", Value::from(self.identity.clone()));
         if let Some(a) = &self.anonymous_identity {
@@ -289,6 +248,7 @@ impl Eap {
                 s.insert("eap", Value::from(vec![kind.name().to_string()]));
                 s.insert("phase2-auth", Value::from(phase2.name().to_string()));
                 s.insert("password", Value::from(password.expose().to_string()));
+                s.insert("password-flags", Value::from(secret_flags(agent_owned)));
             }
             Method::Tls {
                 client_cert,
@@ -303,19 +263,24 @@ impl Eap {
                         "private-key-password",
                         Value::from(p.expose().to_string()),
                     );
+                    s.insert(
+                        "private-key-password-flags",
+                        Value::from(secret_flags(agent_owned)),
+                    );
                 }
             }
         }
         match &self.trust {
             Trust::System { domain } => {
-                s.insert("system-ca-certs", Value::from(true));
+                s.insert(
+                    "ca-cert",
+                    Value::from(file_url(Path::new(SYSTEM_CA_BUNDLE))),
+                );
                 s.insert("domain-suffix-match", Value::from(domain.clone()));
             }
             Trust::File { ca, domain } => {
                 s.insert("ca-cert", Value::from(file_url(ca)));
-                if let Some(d) = domain {
-                    s.insert("domain-suffix-match", Value::from(d.clone()));
-                }
+                s.insert("domain-suffix-match", Value::from(domain.clone()));
             }
             Trust::Unvalidated => {}
         }

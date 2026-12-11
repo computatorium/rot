@@ -43,6 +43,7 @@ fn certificate(extensions: &[&str]) -> Ty {
 }
 
 const CERT_FILES: &[&str] = &["pem", "crt", "cer", "der"];
+pub const ALL_USERS: &str = "Available to all users (asks for administrator approval)";
 const KEY_FILES: &[&str] = &["pem", "key", "der"];
 
 fn body(network: &str, stage: Stage, draft: &Draft, error: Option<&str>) -> DialogBody {
@@ -86,6 +87,7 @@ impl Target {
 }
 
 pub struct Flow {
+    all_users: bool,
     target: Target,
     stage: Stage,
     draft: Draft,
@@ -100,6 +102,7 @@ pub enum Next {
 impl Flow {
     pub fn start(target: Target) -> Box<Flow> {
         Box::new(Flow {
+            all_users: false,
             target,
             stage: Stage::Choose,
             draft: Draft::new(Kind::Peap, Validation::System),
@@ -108,7 +111,7 @@ impl Flow {
     }
 
     pub fn spec(&self) -> DialogSpec {
-        spec(self.target.label(), self.stage, &self.draft, self.error.as_deref())
+        spec(self.target.label(), self.stage, &self.draft, self.error.as_deref(), self.all_users)
     }
 
     pub fn answer(mut self: Box<Flow>, mut r: DialogResult) -> Next {
@@ -120,6 +123,7 @@ impl Flow {
             }
             Stage::Details => {
                 read_details(&mut r, &mut self.draft);
+                self.all_users = r.bool("all-users").unwrap_or(false);
                 match self.draft.clone().build() {
                     Ok(eap) => return Next::Run(Box::new(self.op(eap))),
                     Err(e) => self.error = Some(e.to_string()),
@@ -142,11 +146,13 @@ impl Flow {
                 ap: ap.clone(),
                 ssid: ssid.clone(),
                 hidden: *hidden,
+                all_users: self.all_users,
                 eap,
             },
             Target::Wired { device, name } => Op::WiredEnterprise {
                 device: device.clone(),
                 name: name.clone(),
+                all_users: self.all_users,
                 eap,
             },
         }
@@ -180,10 +186,17 @@ pub fn hidden_op(device: String, ssid: &str, security: &str) -> Result<Op, Strin
         ssid: ssid.to_string(),
         security,
         hidden: true,
+        all_users: false,
     })
 }
 
-pub fn spec(network: &str, stage: Stage, draft: &Draft, error: Option<&str>) -> DialogSpec {
+pub fn spec(
+    network: &str,
+    stage: Stage,
+    draft: &Draft,
+    error: Option<&str>,
+    all_users: bool,
+) -> DialogSpec {
     let title = match stage {
         Stage::Choose => "Network security",
         Stage::Details => "Sign in",
@@ -203,7 +216,7 @@ pub fn spec(network: &str, stage: Stage, draft: &Draft, error: Option<&str>) -> 
                 choice(Validation::ALL, Validation::name, Validation::label),
                 draft.validation.name(),
             ),
-        Stage::Details => details(s, draft),
+        Stage::Details => details(s, draft).check_field("all-users", ALL_USERS, all_users),
     };
     dialogs::with_buttons(
         s,
@@ -291,10 +304,6 @@ pub struct VpnFlow {
     error: Option<String>,
 }
 
-fn tags<T: Copy>(all: &[T], name: fn(T) -> &'static str, label: fn(T) -> &'static str) -> Ty {
-    choice(all, name, label)
-}
-
 impl VpnFlow {
     pub fn start() -> Box<VpnFlow> {
         Box::new(VpnFlow {
@@ -318,7 +327,7 @@ impl VpnFlow {
             .pick_field(
                 "vpn-kind",
                 "Type",
-                tags(vpn::Kind::ALL, vpn::Kind::name, vpn::Kind::label),
+                choice(vpn::Kind::ALL, vpn::Kind::name, vpn::Kind::label),
                 d.kind.name(),
             );
             return dialogs::with_buttons(s, "Next");
@@ -347,26 +356,19 @@ impl VpnFlow {
                 .pick_field(
                     "auth",
                     "Authentication",
-                    tags(vpn::OpenVpnAuth::ALL, vpn::OpenVpnAuth::name, vpn::OpenVpnAuth::label),
+                    choice(vpn::OpenVpnAuth::ALL, vpn::OpenVpnAuth::name, vpn::OpenVpnAuth::label),
                     d.openvpn_auth.name(),
                 )
                 .text_field("username", "User name", d.username.clone())
-                .pick_field("ca", "CA certificate (optional)", certificate(CERT_FILES), d.ca.clone())
+                .pick_field("ca", "CA certificate (needed for certificate login)", certificate(CERT_FILES), d.ca.clone())
                 .pick_field("cert", "Client certificate", certificate(CERT_FILES), d.cert.clone())
-                .pick_field("key", "Private key", certificate(KEY_FILES), d.key.clone()),
-            vpn::Kind::OpenConnect => s
-                .pick_field(
-                    "protocol",
-                    "Protocol",
-                    tags(vpn::Protocol::ALL, vpn::Protocol::name, vpn::Protocol::label),
-                    d.protocol.name(),
-                )
-                .text_field("username", "User name (optional)", d.username.clone()),
+                .pick_field("key", "Private key", certificate(KEY_FILES), d.key.clone())
+                .check_field("encrypted-key", "The private key has a password", d.encrypted_key),
             vpn::Kind::Ipsec => s
                 .pick_field(
                     "auth",
                     "Authentication",
-                    tags(vpn::IpsecAuth::ALL, vpn::IpsecAuth::name, vpn::IpsecAuth::label),
+                    choice(vpn::IpsecAuth::ALL, vpn::IpsecAuth::name, vpn::IpsecAuth::label),
                     d.ipsec_auth.name(),
                 )
                 .text_field("username", "User name", d.username.clone())
@@ -374,7 +376,7 @@ impl VpnFlow {
                 .pick_field("cert", "Client certificate (certificate login)", certificate(CERT_FILES), d.cert.clone())
                 .pick_field("key", "Private key (certificate login)", certificate(KEY_FILES), d.key.clone()),
         };
-        dialogs::with_buttons(s, "Add")
+        dialogs::with_buttons(s.check_field("all-users", ALL_USERS, d.all_users), "Add")
     }
 
     pub fn answer(mut self: Box<VpnFlow>, mut r: DialogResult) -> VpnNext {
@@ -405,12 +407,11 @@ impl VpnFlow {
         d.cert = text(&r, "cert");
         d.key = text(&r, "key");
         d.tcp = r.bool("tcp").unwrap_or(false);
+        d.encrypted_key = r.bool("encrypted-key").unwrap_or(false);
+        d.all_users = r.bool("all-users").unwrap_or(false);
         if let Some(a) = r.text("auth") {
             d.openvpn_auth = a.parse().unwrap_or(d.openvpn_auth);
             d.ipsec_auth = a.parse().unwrap_or(d.ipsec_auth);
-        }
-        if let Some(p) = r.text("protocol").and_then(|t| t.parse().ok()) {
-            d.protocol = p;
         }
         d.private_key = r.take_text("private-key").map_or_else(Secret::default, Secret::new);
         d.preshared_key = r.take_text("preshared-key").map_or_else(Secret::default, Secret::new);
@@ -457,22 +458,30 @@ impl ConnFlow {
             .pick_field(
                 "metered",
                 "Data use",
-                tags(conn::Metered::ALL, conn::Metered::name, conn::Metered::label),
+                choice(conn::Metered::ALL, conn::Metered::name, conn::Metered::label),
                 d.metered.name(),
             )
             .pick_field(
-                "method",
+                "method4",
                 "IPv4 address",
-                tags(conn::Method::ALL, conn::Method::name, conn::Method::label),
-                d.method.name(),
+                choice(conn::Method::ALL, conn::Method::name, conn::Method::label),
+                d.ipv4.method.name(),
             )
-            .text_field("address", "Address with prefix (manual), such as 192.168.1.20/24", d.address.clone())
-            .text_field("gateway", "Gateway (manual)", d.gateway.clone())
+            .text_field("address4", "IPv4 address with prefix (manual), such as 192.168.1.20/24", d.ipv4.address.clone())
+            .text_field("gateway4", "IPv4 gateway (manual)", d.ipv4.gateway.clone())
+            .pick_field(
+                "method6",
+                "IPv6 address",
+                choice(conn::Method::ALL, conn::Method::name, conn::Method::label),
+                d.ipv6.method.name(),
+            )
+            .text_field("address6", "IPv6 address with prefix (manual), such as fd00::20/64", d.ipv6.address.clone())
+            .text_field("gateway6", "IPv6 gateway (manual)", d.ipv6.gateway.clone())
             .text_field("dns", "DNS servers (comma separated, empty for automatic)", d.dns.clone())
             .pick_field(
                 "mac",
                 "Hardware address",
-                tags(conn::Mac::ALL, conn::Mac::name, conn::Mac::label),
+                choice(conn::Mac::ALL, conn::Mac::name, conn::Mac::label),
                 d.mac.name(),
             )
             .text_field("mtu", "MTU (empty for automatic)", d.mtu.clone())
@@ -485,10 +494,13 @@ impl ConnFlow {
         let d = &mut self.draft;
         d.autoconnect = r.bool("autoconnect").unwrap_or(d.autoconnect);
         d.metered = text("metered").parse().unwrap_or(d.metered);
-        d.method = text("method").parse().unwrap_or(d.method);
+        d.ipv4.method = text("method4").parse().unwrap_or(d.ipv4.method);
+        d.ipv6.method = text("method6").parse().unwrap_or(d.ipv6.method);
         d.mac = text("mac").parse().unwrap_or(d.mac);
-        d.address = text("address");
-        d.gateway = text("gateway");
+        d.ipv4.address = text("address4");
+        d.ipv4.gateway = text("gateway4");
+        d.ipv6.address = text("address6");
+        d.ipv6.gateway = text("gateway6");
         d.dns = text("dns");
         d.mtu = text("mtu");
         d.pac = text("pac");
@@ -509,17 +521,22 @@ pub fn hotspot_spec() -> DialogSpec {
     let s = DialogSpec::new(
         "Share this connection",
         DialogBody::Text(
-            "Turns this computer into a Wi-Fi access point that shares its internet connection. Other devices join with the name and password below.".into(),
+            "Turns this computer into a Wi-Fi access point that shares its internet connection. Leave the password empty to have a strong one made for you.".into(),
         ),
     )
     .text_field("ssid", "Network name", "")
-    .password_field("password", "Password (8 to 63 characters)");
+    .password_field("password", "Password (12 to 63 characters, or empty)");
     dialogs::with_buttons(s, "Start")
 }
 
 pub fn hotspot_op(device: String, r: &mut DialogResult) -> Result<Op, String> {
     let ssid = r.text("ssid").unwrap_or_default().trim().to_string();
-    let password = Secret::new(r.take_text("password").unwrap_or_default());
+    let typed = r.take_text("password").unwrap_or_default();
+    let password = if typed.is_empty() {
+        conn::generate_password().ok_or("The system could not make a random password.")?
+    } else {
+        Secret::new(typed)
+    };
     conn::hotspot_settings(&ssid, &password).map_err(|e| e.to_string())?;
     Ok(Op::Hotspot {
         device,

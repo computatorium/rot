@@ -15,6 +15,7 @@ pub mod mpris;
 pub mod nm;
 pub mod nm_conn;
 pub mod nm_eap;
+pub mod nm_types;
 pub mod nm_vpn;
 pub mod notify;
 pub mod outputs;

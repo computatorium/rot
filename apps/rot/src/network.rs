@@ -41,7 +41,7 @@ pub enum NetworkCmd {
 
     #[command(
         about = "Share this connection over Wi-Fi",
-        long_about = "Start a Wi-Fi access point that shares the internet connection. The password (8 to 63 characters) is asked for with no echo, or read from --password-fd.",
+        long_about = "Start a Wi-Fi access point that shares the internet connection. The password (12 to 63 characters) is asked for with no echo, or read from --password-fd; leave it empty to have a strong one made and shown once. The hotspot uses your Wi-Fi adapter, so it refuses to start when Wi-Fi is your only uplink unless you pass --yes.",
         after_help = "Examples:\n  rot network hotspot MyHotspot"
     )]
     Hotspot {
@@ -50,6 +50,9 @@ pub enum NetworkCmd {
 
         #[arg(long, value_name = "FD", help = "Read the password from this file descriptor")]
         password_fd: Option<u32>,
+
+        #[arg(long, help = "Start even if this takes Wi-Fi away from this computer's only uplink")]
+        yes: bool,
     },
 
     #[command(
@@ -131,10 +134,16 @@ pub struct EapArgs {
     domain: Option<String>,
 
     #[arg(long, help = "Client certificate file (TLS)")]
-    client_cert: Option<std::path::PathBuf>,
+    cert_file: Option<std::path::PathBuf>,
 
     #[arg(long, help = "Private key file (TLS)")]
-    private_key: Option<std::path::PathBuf>,
+    key_file: Option<std::path::PathBuf>,
+
+    #[arg(
+        long,
+        help = "Make the connection available to all users (asks for administrator approval); the default is your account only"
+    )]
+    all_users: bool,
 
     #[arg(long, help = "The private key is encrypted: ask for its password")]
     encrypted_key: bool,
@@ -187,8 +196,8 @@ impl EapArgs {
         draft.anonymous_identity = self.anonymous_identity.clone().unwrap_or_default();
         draft.ca_file = path(&self.ca_cert);
         draft.domain = self.domain.clone().unwrap_or_default();
-        draft.client_cert = path(&self.client_cert);
-        draft.private_key = path(&self.private_key);
+        draft.client_cert = path(&self.cert_file);
+        draft.private_key = path(&self.key_file);
         if kind.uses_password() {
             draft.password = ask("Network password: ", self.password_fd)?;
         } else if self.encrypted_key {
@@ -222,6 +231,15 @@ pub enum ConnectionCmd {
 
         #[arg(long, help = "Manual IPv4 gateway")]
         gateway: Option<String>,
+
+        #[arg(long, help = "IPv6 method: auto, manual or disabled")]
+        ipv6: Option<nm_conn::Method>,
+
+        #[arg(long, help = "Manual IPv6 address with prefix, such as fd00::20/64")]
+        address6: Option<String>,
+
+        #[arg(long, help = "Manual IPv6 gateway")]
+        gateway6: Option<String>,
 
         #[arg(long, help = "DNS servers, comma separated; empty for automatic")]
         dns: Option<String>,
@@ -264,7 +282,7 @@ pub enum WifiCmd {
 
     #[command(
         about = "Join a Wi-Fi network",
-        long_about = "Join a network in range, or a hidden one with --hidden. Open, WEP, WPA, WPA3 and WPA-Enterprise (802.1X) networks are supported. Passwords are asked for with no echo, or read from --password-fd; they are never arguments.",
+        long_about = "Join a network in range, or a hidden one with --hidden. Open, WPA, WPA3 and WPA-Enterprise (802.1X) networks are supported; WEP is not. A saved network connects without any options. New connections belong to your account unless you pass --all-users. Passwords are asked for with no echo, or read from --password-fd; they are never arguments.",
         after_help = "Examples:\n  rot network wifi connect Home\n  rot network wifi connect Cafe --hidden --security wpa\n  rot network wifi connect eduroam --eap peap --phase2 mschapv2 --identity me@uni.edu --system-ca --domain radius.uni.edu"
     )]
     Connect {
@@ -277,16 +295,9 @@ pub enum WifiCmd {
         #[arg(
             long,
             value_parser = parse_security,
-            help = "Security of a hidden network: open, wep, wpa, wpa3 or enterprise"
+            help = "Security of a hidden network: open, wpa, wpa3 or enterprise"
         )]
         security: Option<Security>,
-
-        #[arg(
-            long,
-            value_name = "FD",
-            help = "Read the password from this file descriptor instead of asking"
-        )]
-        password_fd: Option<u32>,
 
         #[command(flatten)]
         eap: EapArgs,
@@ -310,7 +321,7 @@ pub enum WifiCmd {
 
 #[derive(Args)]
 pub struct VpnAdd {
-    #[arg(help = "wireguard, openvpn, openconnect or ipsec")]
+    #[arg(help = "wireguard, openvpn or ipsec")]
     kind: nm_vpn::Kind,
 
     #[arg(help = "A name for the connection")]
@@ -340,8 +351,8 @@ pub struct VpnAdd {
     #[arg(long, help = "WireGuard: also ask for a preshared key")]
     preshared: bool,
 
-    #[arg(long, value_name = "FD", help = "WireGuard: read the private key from this file descriptor")]
-    private_key_fd: Option<u32>,
+    #[arg(long, value_name = "FD", help = "WireGuard: read the private key text from this file descriptor")]
+    wireguard_key_fd: Option<u32>,
 
     #[arg(long, value_name = "FD", help = "WireGuard: read the preshared key from this file descriptor")]
     preshared_key_fd: Option<u32>,
@@ -352,9 +363,6 @@ pub struct VpnAdd {
     #[arg(long, help = "OpenVPN: password, certificate or both; IPsec: eap or key")]
     auth: Option<String>,
 
-    #[arg(long, help = "OpenConnect: anyconnect, globalprotect or pulse")]
-    protocol: Option<nm_vpn::Protocol>,
-
     #[arg(long, help = "User name")]
     username: Option<String>,
 
@@ -362,10 +370,19 @@ pub struct VpnAdd {
     ca_cert: Option<std::path::PathBuf>,
 
     #[arg(long, help = "Client certificate file")]
-    client_cert: Option<std::path::PathBuf>,
+    cert_file: Option<std::path::PathBuf>,
 
     #[arg(long, help = "Private key file")]
-    private_key: Option<std::path::PathBuf>,
+    key_file: Option<std::path::PathBuf>,
+
+    #[arg(long, help = "OpenVPN: the private key file has a password")]
+    encrypted_key: bool,
+
+    #[arg(
+        long,
+        help = "Make the connection available to all users (asks for administrator approval)"
+    )]
+    all_users: bool,
 }
 
 #[derive(Subcommand)]
@@ -384,8 +401,8 @@ pub enum VpnCmd {
 
     #[command(
         about = "Create a VPN connection",
-        long_about = "Create a WireGuard, OpenVPN, OpenConnect (AnyConnect, GlobalProtect, Pulse) or IPsec/IKEv2 connection. OpenVPN, OpenConnect and IPsec need their NetworkManager plugin; if it is missing the error names the optional group to install. Passwords and one-time codes are asked for when you connect (and can be kept in the Secrets vault). A WireGuard private key is asked for with no echo, or read from --private-key-fd; it is never an argument.",
-        after_help = "Examples:\n  rot network vpn add wireguard home --server vpn.example.com --port 51820 --address 10.0.0.2/24 --peer-key KEY= --dns 10.0.0.1\n  rot network vpn add openvpn work --server vpn.example.com --auth password --username me --ca-cert /home/me/ca.pem\n  rot network vpn add openconnect campus --server vpn.example.edu --protocol anyconnect --username me"
+        long_about = "Create a WireGuard, OpenVPN or IPsec/IKEv2 connection. OpenVPN and IPsec need their NetworkManager plugin; if it is missing the error names the optional group to install. Passwords and one-time codes are asked for when you connect (and can be kept in the Secrets vault). A WireGuard private key is asked for with no echo, or read from --private-key-fd; it is never an argument.",
+        after_help = "Examples:\n  rot network vpn add wireguard home --server vpn.example.com --port 51820 --address 10.0.0.2/24 --peer-key KEY= --dns 10.0.0.1\n  rot network vpn add openvpn work --server vpn.example.com --auth password --username me --ca-cert /home/me/ca.pem --all-users"
     )]
     Add(Box<VpnAdd>),
 
@@ -409,7 +426,7 @@ pub enum VpnCmd {
 }
 
 fn parse_security(s: &str) -> Result<Security, String> {
-    Security::from_name(s).ok_or_else(|| format!("{s:?} is not open, wep, wpa, wpa3 or enterprise"))
+    Security::from_name(s).ok_or_else(|| format!("{s:?} is not open, wpa, wpa3 or enterprise"))
 }
 
 impl NetworkCmd {
@@ -536,9 +553,6 @@ fn vpn_add(a: VpnAdd) -> Result<()> {
     }
     d.mtu = a.mtu.unwrap_or_default();
     d.tcp = a.tcp;
-    if let Some(p) = a.protocol {
-        d.protocol = p;
-    }
     if let Some(auth) = &a.auth {
         match a.kind {
             nm_vpn::Kind::OpenVpn => d.openvpn_auth = auth.parse().map_err(|e| anyhow!("{e}"))?,
@@ -551,10 +565,12 @@ fn vpn_add(a: VpnAdd) -> Result<()> {
         p.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
     };
     d.ca = path(&a.ca_cert);
-    d.cert = path(&a.client_cert);
-    d.key = path(&a.private_key);
+    d.cert = path(&a.cert_file);
+    d.key = path(&a.key_file);
+    d.encrypted_key = a.encrypted_key;
+    d.all_users = a.all_users;
     if a.kind == nm_vpn::Kind::WireGuard {
-        d.private_key = ask("WireGuard private key: ", a.private_key_fd)?;
+        d.private_key = ask("WireGuard private key: ", a.wireguard_key_fd)?;
         if a.preshared {
             d.preshared_key = ask("Preshared key: ", a.preshared_key_fd)?;
         }
@@ -567,12 +583,13 @@ fn done_bus(r: Result<(), String>) -> Result<()> {
     r.map_err(|e| anyhow!(e))
 }
 
+const ACTIVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 fn wifi_connect(
     s: &NetState,
     ssid: &str,
     hidden: bool,
     security: Option<Security>,
-    password_fd: Option<u32>,
     eap: &EapArgs,
 ) -> Result<()> {
     let seen = s.aps.iter().find(|a| a.ssid == ssid);
@@ -583,7 +600,7 @@ fn wifi_connect(
                 usage!("this computer has no Wi-Fi adapter");
             };
             let Some(sec) = security else {
-                usage!("a hidden network needs --security open, wep, wpa, wpa3 or enterprise");
+                usage!("a hidden network needs --security open, wpa, wpa3 or enterprise");
             };
             (d.path.clone(), "/".to_string(), sec)
         }
@@ -591,16 +608,20 @@ fn wifi_connect(
             "{ssid:?} is not in range; run `rot network wifi` to see networks, or add --hidden"
         ),
     };
+    let known = s.aps.iter().any(|a| a.ssid == ssid && a.known)
+        || s.saved.iter().any(|c| c.wifi && c.name == ssid);
     let secret;
     let eap_built;
-    let credential = if security.needs_eap() {
+    let credential = if known {
+        nm::Credential::None
+    } else if security.needs_eap() {
         eap_built = eap
             .draft("a WPA-Enterprise network")?
             .build()
             .map_err(|e| anyhow!("{e}"))?;
         nm::Credential::Eap(&eap_built)
-    } else if security.needs_password() && !s.aps.iter().any(|a| a.ssid == ssid && a.known) {
-        secret = rot_sys::term::prompt_secret("Network password: ", password_fd)
+    } else if security.needs_password() {
+        secret = rot_sys::term::prompt_secret("Network password: ", eap.password_fd)
             .map_err(|e| anyhow!("{e}"))?;
         nm::Credential::Password(&secret)
     } else {
@@ -612,9 +633,14 @@ fn wifi_connect(
         ssid,
         security,
         hidden,
+        all_users: eap.all_users,
         credential,
     };
-    block_on_bus(true, async |c| nm::wifi_join(c, &join).await).map_err(|e| anyhow!(e))
+    block_on_bus(true, async |c| {
+        nm::wifi_join(c, &join).await?;
+        nm::wait_activation(c, &device, ACTIVATION_WAIT).await
+    })
+    .map_err(|e| anyhow!(e))
 }
 
 pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
@@ -678,9 +704,9 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
                     autoconnect: c.props.autoconnect,
                     metered: c.props.metered.name(),
                     ipv4: match &c.props.ipv4 {
-                        nm_conn::Ipv4::Auto => "auto".to_string(),
-                        nm_conn::Ipv4::Disabled => "disabled".to_string(),
-                        nm_conn::Ipv4::Manual { address, .. } => address.text(),
+                        nm_conn::Ip::Auto => "auto".to_string(),
+                        nm_conn::Ip::Disabled => "disabled".to_string(),
+                        nm_conn::Ip::Manual { address, .. } => address.text(),
                     },
                     dns: c.props.dns.iter().map(ToString::to_string).collect(),
                 })
@@ -708,6 +734,9 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
                 ipv4,
                 address,
                 gateway,
+                ipv6,
+                address6,
+                gateway6,
                 dns,
                 mac,
                 mtu,
@@ -723,10 +752,13 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
                 d.autoconnect = a.on();
             }
             d.metered = metered.unwrap_or(d.metered);
-            d.method = ipv4.unwrap_or(d.method);
+            d.ipv4.method = ipv4.unwrap_or(d.ipv4.method);
+            d.ipv6.method = ipv6.unwrap_or(d.ipv6.method);
             d.mac = mac.unwrap_or(d.mac);
-            d.address = address.unwrap_or(d.address);
-            d.gateway = gateway.unwrap_or(d.gateway);
+            d.ipv4.address = address.unwrap_or(d.ipv4.address);
+            d.ipv4.gateway = gateway.unwrap_or(d.ipv4.gateway);
+            d.ipv6.address = address6.unwrap_or(d.ipv6.address);
+            d.ipv6.gateway = gateway6.unwrap_or(d.ipv6.gateway);
             d.dns = dns.unwrap_or(d.dns);
             d.mtu = mtu.unwrap_or(d.mtu);
             d.pac = pac.unwrap_or(d.pac);
@@ -737,19 +769,37 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
             })
             .map_err(|e| anyhow!(e))
         }
-        NetworkCmd::Hotspot { ssid, password_fd } => {
+        NetworkCmd::Hotspot {
+            ssid,
+            password_fd,
+            yes,
+        } => {
             let Some(dev) = s.devices.iter().find(|d| d.kind == nm::DevKind::Wifi) else {
                 usage!("this computer has no Wi-Fi adapter");
             };
+            if nm_conn::drops_uplink(&s) && !yes {
+                usage!("Wi-Fi is this computer's only connection and the hotspot would take it offline; add --yes to go on");
+            }
             let device = dev.path.clone();
-            let password = rot_sys::term::prompt_secret("Hotspot password: ", password_fd)
+            let typed = rot_sys::term::prompt_secret("Hotspot password (empty for a generated one): ", password_fd)
                 .map_err(|e| anyhow!("{e}"))?;
+            let (password, generated) = if typed.is_empty() {
+                let made = nm_conn::generate_password()
+                    .ok_or_else(|| anyhow!("the system could not make a random password"))?;
+                (made, true)
+            } else {
+                (typed, false)
+            };
             block_on_bus(true, async |c| {
                 nm_conn::hotspot(c, &device, &ssid, &password)
                     .await
                     .map_err(|e| e.to_string())
             })
-            .map_err(|e| anyhow!(e))
+            .map_err(|e| anyhow!(e))?;
+            if generated {
+                println!("Hotspot password: {}", password.expose());
+            }
+            Ok(())
         }
         NetworkCmd::Wired {
             cmd:
@@ -768,7 +818,8 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
             let device = dev.path.clone();
             let built = eap.draft("802.1X")?.build().map_err(|e| anyhow!("{e}"))?;
             done(block_on_bus(true, async |c| {
-                nm::wired_connect_8021x(c, &device, &name, &built).await
+                nm::wired_connect_8021x(c, &device, &name, &built, eap.all_users).await?;
+                nm::wait_activation(c, &device, ACTIVATION_WAIT).await
             }))
         }
         NetworkCmd::Wifi {
@@ -777,10 +828,9 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
                     ssid,
                     hidden,
                     security,
-                    password_fd,
                     eap,
                 }),
-        } => wifi_connect(&s, &ssid, hidden, security, password_fd, &eap),
+        } => wifi_connect(&s, &ssid, hidden, security, &eap),
         NetworkCmd::Wifi {
             cmd: Some(WifiCmd::On),
         } => done(block_on_bus(true, async |c| nm::set_wifi(c, true).await)),

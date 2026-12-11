@@ -1,19 +1,21 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use rot_sys::secret::Secret;
 use zbus::Connection;
-use zbus::zvariant::{OwnedObjectPath, Value};
+use zbus::zvariant::Value;
 
-use crate::nm::proxy;
-use crate::nm_eap::Section;
+use crate::nm::{add_connection, current_user};
+use crate::nm_types::{BadCidr, Cidr, Section, Settings, UnknownName, list, named_enum};
 
 const PLUGIN_DIR: &str = "/usr/lib/NetworkManager/VPN";
 const MAX_NAME: usize = 64;
 const MAX_HOST: usize = 253;
 const IFACE_MAX: usize = 15;
+const IFACE_SLUG: usize = 9;
+const DNS_PRIORITY: i32 = -100;
+const AGENT_OWNED: &str = "1";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum VpnError {
@@ -32,8 +34,8 @@ pub enum VpnError {
     BadPort(String),
     #[error("{0:?} is not an IP address")]
     BadIp(String),
-    #[error("{0:?} is not an address with a prefix, such as 10.0.0.2/24")]
-    BadCidr(String),
+    #[error(transparent)]
+    BadCidr(#[from] BadCidr),
     #[error("{what} is not a valid WireGuard key (44 characters of base64)")]
     BadKey { what: &'static str },
     #[error("{0} is not an existing file; choose it with the file picker")]
@@ -42,44 +44,21 @@ pub enum VpnError {
     Missing(&'static str),
     #[error("{0:?} is not a number")]
     BadNumber(String),
-    #[error("{0} is not a known {1}")]
-    Unknown(String, &'static str),
+    #[error(transparent)]
+    Unknown(#[from] UnknownName),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    WireGuard,
-    OpenVpn,
-    OpenConnect,
-    Ipsec,
-}
+named_enum!(Kind, "VPN type", {
+    WireGuard => "wireguard", "WireGuard";
+    OpenVpn => "openvpn", "OpenVPN";
+    Ipsec => "ipsec", "IPsec/IKEv2 (strongSwan)";
+});
 
 impl Kind {
-    pub const ALL: &'static [Kind] = &[Kind::WireGuard, Kind::OpenVpn, Kind::OpenConnect, Kind::Ipsec];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Kind::WireGuard => "wireguard",
-            Kind::OpenVpn => "openvpn",
-            Kind::OpenConnect => "openconnect",
-            Kind::Ipsec => "ipsec",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Kind::WireGuard => "WireGuard",
-            Kind::OpenVpn => "OpenVPN",
-            Kind::OpenConnect => "OpenConnect (AnyConnect, GlobalProtect, Pulse)",
-            Kind::Ipsec => "IPsec/IKEv2 (strongSwan)",
-        }
-    }
-
     pub fn group(self) -> Option<&'static str> {
         match self {
             Kind::WireGuard => None,
             Kind::OpenVpn => Some("vpn-openvpn"),
-            Kind::OpenConnect => Some("vpn-openconnect"),
             Kind::Ipsec => Some("vpn-ipsec"),
         }
     }
@@ -87,10 +66,9 @@ impl Kind {
     fn service(self) -> Option<(&'static str, &'static str)> {
         match self {
             Kind::WireGuard => None,
-            Kind::OpenVpn => Some(("org.freedesktop.NetworkManager.openvpn", "nm-openvpn-service.name")),
-            Kind::OpenConnect => Some((
-                "org.freedesktop.NetworkManager.openconnect",
-                "nm-openconnect-service.name",
+            Kind::OpenVpn => Some((
+                "org.freedesktop.NetworkManager.openvpn",
+                "nm-openvpn-service.name",
             )),
             Kind::Ipsec => Some((
                 "org.freedesktop.NetworkManager.strongswan",
@@ -115,106 +93,41 @@ impl Kind {
     }
 }
 
-impl FromStr for Kind {
-    type Err = VpnError;
+named_enum!(OpenVpnAuth, "OpenVPN authentication", {
+    Password => "password", "User name and password";
+    Certificate => "certificate", "Certificate";
+    Both => "both", "Certificate, user name and password";
+});
 
-    fn from_str(s: &str) -> Result<Kind, VpnError> {
-        Kind::ALL
-            .iter()
-            .copied()
-            .find(|k| k.name().eq_ignore_ascii_case(s.trim()))
-            .ok_or_else(|| VpnError::Unknown(s.to_string(), "VPN type"))
+impl OpenVpnAuth {
+    fn nm(self) -> &'static str {
+        match self {
+            OpenVpnAuth::Password => "password",
+            OpenVpnAuth::Certificate => "tls",
+            OpenVpnAuth::Both => "password-tls",
+        }
     }
 }
 
-macro_rules! simple_enum {
-    ($ty:ident, $what:literal, { $($v:ident => $name:literal, $label:literal, $nm:literal;)+ }) => {
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum $ty { $($v),+ }
-
-        impl $ty {
-            pub const ALL: &'static [$ty] = &[$($ty::$v),+];
-            pub fn name(self) -> &'static str { match self { $($ty::$v => $name),+ } }
-            pub fn label(self) -> &'static str { match self { $($ty::$v => $label),+ } }
-            fn nm(self) -> &'static str { match self { $($ty::$v => $nm),+ } }
-        }
-
-        impl FromStr for $ty {
-            type Err = VpnError;
-            fn from_str(s: &str) -> Result<$ty, VpnError> {
-                $ty::ALL.iter().copied().find(|v| v.name().eq_ignore_ascii_case(s.trim()))
-                    .ok_or_else(|| VpnError::Unknown(s.to_string(), $what))
-            }
-        }
-    };
-}
-
-simple_enum!(Protocol, "OpenConnect protocol", {
-    AnyConnect => "anyconnect", "Cisco AnyConnect", "anyconnect";
-    GlobalProtect => "globalprotect", "Palo Alto GlobalProtect", "gp";
-    Pulse => "pulse", "Pulse Connect Secure", "pulse";
+named_enum!(IpsecAuth, "IPsec authentication", {
+    Eap => "eap", "User name and password (EAP)";
+    Key => "key", "Certificate and private key";
 });
-
-simple_enum!(OpenVpnAuth, "OpenVPN authentication", {
-    Password => "password", "User name and password", "password";
-    Certificate => "certificate", "Certificate", "tls";
-    Both => "both", "Certificate, user name and password", "password-tls";
-});
-
-simple_enum!(IpsecAuth, "IPsec authentication", {
-    Eap => "eap", "User name and password (EAP)", "eap";
-    Key => "key", "Certificate and private key", "key";
-});
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Cidr {
-    pub addr: IpAddr,
-    pub prefix: u8,
-}
-
-impl FromStr for Cidr {
-    type Err = VpnError;
-
-    fn from_str(s: &str) -> Result<Cidr, VpnError> {
-        let bad = || VpnError::BadCidr(s.to_string());
-        let (a, p) = s.trim().split_once('/').ok_or_else(bad)?;
-        let addr: IpAddr = a.parse().map_err(|_| bad())?;
-        let prefix: u8 = p.parse().map_err(|_| bad())?;
-        let max = if addr.is_ipv4() { 32 } else { 128 };
-        if prefix > max {
-            return Err(bad());
-        }
-        Ok(Cidr { addr, prefix })
-    }
-}
-
-impl Cidr {
-    pub fn text(self) -> String {
-        format!("{}/{}", self.addr, self.prefix)
-    }
-}
-
-pub fn list<T: FromStr>(text: &str, bad: impl Fn(&str) -> VpnError) -> Result<Vec<T>, VpnError> {
-    text.split([',', ' ', '\n'])
-        .map(str::trim)
-        .filter(|t| !t.is_empty())
-        .map(|t| t.parse().map_err(|_| bad(t)))
-        .collect()
-}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
     pub kind: Kind,
     pub name: String,
+    pub all_users: bool,
     pub server: String,
     pub port: String,
     pub username: String,
     pub ca: String,
     pub cert: String,
     pub key: String,
+    pub encrypted_key: bool,
     pub tcp: bool,
     pub openvpn_auth: OpenVpnAuth,
-    pub protocol: Protocol,
     pub ipsec_auth: IpsecAuth,
     pub addresses: String,
     pub dns: String,
@@ -230,15 +143,16 @@ impl Draft {
         Draft {
             kind,
             name: String::new(),
+            all_users: false,
             server: String::new(),
             port: String::new(),
             username: String::new(),
             ca: String::new(),
             cert: String::new(),
             key: String::new(),
+            encrypted_key: false,
             tcp: false,
             openvpn_auth: OpenVpnAuth::Password,
-            protocol: Protocol::AnyConnect,
             ipsec_auth: IpsecAuth::Eap,
             addresses: String::new(),
             dns: String::new(),
@@ -254,7 +168,8 @@ impl Draft {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spec {
     pub name: String,
-    pub kind: Config,
+    pub all_users: bool,
+    pub config: Config,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -278,11 +193,7 @@ pub enum Config {
         ca: Option<PathBuf>,
         cert: Option<PathBuf>,
         key: Option<PathBuf>,
-    },
-    OpenConnect {
-        gateway: String,
-        protocol: Protocol,
-        username: String,
+        encrypted_key: bool,
     },
     Ipsec {
         gateway: String,
@@ -347,13 +258,20 @@ fn wg_key(text: &str, what: &'static str) -> Result<String, VpnError> {
     ok.then(|| t.to_string()).ok_or(VpnError::BadKey { what })
 }
 
-fn interface_name(name: &str) -> String {
-    let id: String = name
+fn fnv(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
+pub fn interface_name(name: &str) -> String {
+    let slug: String = name
         .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .take(IFACE_MAX)
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(IFACE_SLUG)
         .collect();
-    if id.is_empty() { "wg0".into() } else { id }
+    let id = format!("{slug}-{:05x}", fnv(name) & 0xf_ffff);
+    id.chars().take(IFACE_MAX).collect()
 }
 
 impl Draft {
@@ -364,17 +282,14 @@ impl Draft {
             return Err(VpnError::NoName);
         }
         let username = self.username.trim().to_string();
-        let kind = match self.kind {
+        let config = match self.kind {
             Kind::WireGuard => {
                 let private_key = wg_key(self.private_key.expose(), "the private key")?;
-                let endpoint = {
-                    let h = host(&self.server)?;
-                    match port(&self.port)? {
-                        Some(p) => format!("{h}:{p}"),
-                        None => return Err(VpnError::Missing("the server port")),
-                    }
+                let endpoint = match (host(&self.server)?, port(&self.port)?) {
+                    (h, Some(p)) => format!("{h}:{p}"),
+                    (_, None) => return Err(VpnError::Missing("the server port")),
                 };
-                let addresses: Vec<Cidr> = list(&self.addresses, |t| VpnError::BadCidr(t.into()))?;
+                let addresses: Vec<Cidr> = list(&self.addresses, |t| BadCidr(t.into()))?;
                 if addresses.is_empty() {
                     return Err(VpnError::Missing("the tunnel address"));
                 }
@@ -385,6 +300,10 @@ impl Draft {
                             .map_err(|_| VpnError::BadNumber(m.to_string()))?,
                     ),
                 };
+                let allowed_ips: Vec<Cidr> = list(&self.allowed_ips, |t| BadCidr(t.into()))?;
+                if allowed_ips.is_empty() {
+                    return Err(VpnError::Missing("the networks to send through the tunnel"));
+                }
                 Config::WireGuard {
                     private_key: Secret::new(private_key),
                     addresses,
@@ -396,7 +315,7 @@ impl Draft {
                         .map(|k| wg_key(k.expose(), "the preshared key").map(|_| k))
                         .transpose()?,
                     endpoint,
-                    allowed_ips: list(&self.allowed_ips, |t| VpnError::BadCidr(t.into()))?,
+                    allowed_ips,
                 }
             }
             Kind::OpenVpn => {
@@ -411,24 +330,20 @@ impl Draft {
                     tcp: self.tcp,
                     auth: self.openvpn_auth,
                     username,
-                    ca: optional_file(&self.ca, "the CA certificate")?,
-                    cert: if needs_cert {
-                        Some(file(&self.cert, "the client certificate")?)
+                    ca: if needs_cert {
+                        Some(file(&self.ca, "the CA certificate")?)
                     } else {
-                        None
+                        optional_file(&self.ca, "the CA certificate")?
                     },
-                    key: if needs_cert {
-                        Some(file(&self.key, "the private key")?)
-                    } else {
-                        None
-                    },
+                    cert: needs_cert
+                        .then(|| file(&self.cert, "the client certificate"))
+                        .transpose()?,
+                    key: needs_cert
+                        .then(|| file(&self.key, "the private key"))
+                        .transpose()?,
+                    encrypted_key: needs_cert && self.encrypted_key,
                 }
             }
-            Kind::OpenConnect => Config::OpenConnect {
-                gateway: host(&self.server)?,
-                protocol: self.protocol,
-                username,
-            },
             Kind::Ipsec => {
                 let eap = self.ipsec_auth == IpsecAuth::Eap;
                 if eap && username.is_empty() {
@@ -439,12 +354,20 @@ impl Draft {
                     auth: self.ipsec_auth,
                     username,
                     ca: optional_file(&self.ca, "the CA certificate")?,
-                    cert: if eap { None } else { Some(file(&self.cert, "the client certificate")?) },
-                    key: if eap { None } else { Some(file(&self.key, "the private key")?) },
+                    cert: (!eap)
+                        .then(|| file(&self.cert, "the client certificate"))
+                        .transpose()?,
+                    key: (!eap)
+                        .then(|| file(&self.key, "the private key"))
+                        .transpose()?,
                 }
             }
         };
-        Ok(Spec { name, kind })
+        Ok(Spec {
+            name,
+            all_users: self.all_users,
+            config,
+        })
     }
 }
 
@@ -454,20 +377,19 @@ fn path_text(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-const AGENT_OWNED: &str = "1";
-
-fn vpn_section(service: &str, data: Data, secrets: Data) -> Section {
+fn vpn_section(service: &str, data: Data) -> Section {
     Section::from([
         ("service-type", Value::from(service.to_string())),
         ("data", Value::from(data)),
-        ("secrets", Value::from(secrets)),
+        ("secrets", Value::from(Data::new())),
     ])
 }
 
-fn ip_section(addresses: &[Cidr], dns: &[IpAddr], v6: bool) -> Section {
+fn ip_section(addresses: &[Cidr], dns: &[IpAddr], v6: bool, routes_default: bool) -> Section {
     let mine: Vec<&Cidr> = addresses.iter().filter(|a| a.addr.is_ipv6() == v6).collect();
     if mine.is_empty() {
-        return Section::from([("method", Value::from("disabled".to_string()))]);
+        let method = if routes_default { "link-local" } else { "disabled" };
+        return Section::from([("method", Value::from(method.to_string()))]);
     }
     let data: Vec<HashMap<String, Value<'static>>> = mine
         .iter()
@@ -489,22 +411,25 @@ fn ip_section(addresses: &[Cidr], dns: &[IpAddr], v6: bool) -> Section {
     ]);
     if !servers.is_empty() {
         s.insert("dns-data", Value::from(servers));
+        if routes_default {
+            s.insert("dns-priority", Value::from(DNS_PRIORITY));
+            s.insert("dns-search", Value::from(vec!["~.".to_string()]));
+        }
     }
     s
 }
 
 impl Spec {
-    pub fn settings(&self) -> HashMap<&'static str, Section> {
-        let mut out: HashMap<&'static str, Section> = HashMap::new();
-        let mut head = Section::from([("id", Value::from(self.name.clone()))]);
-        if matches!(self.kind, Config::WireGuard { .. }) {
-            head.insert("type", Value::from("wireguard"));
-            head.insert("interface-name", Value::from(interface_name(&self.name)));
-        } else {
-            head.insert("type", Value::from("vpn"));
+    pub fn settings(&self, user: &str) -> Settings {
+        let mut out = Settings::new();
+        let mut head = Section::from([
+            ("id", Value::from(self.name.clone())),
+            ("autoconnect", Value::from(false)),
+        ]);
+        if !self.all_users {
+            head.insert("permissions", Value::from(vec![format!("user:{user}:")]));
         }
-        out.insert("connection", head);
-        match &self.kind {
+        match &self.config {
             Config::WireGuard {
                 private_key,
                 addresses,
@@ -515,6 +440,14 @@ impl Spec {
                 endpoint,
                 allowed_ips,
             } => {
+                head.insert("type", Value::from("wireguard"));
+                head.insert("interface-name", Value::from(interface_name(&self.name)));
+                let default4 = allowed_ips
+                    .iter()
+                    .any(|c| c.is_default_route() && c.addr.is_ipv4());
+                let default6 = allowed_ips
+                    .iter()
+                    .any(|c| c.is_default_route() && c.addr.is_ipv6());
                 let mut peer: HashMap<String, Value<'static>> = HashMap::from([
                     ("public-key".to_string(), Value::from(peer_key.clone())),
                     ("endpoint".to_string(), Value::from(endpoint.clone())),
@@ -535,8 +468,8 @@ impl Spec {
                     wg.insert("mtu", Value::from(*m));
                 }
                 out.insert("wireguard", wg);
-                out.insert("ipv4", ip_section(addresses, dns, false));
-                out.insert("ipv6", ip_section(addresses, dns, true));
+                out.insert("ipv4", ip_section(addresses, dns, false, default4));
+                out.insert("ipv6", ip_section(addresses, dns, true, default6));
             }
             Config::OpenVpn {
                 server,
@@ -547,7 +480,9 @@ impl Spec {
                 ca,
                 cert,
                 key,
+                encrypted_key,
             } => {
+                head.insert("type", Value::from("vpn"));
                 let mut d = Data::from([
                     ("remote".into(), server.clone()),
                     ("connection-type".into(), auth.nm().into()),
@@ -564,6 +499,9 @@ impl Spec {
                 if *auth != OpenVpnAuth::Certificate {
                     d.insert("password-flags".into(), AGENT_OWNED.into());
                 }
+                if *encrypted_key {
+                    d.insert("cert-pass-flags".into(), AGENT_OWNED.into());
+                }
                 for (k, v) in [("ca", ca), ("cert", cert), ("key", key)] {
                     if let Some(p) = v {
                         d.insert(k.into(), path_text(p));
@@ -571,27 +509,7 @@ impl Spec {
                 }
                 out.insert(
                     "vpn",
-                    vpn_section("org.freedesktop.NetworkManager.openvpn", d, Data::new()),
-                );
-            }
-            Config::OpenConnect {
-                gateway,
-                protocol,
-                username,
-            } => {
-                let mut d = Data::from([
-                    ("gateway".into(), gateway.clone()),
-                    ("protocol".into(), protocol.nm().into()),
-                    ("cookie-flags".into(), AGENT_OWNED.into()),
-                    ("gateway-flags".into(), AGENT_OWNED.into()),
-                    ("gwcert-flags".into(), AGENT_OWNED.into()),
-                ]);
-                if !username.is_empty() {
-                    d.insert("username".into(), username.clone());
-                }
-                out.insert(
-                    "vpn",
-                    vpn_section("org.freedesktop.NetworkManager.openconnect", d, Data::new()),
+                    vpn_section("org.freedesktop.NetworkManager.openvpn", d),
                 );
             }
             Config::Ipsec {
@@ -602,9 +520,15 @@ impl Spec {
                 cert,
                 key,
             } => {
+                head.insert("type", Value::from("vpn"));
+                let method = match auth {
+                    IpsecAuth::Eap => "eap",
+                    IpsecAuth::Key => "key",
+                };
                 let mut d = Data::from([
                     ("address".into(), gateway.clone()),
-                    ("method".into(), auth.nm().into()),
+                    ("method".into(), method.into()),
+                    ("virtual".into(), "yes".into()),
                     ("password-flags".into(), AGENT_OWNED.into()),
                 ]);
                 if !username.is_empty() {
@@ -617,21 +541,18 @@ impl Spec {
                 }
                 out.insert(
                     "vpn",
-                    vpn_section("org.freedesktop.NetworkManager.strongswan", d, Data::new()),
+                    vpn_section("org.freedesktop.NetworkManager.strongswan", d),
                 );
             }
         }
+        out.insert("connection", head);
         out
     }
 }
 
 pub async fn add(conn: &Connection, spec: &Spec) -> Result<(), String> {
-    let settings = proxy(conn, crate::nm::SETTINGS_PATH, crate::nm::I_SETTINGS)
+    let user = current_user();
+    add_connection(conn, spec.settings(&user), spec.all_users)
         .await
-        .map_err(|e| format!("NetworkManager: {e}"))?;
-    settings
-        .call::<_, _, OwnedObjectPath>("AddConnection", &(spec.settings(),))
-        .await
-        .map(|_| ())
         .map_err(|e| format!("adding the VPN {}: {e}", spec.name))
 }

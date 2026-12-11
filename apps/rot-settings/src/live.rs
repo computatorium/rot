@@ -41,17 +41,20 @@ pub enum Op {
         ssid: String,
         security: Security,
         hidden: bool,
+        all_users: bool,
     },
     WifiEnterprise {
         device: String,
         ap: String,
         ssid: String,
         hidden: bool,
+        all_users: bool,
         eap: Box<Eap>,
     },
     WiredEnterprise {
         device: String,
         name: String,
+        all_users: bool,
         eap: Box<Eap>,
     },
     AskWiredEap {
