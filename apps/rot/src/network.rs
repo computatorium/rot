@@ -38,7 +38,7 @@ pub enum NetworkCmd {
     #[command(
         name = "dns-over-tls",
         about = "Show or change encrypted DNS lookups",
-        long_about = "Without an argument, show the DNS over TLS mode. With one, save it as network.dns_over_tls and apply it at once through rot-helper, which writes a systemd-resolved drop-in and restarts systemd-resolved (administrator authorization). off sends lookups in the clear, opportunistic encrypts when the server can, strict refuses servers that cannot.",
+        long_about = "Without an argument, show the DNS over TLS mode. With one, save it as network.dns_over_tls and apply it at once through rot-helper, which writes a systemd-resolved drop-in and restarts systemd-resolved (administrator authorization). off sends lookups in the clear, opportunistic (the default) encrypts when the server can, strict refuses servers that cannot.",
         after_help = "Examples:\n  rot network dns-over-tls\n  rot network dns-over-tls strict"
     )]
     DnsOverTls {

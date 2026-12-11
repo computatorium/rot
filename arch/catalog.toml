@@ -142,7 +142,7 @@ rot = ["rot-install"]
 id = "network"
 name = "Networking"
 category = "system"
-description = "NetworkManager with the iwd Wi-Fi backend and systemd-resolved, which rot-network enables itself. DNS uses the network's own resolver, unencrypted unless you turn on DNS over TLS in Settings or with `rot network dns-over-tls`; Quad9 is used only when the network names no resolver. Remove rot-network to return to Arch's stock NetworkManager setup."
+description = "NetworkManager with the iwd Wi-Fi backend and systemd-resolved, which rot-network enables itself. DNS uses the network's own resolver, encrypted with DNS over TLS whenever the resolver supports it (change it in Settings or with `rot network dns-over-tls`); Quad9 is used only when the network names no resolver. Remove rot-network to return to Arch's stock NetworkManager setup."
 packages = ["networkmanager", "wireless-regdb", "iwd", "openssh"]
 rot = ["rot-network"]
 
