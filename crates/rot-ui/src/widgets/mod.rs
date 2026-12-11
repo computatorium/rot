@@ -217,6 +217,25 @@ pub(crate) fn control_frame_ring(
     inner
 }
 
+pub(crate) fn focus_label(
+    cx: &mut crate::PaintCx<'_, '_>,
+    look: &crate::Look,
+    row: PxRect,
+    x: f32,
+    l: &TextLayout,
+) -> bool {
+    if !(cx.focused && cx.window_focused) || l.width() <= 0.0 {
+        return false;
+    }
+    let gap = crate::geom::px(look.pad_x / 2.0, cx.scale).max(1);
+    let x0 = crate::geom::px(x, 1.0) - gap;
+    let x1 = (crate::geom::px(x + l.width(), 1.0) + gap).min(row.x1);
+    let fw = cx.line(cx.theme.metrics.border);
+    cx.painter
+        .frame(PxRect::new(x0, row.y0, x1, row.y1), fw, look.focus);
+    true
+}
+
 pub fn fill_px(frac: f32, inner: i32) -> i32 {
     let f = if frac.is_finite() { frac } else { 0.0 };
     (crate::geom::px(f.clamp(0.0, 1.0) * inner as f32, 1.0)).clamp(0, inner.max(0))

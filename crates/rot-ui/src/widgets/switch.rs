@@ -107,7 +107,7 @@ impl Widget for Switch {
         };
         self.track_fill
             .draw(cx.painter, track, fill, None, |w, h| pill(w, h, 0.0));
-        let edge = if cx.focused && cx.window_focused {
+        let edge = if cx.focused && cx.window_focused && self.label.is_empty() {
             look.focus
         } else {
             edge
@@ -127,6 +127,8 @@ impl Widget for Switch {
             return;
         };
         let (x, y) = super::text_origin(cx.px, tw + px(look.pad_x, s), l);
+        let row = cx.px;
+        super::focus_label(cx, &look, row, x, l);
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
 

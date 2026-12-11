@@ -67,7 +67,8 @@ impl Widget for Checkbox {
         if let Some(bg) = bg {
             cx.painter.fill(bx, bg);
         }
-        let inner = super::control_frame(cx, &look, bx, false);
+        let ring = cx.focused && cx.window_focused && self.label.is_empty();
+        let inner = super::control_frame_ring(cx, &look, bx, false, ring);
         if self.checked {
             let sw = super::tick_stroke(cx);
             self.mark
@@ -79,7 +80,8 @@ impl Widget for Checkbox {
         };
         let pad = bs + crate::geom::px(look.pad_x, cx.scale);
         let (x, y) = super::text_origin(cx.px, pad, l);
-
+        let row = cx.px;
+        super::focus_label(cx, &look, row, x, l);
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
 
