@@ -401,6 +401,10 @@ impl Rot {
                     self.c.lock.is_confirmed(),
                 );
                 self.sleep_step(step);
+                if !start {
+                    crate::backend::udev::woke(self);
+                    self.activity();
+                }
             }
         }
     }

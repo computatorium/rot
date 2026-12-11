@@ -82,6 +82,17 @@ struct Device {
     token: RegistrationToken,
 }
 
+impl Device {
+    fn reset(&mut self) {
+        if let Err(e) = self.drm.device_mut().reset_state() {
+            warn!(error = %e, "DRM state reset failed");
+        }
+        for s in self.surfaces.values() {
+            s.drm_output.reset_buffers();
+        }
+    }
+}
+
 pub struct UdevData {
     session: LibSeatSession,
 
@@ -376,6 +387,24 @@ fn resume(rot: &mut Rot) {
         if let Err(e) = d.drm.lock().activate(false) {
             error!(error = %e, "DRM activate failed");
         }
+    }
+    restart_outputs(rot);
+}
+
+pub fn woke(rot: &mut Rot) {
+    info!("system woke from sleep; setting every display again");
+    if !rot.backend.session.is_active() {
+        return;
+    }
+    for d in rot.backend.devices.values_mut() {
+        d.reset();
+    }
+    restart_outputs(rot);
+}
+
+fn restart_outputs(rot: &mut Rot) {
+    let u = &mut rot.backend;
+    for d in u.devices.values_mut() {
         for s in d.surfaces.values_mut() {
             s.failures = 0;
             apply_gamma(&d.drm, s);
@@ -1082,12 +1111,7 @@ pub fn render(rot: &mut Rot, output: &Output) {
             }
             if s.failures == RESET_AFTER_FAILURES {
                 warn!(output = %output.name(), "frames keep failing; resetting the DRM state");
-                if let Err(e) = dev.drm.device_mut().reset_state() {
-                    warn!(error = %e, "DRM state reset failed");
-                }
-                for s in dev.surfaces.values() {
-                    s.drm_output.reset_buffers();
-                }
+                dev.reset();
             }
             Some(Duration::from_millis(100))
         }
