@@ -491,6 +491,36 @@ impl Cmd {
         Ok(f)
     }
 
+    pub fn spawn_feed(&self) -> Result<Feed> {
+        let pipes = self.open_pipes()?;
+        let mut c = self.build(&pipes);
+        c.process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let spawned = c.spawn();
+        drop(pipes);
+        let mut child =
+            spawned.with_context(|| format!("could not start {}", self.program.display()))?;
+        let pgid = child.id() as i32;
+        let stdin = child.stdin.take();
+        let stderr = child.stderr.take().map(|e| {
+            thread::spawn(move || {
+                let mut buf = Vec::new();
+                let mut limited = e.take(FEED_STDERR_MAX);
+                let _ = limited.read_to_end(&mut buf);
+                let _ = std::io::copy(&mut limited.into_inner(), &mut std::io::sink());
+                buf
+            })
+        });
+        Ok(Feed {
+            stdin,
+            child: Some(child),
+            stderr,
+            pgid,
+        })
+    }
+
     pub fn spawn_lines(&self, cancel: &CancelToken) -> Result<Lines> {
         self.spawn_piped(cancel, false).map(|(lines, _)| lines)
     }
@@ -704,6 +734,76 @@ impl Watchdog {
     fn finish(self) -> Option<()> {
         self.done.cancel();
         self.thread.join().ok().filter(|fired| *fired).map(|_| ())
+    }
+}
+
+pub struct Feed {
+    stdin: Option<ChildStdin>,
+    child: Option<Child>,
+    stderr: Option<thread::JoinHandle<Vec<u8>>>,
+    pgid: i32,
+}
+
+const FEED_STDERR_MAX: u64 = 64 << 10;
+
+impl Feed {
+    pub fn write(&mut self, data: &[u8]) -> std::io::Result<()> {
+        match self.stdin.as_mut() {
+            Some(s) => s.write_all(data),
+            None => Err(std::io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+
+    pub fn running(&mut self) -> bool {
+        self.child
+            .as_mut()
+            .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+    }
+
+    pub fn finish(mut self, grace: Duration) -> Result<Finished> {
+        drop(self.stdin.take());
+        let mut child = self.child.take().context("the program was already reaped")?;
+        let start = Instant::now();
+        let deadline = start + grace;
+        let mut interrupt = Some(start + grace / 2);
+        let mut timed_out = None;
+        let status = loop {
+            if let Some(st) = child.try_wait()? {
+                break st;
+            }
+            if interrupt.is_some_and(|at| Instant::now() >= at) {
+                unsafe { libc::kill(-self.pgid, libc::SIGINT) };
+                interrupt = None;
+            }
+            if Instant::now() >= deadline {
+                unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
+                timed_out = Some(grace);
+                break child.wait()?;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let stderr = self
+            .stderr
+            .take()
+            .and_then(|h| h.join().ok())
+            .unwrap_or_default();
+        Ok(Finished {
+            status,
+            stdout: Zeroizing::new(Vec::new()),
+            stderr: Zeroizing::new(stderr),
+            cancelled: false,
+            timed_out,
+        })
+    }
+}
+
+impl Drop for Feed {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        if let Some(mut child) = self.child.take() {
+            unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
+            let _ = child.wait();
+        }
     }
 }
 

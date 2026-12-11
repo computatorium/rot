@@ -4766,6 +4766,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-capture"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "async-io",
+ "clap",
+ "futures-lite",
+ "jiff",
+ "rot-base",
+ "rot-codec",
+ "rot-core",
+ "rot-desktop",
+ "rot-sys",
+ "rot-ui",
+ "serde",
+ "serde_json",
+ "smithay-client-toolkit",
+ "thiserror 2.0.21",
+ "zbus",
+]
+
+[[package]]
 name = "rot-clock"
 version = "0.1.0"
 dependencies = [

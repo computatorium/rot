@@ -149,6 +149,37 @@ pub fn xdg_cache_home() -> Result<PathBuf> {
     xdg_dir("XDG_CACHE_HOME", ".cache")
 }
 
+pub fn parse_user_dirs(text: &str, home: &Path) -> Vec<(String, PathBuf)> {
+    text.lines()
+        .filter_map(|l| {
+            let (k, v) = l.trim().split_once('=')?;
+            let key = k.trim().strip_prefix("XDG_")?.strip_suffix("_DIR")?;
+            let v = v.trim().trim_matches('"');
+            let path = match v.strip_prefix("$HOME") {
+                Some("") => home.to_path_buf(),
+                Some(rest) => home.join(rest.trim_start_matches('/')),
+                None if v.starts_with('/') => PathBuf::from(v),
+                None => return None,
+            };
+            Some((key.to_string(), path))
+        })
+        .collect()
+}
+
+pub fn user_dirs(home: &Path) -> Vec<(String, PathBuf)> {
+    let cfg = xdg_config_home().unwrap_or_else(|_| home.join(".config"));
+    let text = read_capped(&cfg.join("user-dirs.dirs"), 1 << 20).unwrap_or_default();
+    parse_user_dirs(&text, home)
+}
+
+pub fn user_dir(key: &str) -> Option<PathBuf> {
+    let home = home().ok()?;
+    user_dirs(&home)
+        .into_iter()
+        .find(|(k, p)| k == key && *p != home)
+        .map(|(_, p)| p)
+}
+
 pub fn xdg_runtime_dir() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)

@@ -152,7 +152,14 @@ impl<'a> Painter<'a> {
             (dest.w(), dest.h()) == (img.width() as i32, img.height() as i32),
             "Painter::image needs an exact-size destination (use PaintCx::scaled)"
         );
-        self.image_nearest(img, dest, tint);
+        if (dest.w(), dest.h()) != (img.width() as i32, img.height() as i32) {
+            self.image_nearest(img, dest, tint);
+            return;
+        }
+        let vis = dest.intersect(&self.clip());
+        if !vis.is_empty() {
+            self.composite(dest, vis, img.data(), img.width() as usize, tint);
+        }
     }
 
     pub fn image_nearest(&mut self, img: &crate::Image, dest: PxRect, tint: Option<Rgba>) {

@@ -7,24 +7,6 @@ pub struct Place {
     pub path: PathBuf,
 }
 
-pub fn parse_user_dirs(text: &str, home: &Path) -> Vec<(String, PathBuf)> {
-    text.lines()
-        .filter_map(|l| {
-            let l = l.trim();
-            let (k, v) = l.split_once('=')?;
-            let key = k.trim().strip_prefix("XDG_")?.strip_suffix("_DIR")?;
-            let v = v.trim().trim_matches('"');
-            let path = match v.strip_prefix("$HOME") {
-                Some("") => home.to_path_buf(),
-                Some(rest) => home.join(rest.trim_start_matches('/')),
-                None if v.starts_with('/') => PathBuf::from(v),
-                None => return None,
-            };
-            Some((key.to_string(), path))
-        })
-        .collect()
-}
-
 pub fn places(home: &Path, user_dirs: &[(String, PathBuf)], media: &[PathBuf]) -> Vec<Place> {
     let mut v = vec![Place {
         name: "Home".into(),
@@ -94,8 +76,5 @@ pub(super) fn home_dir() -> PathBuf {
 }
 
 pub(super) fn system_places(home: &Path) -> Vec<Place> {
-    let cfg = rot_sys::fsutil::xdg_config_home().unwrap_or_else(|_| home.join(".config"));
-    let text =
-        rot_sys::fsutil::read_capped(&cfg.join("user-dirs.dirs"), 1 << 20).unwrap_or_default();
-    places(home, &parse_user_dirs(&text, home), &media_mounts())
+    places(home, &rot_sys::fsutil::user_dirs(home), &media_mounts())
 }

@@ -46,6 +46,7 @@ impl State {
                 CursorShape::Pointer => Shape::Pointer,
                 CursorShape::ResizeCol => Shape::ColResize,
                 CursorShape::ResizeRow => Shape::RowResize,
+                CursorShape::Crosshair => Shape::Crosshair,
             },
         );
         self.cursor = Some(want);
