@@ -1,7 +1,9 @@
+use rot_ui::StatusReport as _;
+use rot_ui::standard::Configured as _;
 use std::sync::Arc;
 
 use rot_core::fmt::{bytes, count, duration};
-use rot_ui::{ListRow, Menu, MenuItem, SortDir, Tone, Ui};
+use rot_ui::{ListRow, Menu, MenuItem, SortDir, Ui};
 
 use super::{
     BUILTINS, Browse, Builtin, Entry, FACET_SLOTS, HIGH_RATING, Music, Page, RECENT_LIMIT, Scope,
@@ -65,16 +67,6 @@ pub fn compute(lib: &Library, ranks: &[u32], b: &Browse) -> Computed {
 }
 
 impl Music {
-    pub(super) fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.ids.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    pub(super) fn problem(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into();
-        ui.update(self.ids.status, |s| s.set_message(t, Tone::Urgent));
-    }
-
     pub(super) fn apply_chrome(&mut self, ui: &mut Ui) {
         let order: Vec<usize> = self
             .columns
@@ -126,19 +118,6 @@ impl Music {
                     .unwrap_or_default(),
             })
             .collect();
-    }
-
-    pub(super) fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = rot_ui::standard::problem_line(&self.component.bind(ui, &self.cfg.keys))
-        {
-            self.problem(ui, msg);
-        }
-    }
-
-    pub(super) fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
     }
 
     pub(super) fn reload_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {

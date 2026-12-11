@@ -1,3 +1,5 @@
+use rot_ui::StatusReport as _;
+use rot_ui::standard::Configured as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -261,12 +263,7 @@ impl Music {
     }
 
     pub(super) fn command_name(&mut self, ui: &mut Ui, name: &str) {
-        if self.component.handle_help(
-            ui,
-            self.ids.bar,
-            &rot_ui::about!("Music", "multimedia-player"),
-            name,
-        ) {
+        if self.handle_standard(ui, name) {
             return;
         }
         if let Some(c) = Command::parse(name) {
@@ -291,6 +288,8 @@ impl Music {
             Command::Quit => self.shutdown(ui),
             Command::Preferences => self.preferences(ui, None),
             Command::Find => ui.set_focus(Some(self.ids.search.id())),
+            Command::Palette => self.open_palette(ui),
+            Command::JumpTo => self.open_jump(ui),
             Command::Refresh => self.rescan(ui),
             Command::SelectAll => self.select_all(ui),
             Command::Copy => self.copy_locations(ui),

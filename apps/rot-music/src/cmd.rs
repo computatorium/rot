@@ -59,9 +59,11 @@ pub enum Command {
     Quit,
     DeleteList,
     Undo,
+    Palette,
+    JumpTo,
 }
 
-const NAMED: [(Command, &str); 53] = [
+const NAMED: [(Command, &str); 55] = [
     (Command::PlayPause, "play_pause"),
     (Command::Undo, "undo"),
     (Command::Stop, "stop"),
@@ -115,6 +117,8 @@ const NAMED: [(Command, &str); 53] = [
     (Command::Preferences, "preferences"),
     (Command::Quit, "quit"),
     (Command::DeleteList, "delete_list"),
+    (Command::Palette, "command_palette"),
+    (Command::JumpTo, "jump_to"),
 ];
 
 impl Command {

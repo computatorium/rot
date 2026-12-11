@@ -110,6 +110,9 @@ pub fn bar(shown: &[Field], quality: usize, facets: bool, sidebar: bool, mini: b
             item("Sidebar", Command::ToggleSidebar).checkable(sidebar),
             item("Facet browser", Command::ToggleFacets).checkable(facets),
             item("Mini player", Command::ToggleMini).checkable(mini),
+            MenuItem::separator(),
+            item("Jump to artist or album…", Command::JumpTo),
+            item("Command palette…", Command::Palette),
             MenuItem::submenu_id("Columns", "columns", columns(shown)),
         ],
         menus: vec![

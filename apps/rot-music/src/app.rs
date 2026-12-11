@@ -1,3 +1,5 @@
+use rot_ui::StatusReport as _;
+use rot_ui::standard::Configured as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -20,6 +22,7 @@ use rot_ui::{
 mod browse;
 mod dialogs;
 mod events;
+mod palette;
 mod play;
 mod plex;
 
@@ -170,6 +173,8 @@ pub enum Pending {
     },
     RenamePlan(crate::collect::rename::Plan),
     PlexSignIn,
+    Palette(Vec<crate::cmd::Command>),
+    Jump(Vec<String>),
 }
 
 pub struct Music {
@@ -526,6 +531,27 @@ impl Music {
     }
 }
 
+impl rot_ui::StatusReport for Music {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.ids.status
+    }
+}
+
+impl rot_ui::standard::Configured for Music {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.ids.bar,
+            about: rot_ui::about!("Music", "multimedia-player"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        self.reload_config(ui, texts);
+    }
+}
+
 impl App for Music {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         self.waker = Some(waker.clone());
@@ -548,9 +574,7 @@ impl App for Music {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: rot_core::config::LayerTexts) {
-        if self.component.owns(&texts) {
-            self.reload_config(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {

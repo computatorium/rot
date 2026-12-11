@@ -1,3 +1,4 @@
+use rot_ui::StatusReport as _;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::time::Duration;

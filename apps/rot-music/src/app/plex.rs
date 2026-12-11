@@ -1,3 +1,4 @@
+use rot_ui::StatusReport as _;
 use std::sync::Arc;
 
 use rot_core::fmt::count;

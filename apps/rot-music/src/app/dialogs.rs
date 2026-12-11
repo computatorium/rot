@@ -1,3 +1,4 @@
+use rot_ui::StatusReport as _;
 use std::path::PathBuf;
 
 use rot_core::fmt::count;
@@ -410,6 +411,9 @@ impl Music {
         if self.plex_dialog(&tag) {
             return;
         }
+        if matches!(tag, Pending::Palette(_) | Pending::Jump(_)) {
+            return self.palette_done(ui, &tag, &r);
+        }
         let ok = r.is(OK) || r.is(rot_ui::FILE_OK);
         if !ok {
             return;
@@ -496,7 +500,7 @@ impl Music {
                 corpus,
                 changes,
             } => self.run_tags(ui, ids, corpus, changes),
-            Pending::PlexSignIn => {}
+            Pending::PlexSignIn | Pending::Palette(_) | Pending::Jump(_) => {}
         }
     }
 

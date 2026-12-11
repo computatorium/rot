@@ -15,8 +15,8 @@ mod source;
 mod view;
 
 use anyhow::Result;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
 Usage: rot-music [--preferences [KEY]] [FILE|FOLDER|PLAYLIST]...
@@ -51,7 +51,7 @@ fn run(startup: Vec<String>, preferences: Option<Option<String>>) -> Result<()> 
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Music", "org.rot.Music", 1100, 700),
+            WindowSpec::sized(ui, "Music", "org.rot.Music", WindowSize::Large),
             app::Music::build(ui, loaded, component, startup, preferences),
         )
     })?;

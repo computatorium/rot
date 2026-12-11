@@ -518,6 +518,20 @@ label = "Mini player"
 menu = "View"
 
 [[command]]
+name = "command_palette"
+chord = "Ctrl+Shift+P"
+scope = "global"
+label = "Command palette"
+menu = "View"
+
+[[command]]
+name = "jump_to"
+chord = "Ctrl+G"
+scope = "global"
+label = "Jump to artist or album"
+menu = "View"
+
+[[command]]
 name = "statistics"
 chord = "Ctrl+I"
 scope = "global"
