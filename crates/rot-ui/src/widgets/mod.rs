@@ -13,6 +13,7 @@ mod font_picker;
 mod format_bar;
 mod icon;
 mod icon_grid;
+mod annotate;
 mod image_view;
 mod key_capture;
 mod label;
@@ -60,8 +61,10 @@ pub use icon::Icon;
 pub(crate) use icon::paint_icon;
 pub use icon_grid::IconGrid;
 pub use image_view::{
-    ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Backdrop, ImageView, Wheel,
+    ACTIVATE_DOUBLE, ACTIVATE_MARKS, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, ACTIVATE_TEXT, Backdrop,
+    ImageView, Wheel,
 };
+pub use annotate::Style as MarkStyle;
 pub use key_capture::{Capture, KeyCapture};
 pub use label::Label;
 pub use list::{List, ListRow};

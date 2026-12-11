@@ -131,7 +131,7 @@ pub use file_dialog::{
     Choice, FILE_CANCEL, FILE_OK, FILTER_KEY, FileDialog, Filter, choice_key, glob_match,
 };
 pub use widgets::{
-    ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Ansi, Backdrop, Canvas, CanvasDelegate,
+    ACTIVATE_DOUBLE, ACTIVATE_MARKS, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, ACTIVATE_TEXT, Ansi, MarkStyle, Backdrop, Canvas, CanvasDelegate,
     FindBar, FindOpts, ImageView, Matcher, Wheel,
 };
 

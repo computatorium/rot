@@ -147,6 +147,13 @@ impl<'a> Painter<'a> {
         self.scratch = Some(sp);
     }
 
+    pub fn overlay(&mut self, area: PxRect, premultiplied: &[u8]) {
+        let vis = area.intersect(&self.clip());
+        if !vis.is_empty() {
+            self.composite(area, vis, premultiplied, area.w().max(0) as usize, None);
+        }
+    }
+
     pub fn image(&mut self, img: &crate::Image, dest: PxRect, tint: Option<Rgba>) {
         debug_assert!(
             (dest.w(), dest.h()) == (img.width() as i32, img.height() as i32),
