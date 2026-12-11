@@ -4613,6 +4613,7 @@ dependencies = [
  "rot-codec",
  "rot-core",
  "rot-desktop",
+ "rot-playback",
  "rot-sys",
  "rot-ui",
  "serde",
@@ -4636,6 +4637,18 @@ dependencies = [
  "rot-ui",
  "serde",
  "serde_json",
+ "zbus",
+]
+
+[[package]]
+name = "rot-playback"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "libmpv2",
+ "rot-desktop",
+ "rot-sys",
+ "rot-ui",
  "zbus",
 ]
 

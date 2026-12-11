@@ -27,13 +27,27 @@ use crate::config::Config;
 use crate::library::{self, Index, Song};
 use crate::menus;
 use crate::models::{GroupModel, QueueModel, SongsModel};
-use crate::mpris::{self, Snapshot};
 use crate::open;
-use crate::player::{Lists, Player, Props};
 use crate::video::Video;
 use rot_core::config::{LayerTexts, Loaded};
+use rot_playback::mpris::{self, Snapshot};
+use rot_playback::player::{Lists, Player, Props};
 use rot_ui::standard::{Component, problem_line};
 
+const IDENTITY: mpris::Identity = mpris::Identity {
+    bus_name: "rot_media",
+    program: "rot-media",
+    identity: "Rot Media",
+    desktop_entry: "org.rot.Media",
+    track_path: "/org/rot/media/track",
+    mime_types: &[
+        "audio/mpeg",
+        "audio/flac",
+        "audio/ogg",
+        "video/mp4",
+        "video/x-matroska",
+    ],
+};
 const SEEK_MAX: f64 = 10_000.0;
 const SELF_IDS: &[&str] = &["org.rot.Media.desktop", "org.rot.Media"];
 const URL_OK: u32 = 1;
@@ -452,7 +466,7 @@ impl Media {
 
 impl App for Media {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
-        match Player::new(&self.cfg, waker.clone()) {
+        match Player::new(&self.cfg.player_options(), waker.clone()) {
             Ok((p, warnings)) => {
                 self.player = Some(p);
                 for w in warnings {
@@ -461,7 +475,7 @@ impl App for Media {
             }
             Err(e) => self.problem(ui, e),
         }
-        if let Err(e) = mpris::spawn(waker.clone(), self.shared.clone()) {
+        if let Err(e) = mpris::spawn(IDENTITY, waker.clone(), self.shared.clone()) {
             self.problem(ui, format!("Cannot start the media key service: {e}"));
         }
         self.waker = Some(waker.clone());

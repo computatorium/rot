@@ -16,10 +16,10 @@ use super::{
 };
 use crate::menus;
 use crate::models::file_title;
-use crate::mpris::Control;
 use crate::open::{self, Item};
-use crate::player::{Add, ListsChanged, Loaded, PlayFailed, Player, PropsChanged};
 use crate::properties::{self, Live};
+use rot_playback::mpris::Control;
+use rot_playback::player::{Add, ListsChanged, Loaded, PlayFailed, Player, PropsChanged};
 
 const FIRST_SECONDS: f64 = 3.0;
 const FINE: f64 = 0.1;

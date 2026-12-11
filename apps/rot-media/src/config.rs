@@ -42,6 +42,22 @@ impl Config {
         user_dir("PICTURES", "Pictures").join("Screenshots")
     }
 
+    pub fn player_options(&self) -> rot_playback::Options {
+        let p = &self.player;
+        rot_playback::Options {
+            volume: p.volume,
+            hwdec: p.hwdec.clone(),
+            resume: p.resume,
+            state_dir: rot_sys::fsutil::xdg_state_home()
+                .map(|s| s.join("rot/media"))
+                .unwrap_or_default(),
+            screenshot_dir: self.screenshot_dir(),
+            mpv_config: p.mpv_config,
+            extra: p.mpv.clone(),
+            ..rot_playback::Options::default()
+        }
+    }
+
     pub fn library_folders(&self) -> Vec<PathBuf> {
         if self.library.folders.is_empty() {
             vec![user_dir("MUSIC", "Music")]

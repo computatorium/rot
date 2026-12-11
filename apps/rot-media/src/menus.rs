@@ -1,8 +1,8 @@
 use rot_core::recent::Recent;
 use rot_ui::{FileActions, Menu, MenuBar, MenuItem, MenuSpec, recent_item};
 
-use crate::player::{Chapter, Lists, Track, TrackKind};
 use rot_core::fmt::clock;
+use rot_playback::player::{Chapter, Lists, Track, TrackKind};
 
 pub const PLAYBACK: usize = 2;
 pub const AUDIO: usize = 3;

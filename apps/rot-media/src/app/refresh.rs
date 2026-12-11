@@ -7,10 +7,10 @@ use super::{HideControls, Media, PAGES, Page, SEEK_MAX, VideoFailed};
 use crate::library::album_key;
 use crate::menus;
 use crate::models::file_title;
-use crate::mpris::Snapshot;
-use crate::player::{Lists, Props};
 use crate::video::Video;
 use rot_core::fmt::clock;
+use rot_playback::mpris::Snapshot;
+use rot_playback::player::{Lists, Props};
 
 impl Media {
     pub(super) fn show_page(&mut self, ui: &mut Ui, page: Page) {

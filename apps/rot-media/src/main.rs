@@ -3,9 +3,7 @@ mod config;
 mod library;
 mod menus;
 mod models;
-mod mpris;
 mod open;
-mod player;
 mod properties;
 #[allow(
     unsafe_code,
