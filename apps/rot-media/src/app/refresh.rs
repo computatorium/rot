@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::time::Duration;
 
 use rot_ui::StatusReport;
@@ -75,16 +76,16 @@ impl Media {
         let queue = self.lists.playlist.len();
         let at = self.lists.current.unwrap_or(0);
         let left = vec![
-            ToolItem::new("previous", "Previous")
+            ToolItem::new(Command::Previous, "Previous")
                 .icon("media-skip-backward")
                 .enabled(queue > 1 || !p.idle),
-            ToolItem::new("play_pause", play_label)
+            ToolItem::new(Command::PlayPause, play_label)
                 .icon(play_icon)
                 .enabled(queue > 0),
-            ToolItem::new("stop", "Stop")
+            ToolItem::new(Command::Stop, "Stop")
                 .icon("media-playback-stop")
                 .enabled(!p.idle),
-            ToolItem::new("next", "Next")
+            ToolItem::new(Command::Next, "Next")
                 .icon("media-skip-forward")
                 .enabled(at + 1 < queue || p.loop_playlist),
         ];
@@ -94,22 +95,24 @@ impl Media {
             "audio-volume-high"
         };
         let right = vec![
-            ToolItem::new("repeat", "Repeat")
+            ToolItem::new(Command::Repeat, "Repeat")
                 .icon("media-playlist-repeat")
                 .toggle(p.loop_file || p.loop_playlist),
-            ToolItem::new("shuffle", "Shuffle")
+            ToolItem::new(Command::Shuffle, "Shuffle")
                 .icon("media-playlist-shuffle")
                 .toggle(self.shuffle),
-            ToolItem::new("mute", "Mute").icon(mute_icon).toggle(p.mute),
-            ToolItem::new("fullscreen", "Fullscreen").icon("view-fullscreen"),
+            ToolItem::new(Command::Mute, "Mute")
+                .icon(mute_icon)
+                .toggle(p.mute),
+            ToolItem::new(Command::Fullscreen, "Fullscreen").icon("view-fullscreen"),
         ];
         ui.update(self.ids.left, |t| t.set_items(left));
         ui.update(self.ids.right, |t| t.set_items(right));
         let (one, all, shuffle) = (p.loop_file, p.loop_playlist, self.shuffle);
         ui.update(self.ids.bar, |b| {
-            let a = b.set_checked("repeat_one", one);
-            let c = b.set_checked("repeat_all", all);
-            let d = b.set_checked("shuffle", shuffle);
+            let a = b.set_checked(Command::RepeatOne.name(), one);
+            let c = b.set_checked(Command::RepeatAll.name(), all);
+            let d = b.set_checked(Command::Shuffle.name(), shuffle);
             a | c | d
         });
     }

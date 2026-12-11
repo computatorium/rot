@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod app;
+mod cmd;
 mod config;
 mod journal;
 mod proc;
@@ -31,7 +32,7 @@ fn main() {
                 println!("{USAGE}");
                 return;
             }
-            t if config::TABS.contains(&t) && tab.is_none() => tab = Some(t.to_string()),
+            t if config::Tab::parse(t).is_some() && tab.is_none() => tab = Some(t.to_string()),
             o => {
                 eprintln!("rot-monitor: unknown argument {o:?}\n\n{USAGE}");
                 std::process::exit(2);

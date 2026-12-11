@@ -6,7 +6,7 @@ use std::time::Duration;
 use rot_ui::{Event, Message, ProgressState, Ui, Waker};
 
 use super::{Entry, Music, Page, Place};
-use crate::cmd::Command;
+use crate::cmd::{Command, Param};
 use crate::library::{self, user::Stats};
 use crate::msg::{
     Computed, CoverReady, LibraryLoaded, LibraryScanned, Said, ScanProgress, WatchBatch,
@@ -283,6 +283,16 @@ impl Music {
         }
         if let Some(c) = Command::parse(name) {
             self.command(ui, c);
+        } else if let Some(p) = Param::parse(name) {
+            self.param(ui, p);
+        }
+    }
+
+    fn param(&mut self, ui: &mut Ui, p: Param) {
+        match p {
+            Param::AddTo(i) => self.add_to_playlist(ui, i),
+            Param::Column(f) => self.toggle_column(ui, f),
+            Param::Quality(i) => self.set_quality(ui, i),
         }
     }
 
@@ -298,9 +308,13 @@ impl Music {
             Command::Remove => self.remove_selected(ui),
             Command::MoveUp => self.move_selected(ui, false),
             Command::MoveDown => self.move_selected(ui, true),
-            Command::Rate(n) => self.rate_selection(ui, n),
-            Command::AddTo(i) => self.add_to_playlist(ui, i),
-            Command::Quit => self.shutdown(ui),
+            Command::Rate0 => self.rate_selection(ui, 0),
+            Command::Rate1 => self.rate_selection(ui, 1),
+            Command::Rate2 => self.rate_selection(ui, 2),
+            Command::Rate3 => self.rate_selection(ui, 3),
+            Command::Rate4 => self.rate_selection(ui, 4),
+            Command::Rate5 => self.rate_selection(ui, 5),
+            Command::Quit | Command::Close => self.shutdown(ui),
             Command::Preferences => self.preferences(ui, None),
             Command::Find => ui.set_focus(Some(self.ids.search.id())),
             Command::Palette => self.open_palette(ui),
@@ -315,11 +329,9 @@ impl Music {
             Command::ToggleFacets => self.toggle_facets(ui),
             Command::ToggleArtwork => self.toggle_artwork(ui),
             Command::ToggleMini => self.toggle_mini(ui),
-            Command::Column(f) => self.toggle_column(ui, f),
             Command::Duplicates => self.jump(ui, super::Builtin::Duplicates),
             Command::MissingArt => self.jump(ui, super::Builtin::MissingArt),
             Command::MissingTags => self.jump(ui, super::Builtin::MissingTags),
-            Command::Quality(i) => self.set_quality(ui, i),
             other => self.dialog_command(ui, other),
         }
     }

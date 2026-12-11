@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -67,10 +68,10 @@ impl WorldPage {
         role(ui, time, TextRole::Heading);
         let date = ui.add(head, Label::new("").tone(Tone::Muted), Layout::default());
         let menu = Menu::new(vec![
-            MenuItem::new("Move &up", "move_up"),
-            MenuItem::new("Move &down", "move_down"),
+            MenuItem::new("Move &up", Command::MoveUp),
+            MenuItem::new("Move &down", Command::MoveDown),
             MenuItem::separator(),
-            MenuItem::new("&Remove…", "delete"),
+            MenuItem::new("&Remove…", Command::Delete),
         ]);
         let table = ui.add(
             p,

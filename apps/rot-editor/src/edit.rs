@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use rot_ui::standard::Configured;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -218,11 +219,20 @@ impl Editor {
             }
             return;
         }
-        match c {
-            "new" => {
+        if self.handle_standard(ui, c) {
+            return;
+        }
+        if let Some(cmd) = Command::parse(c) {
+            self.run(ui, cmd);
+        }
+    }
+
+    pub fn run(&mut self, ui: &mut Ui, cmd: Command) {
+        match cmd {
+            Command::New => {
                 self.new_page(ui);
             }
-            "open" => {
+            Command::Open => {
                 let start = self
                     .page()
                     .and_then(|p| p.path.as_deref())
@@ -234,28 +244,28 @@ impl Editor {
                     Pending::Open,
                 );
             }
-            "open_folder" => {
+            Command::OpenFolder => {
                 let d = FileDialog::folder().start(self.folder.clone());
                 self.file_dialog(ui, d, Pending::OpenFolder);
             }
-            "save" => {
+            Command::Save => {
                 let i = self.active;
                 self.save(ui, i, SaveOpts::default());
             }
-            "save_as" => {
+            Command::SaveAs => {
                 let i = self.active;
                 self.save_as(ui, i, false);
             }
-            "save_all" => self.save_all(ui),
-            "reload" | "refresh" => self.reload_active(ui, None),
-            "reopen_closed" => self.reopen_closed(ui),
-            "close" => {
+            Command::SaveAll => self.save_all(ui),
+            Command::Reload | Command::Refresh => self.reload_active(ui, None),
+            Command::ReopenClosed => self.reopen_closed(ui),
+            Command::Close => {
                 if let Some(p) = self.page() {
                     let id = p.id;
                     self.request_close(ui, vec![id], After::Close(vec![id]));
                 }
             }
-            "close_others" => {
+            Command::CloseOthers => {
                 let keep = self.page().map(|p| p.id);
                 let ids: Vec<u64> = self
                     .pages
@@ -265,15 +275,15 @@ impl Editor {
                     .collect();
                 self.request_close(ui, ids.clone(), After::Close(ids));
             }
-            "close_all" => {
+            Command::CloseAll => {
                 let ids: Vec<u64> = self.pages.iter().map(|p| p.id).collect();
                 self.request_close(ui, ids.clone(), After::Close(ids));
             }
-            "quit" => self.quit(ui),
-            "next_tab" | "previous_tab" => {
+            Command::Quit => self.quit(ui),
+            Command::NextTab | Command::PreviousTab => {
                 let n = self.pages.len();
                 if n > 1 {
-                    let i = if c == "next_tab" {
+                    let i = if cmd == Command::NextTab {
                         (self.active + 1) % n
                     } else {
                         (self.active + n - 1) % n
@@ -281,112 +291,112 @@ impl Editor {
                     self.activate_tab(ui, i);
                 }
             }
-            "undo" => self.edit(ui, TextArea::undo),
-            "redo" => self.edit(ui, TextArea::redo),
-            "cut" => self.cut(ui),
-            "copy" => self.copy(ui),
-            "paste" => {
+            Command::Undo => self.edit(ui, TextArea::undo),
+            Command::Redo => self.edit(ui, TextArea::redo),
+            Command::Cut => self.cut(ui),
+            Command::Copy => self.copy(ui),
+            Command::Paste => {
                 if let Some(v) = self.view_id(ui, self.active) {
                     ui.paste_as(v, &rot_ui::TEXT_MIMES);
                 }
             }
-            "select_all" => {
+            Command::SelectAll => {
                 self.with_view(ui, |t| {
                     let n = t.len();
                     t.select(0..n)
                 });
             }
-            "duplicate_line" => self.edit(ui, TextArea::duplicate_lines),
-            "delete_line" => self.edit(ui, TextArea::delete_lines),
-            "move_line_up" => self.edit(ui, |t| t.move_lines(false)),
-            "move_line_down" => self.edit(ui, |t| t.move_lines(true)),
-            "join_lines" => self.edit(ui, TextArea::join_lines),
-            "select_line" => {
+            Command::DuplicateLine => self.edit(ui, TextArea::duplicate_lines),
+            Command::DeleteLine => self.edit(ui, TextArea::delete_lines),
+            Command::MoveLineUp => self.edit(ui, |t| t.move_lines(false)),
+            Command::MoveLineDown => self.edit(ui, |t| t.move_lines(true)),
+            Command::JoinLines => self.edit(ui, TextArea::join_lines),
+            Command::SelectLine => {
                 self.with_view(ui, TextArea::select_line);
             }
-            "add_next_match" => {
+            Command::AddNextMatch => {
                 self.with_view(ui, TextArea::add_next_match);
             }
-            "select_all_matches" => {
+            Command::SelectAllMatches => {
                 self.with_view(ui, TextArea::select_all_matches);
             }
-            "add_caret_above" => {
+            Command::AddCaretAbove => {
                 self.with_view(ui, |t| t.add_caret_vertical(false));
             }
-            "add_caret_below" => {
+            Command::AddCaretBelow => {
                 self.with_view(ui, |t| t.add_caret_vertical(true));
             }
-            "insert_line_below" => self.edit(ui, |t| t.insert_line(false)),
-            "insert_line_above" => self.edit(ui, |t| t.insert_line(true)),
-            "indent" => self.edit(ui, TextArea::indent),
-            "outdent" => self.edit(ui, TextArea::outdent),
-            "toggle_comment" => self.toggle_comment(ui, false),
-            "toggle_block_comment" => self.toggle_comment(ui, true),
-            "uppercase" => self.edit(ui, |t| t.change_case(Case::Upper)),
-            "lowercase" => self.edit(ui, |t| t.change_case(Case::Lower)),
-            "capitalize" => self.edit(ui, |t| t.change_case(Case::Title)),
-            "sort_lines" => self.edit(ui, |t| t.sort_lines(SortOpts::default())),
-            "sort_lines_desc" => self.edit(ui, |t| {
+            Command::InsertLineBelow => self.edit(ui, |t| t.insert_line(false)),
+            Command::InsertLineAbove => self.edit(ui, |t| t.insert_line(true)),
+            Command::Indent => self.edit(ui, TextArea::indent),
+            Command::Outdent => self.edit(ui, TextArea::outdent),
+            Command::ToggleComment => self.toggle_comment(ui, false),
+            Command::ToggleBlockComment => self.toggle_comment(ui, true),
+            Command::Uppercase => self.edit(ui, |t| t.change_case(Case::Upper)),
+            Command::Lowercase => self.edit(ui, |t| t.change_case(Case::Lower)),
+            Command::Capitalize => self.edit(ui, |t| t.change_case(Case::Title)),
+            Command::SortLines => self.edit(ui, |t| t.sort_lines(SortOpts::default())),
+            Command::SortLinesDesc => self.edit(ui, |t| {
                 t.sort_lines(SortOpts {
                     reverse: true,
                     ..SortOpts::default()
                 })
             }),
-            "sort_lines_unique" => self.edit(ui, |t| {
+            Command::SortLinesUnique => self.edit(ui, |t| {
                 t.sort_lines(SortOpts {
                     unique: true,
                     ..SortOpts::default()
                 })
             }),
-            "trim_whitespace" => self.edit(ui, TextArea::trim_trailing_whitespace),
-            "indent_to_spaces" => self.edit(ui, |t| t.convert_indent(true)),
-            "indent_to_tabs" => self.edit(ui, |t| t.convert_indent(false)),
-            "complete" => self.complete(ui),
-            "goto_line" => {
+            Command::TrimWhitespace => self.edit(ui, TextArea::trim_trailing_whitespace),
+            Command::IndentToSpaces => self.edit(ui, |t| t.convert_indent(true)),
+            Command::IndentToTabs => self.edit(ui, |t| t.convert_indent(false)),
+            Command::Complete => self.complete(ui),
+            Command::GotoLine => {
                 let (line, lines) = self
                     .read_view(ui, self.active, |t| (t.line_col().0 + 1, t.line_count()))
                     .unwrap_or((1, 1));
                 self.dialog(ui, dialogs::goto(line, lines), Pending::Goto);
             }
-            "print" => self.print_dialog(ui),
-            "goto_symbol" => self.goto_symbol(ui),
-            "quick_open" => self.quick_open(ui),
-            "palette" => self.palette(ui),
-            "find" => self.show_find(ui, false),
-            "find_next" => self.find_step(ui, true),
-            "find_previous" => self.find_step(ui, false),
-            "find_close" => self.close_find(ui),
-            "replace" => self.show_find(ui, true),
-            "replace_one" => self.replace_one(ui),
-            "replace_all" => self.replace_all(ui),
-            "find_in_files" => self.find_in_files_dialog(ui),
-            "zoom_in" => self.set_zoom(ui, self.zoom.saturating_add(1)),
-            "zoom_out" => self.set_zoom(ui, self.zoom.saturating_sub(1)),
-            "zoom_reset" => self.set_zoom(ui, 0),
-            "side_panel" => {
+            Command::Print => self.print_dialog(ui),
+            Command::GotoSymbol => self.goto_symbol(ui),
+            Command::QuickOpen => self.quick_open(ui),
+            Command::Palette => self.palette(ui),
+            Command::Find => self.show_find(ui, false),
+            Command::FindNext => self.find_step(ui, true),
+            Command::FindPrevious => self.find_step(ui, false),
+            Command::FindClose => self.close_find(ui),
+            Command::Replace => self.show_find(ui, true),
+            Command::ReplaceOne => self.replace_one(ui),
+            Command::ReplaceAll => self.replace_all(ui),
+            Command::FindInFiles => self.find_in_files_dialog(ui),
+            Command::ZoomIn => self.set_zoom(ui, self.zoom.saturating_add(1)),
+            Command::ZoomOut => self.set_zoom(ui, self.zoom.saturating_sub(1)),
+            Command::ZoomReset => self.set_zoom(ui, 0),
+            Command::SidePanel => {
                 self.view.side = !self.view.side;
                 let collapsed = !self.view.side;
                 ui.update(self.side, |s| s.set_collapsed(collapsed));
                 self.refresh_status(ui);
             }
-            "toolbar" => {
+            Command::Toolbar => {
                 let (toolbar, menu) = (self.toolbar, self.menu);
                 self.tview.toggle(ui, toolbar, menu);
             }
-            "wrap" => {
+            Command::Wrap => {
                 self.view.wrap = !self.view.wrap;
                 self.view.wrap_touched = true;
                 self.reapply_options(ui);
             }
-            "line_numbers" => {
+            Command::LineNumbers => {
                 self.view.line_numbers = !self.view.line_numbers;
                 self.reapply_options(ui);
             }
-            "whitespace" => {
+            Command::Whitespace => {
                 self.view.whitespace = !self.view.whitespace;
                 self.reapply_options(ui);
             }
-            "split" => {
+            Command::Split => {
                 let next = if self.page().is_some_and(|p| p.split == Split::None) {
                     Split::Right
                 } else {
@@ -394,15 +404,15 @@ impl Editor {
                 };
                 self.set_split(ui, next);
             }
-            "split_right" => self.set_split(ui, Split::Right),
-            "split_down" => self.set_split(ui, Split::Down),
-            "unsplit" => self.set_split(ui, Split::None),
-            "fullscreen" => {
+            Command::SplitRight => self.set_split(ui, Split::Right),
+            Command::SplitDown => self.set_split(ui, Split::Down),
+            Command::Unsplit => self.set_split(ui, Split::None),
+            Command::Fullscreen => {
                 self.view.fullscreen = !self.view.fullscreen;
                 ui.set_fullscreen(self.view.fullscreen);
             }
-            "language" => self.language_dialog(ui),
-            "reopen_encoding" => {
+            Command::Language => self.language_dialog(ui),
+            Command::ReopenEncoding => {
                 let sel = self.page().and_then(|p| {
                     encoding::LABELS
                         .iter()
@@ -415,7 +425,7 @@ impl Editor {
                     Pending::Reopen,
                 );
             }
-            "save_encoding" => {
+            Command::SaveEncoding => {
                 let sel = self.page().and_then(|p| {
                     encoding::LABELS
                         .iter()
@@ -428,7 +438,7 @@ impl Editor {
                     Pending::SaveEncoding,
                 );
             }
-            "indentation" => {
+            Command::Indentation => {
                 let (spaces, width) = self
                     .read_view(ui, self.active, |t| {
                         (t.options().insert_spaces, t.options().tab_width)
@@ -440,7 +450,7 @@ impl Editor {
                     Pending::Indentation,
                 );
             }
-            "read_only" => {
+            Command::ReadOnly => {
                 if let Some(p) = self.pages.get_mut(self.active) {
                     p.read_only = !p.read_only;
                 }
@@ -448,8 +458,6 @@ impl Editor {
                 self.apply_options(ui, i);
                 self.refresh_status(ui);
             }
-            c if self.handle_standard(ui, c) => {}
-            _ => {}
         }
     }
 

@@ -1,13 +1,16 @@
 use rot_theme::{CssFormat, Rgba};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Format {
-    Hex,
-    Rgb,
-    Hsl,
-    Hsv,
-    Oklch,
-    Lab,
+rot_ui::named! {
+    #[derive(Default)]
+    pub enum Format {
+        #[default]
+        Hex = "hex",
+        Rgb = "rgb",
+        Hsl = "hsl",
+        Hsv = "hsv",
+        Oklch = "oklch",
+        Lab = "lab",
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -17,33 +20,6 @@ pub struct Style {
 }
 
 impl Format {
-    pub const ALL: [Format; 6] = [
-        Format::Hex,
-        Format::Rgb,
-        Format::Hsl,
-        Format::Hsv,
-        Format::Oklch,
-        Format::Lab,
-    ];
-
-    pub fn parse(s: &str) -> Format {
-        Format::ALL
-            .into_iter()
-            .find(|f| f.key() == s)
-            .unwrap_or(Format::Hex)
-    }
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Format::Hex => "hex",
-            Format::Rgb => "rgb",
-            Format::Hsl => "hsl",
-            Format::Hsv => "hsv",
-            Format::Oklch => "oklch",
-            Format::Lab => "lab",
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Format::Hex => "Hex",

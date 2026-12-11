@@ -2,6 +2,7 @@
 mod adjust;
 mod app;
 mod cli;
+mod cmd;
 mod config;
 mod edit;
 mod folder;

@@ -828,7 +828,9 @@ impl Validated {
 
     #[allow(clippy::panic)]
     pub fn defaults() -> Validated {
-        from_layers(&[]).unwrap_or_else(|e| panic!("built-in wm.toml is invalid: {}", e.join("; ")))
+        layered(&[])
+            .map(|(v, _)| v)
+            .unwrap_or_else(|e| panic!("built-in wm.toml is invalid: {}", e.join("; ")))
     }
 }
 
@@ -1026,14 +1028,99 @@ pub fn defaults_text() -> anyhow::Result<String> {
     }
 }
 
-pub fn from_layers(layers: &[(Option<&Path>, &str)]) -> Result<Validated, Vec<String>> {
+fn layered(layers: &[(Option<&Path>, &str)]) -> Result<(Validated, Vec<String>), Vec<String>> {
     let loaded: rot_core::config::Loaded<Config> =
         component_from_layers(&schema()?, MIGRATIONS, layers);
-    if !loaded.problems.is_empty() {
-        return Err(loaded.problems.iter().map(ToString::to_string).collect());
-    }
-    loaded.value.validate()
+    let v = loaded.value.validate()?;
+    Ok((v, loaded.problems.iter().map(ToString::to_string).collect()))
 }
+
+fn keymaps(v: &Validated) -> Result<(), Vec<String>> {
+    check_keymap(&v.raw.input.keyboard)?;
+    for d in &v.raw.input.keyboard_device {
+        check_keymap(&d.as_keyboard(&v.raw.input.keyboard))?;
+    }
+    Ok(())
+}
+
+enum Step {
+    Key(String),
+    Index(usize),
+}
+
+fn flush(key: &mut String, out: &mut Vec<Step>) {
+    if !key.is_empty() {
+        out.push(Step::Key(std::mem::take(key)));
+    }
+}
+
+fn steps(problem: &str) -> Vec<Step> {
+    let mut out = Vec::new();
+    let mut key = String::new();
+    let mut chars = problem.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => key.extend(chars.by_ref().take_while(|&c| c != '"')),
+            '.' => flush(&mut key, &mut out),
+            '[' => {
+                flush(&mut key, &mut out);
+                match chars
+                    .by_ref()
+                    .take_while(|&c| c != ']')
+                    .collect::<String>()
+                    .parse()
+                {
+                    Ok(i) => out.push(Step::Index(i)),
+                    Err(_) => return out,
+                }
+            }
+            ':' | ' ' => break,
+            c => key.push(c),
+        }
+    }
+    flush(&mut key, &mut out);
+    out
+}
+
+fn child<'a>(v: &'a mut toml::Value, step: &Step) -> Option<&'a mut toml::Value> {
+    match (v, step) {
+        (toml::Value::Table(t), Step::Key(k)) => t.get_mut(k),
+        (toml::Value::Array(a), Step::Index(i)) => a.get_mut(*i),
+        _ => None,
+    }
+}
+
+fn remove(mut v: &mut toml::Value, path: &[Step]) -> bool {
+    let Some((last, parents)) = path.split_last() else {
+        return false;
+    };
+    for step in parents {
+        match child(v, step) {
+            Some(c) => v = c,
+            None => return false,
+        }
+    }
+    match (v, last) {
+        (toml::Value::Table(t), Step::Key(k)) => t.remove(k).is_some(),
+        (toml::Value::Array(a), Step::Index(i)) if *i < a.len() => {
+            a.remove(*i);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn drop_key(layers: &mut [(&Path, toml::Value)], problem: &str) -> bool {
+    let path = steps(problem);
+    (1..=path.len()).rev().any(|n| {
+        let prefix = path.get(..n).unwrap_or_default();
+        layers
+            .iter_mut()
+            .fold(false, |hit, (_, v)| remove(v, prefix) | hit)
+    })
+}
+
+const REPAIRS: usize = 32;
 
 #[derive(Clone, Debug)]
 pub struct Paths {
@@ -1064,35 +1151,68 @@ impl Paths {
         }
     }
 
-    pub fn load(&self) -> Result<Validated, Vec<String>> {
-        let read = |p: &Path| -> Result<String, String> {
-            rot_sys::fsutil::read_opt(p)
-                .map(Option::unwrap_or_default)
-                .map_err(|e| format!("{}: {e:#}", p.display()))
-        };
-        let machine = read(&self.machine).map_err(|e| vec![e])?;
-        let user = match &self.user {
-            Some(p) => read(p).map_err(|e| vec![e])?,
-            None => String::new(),
-        };
-        let mut layers: Vec<(Option<&Path>, &str)> = vec![(Some(&self.machine), &machine)];
-        if let Some(p) = &self.user {
-            layers.push((Some(p), &user));
+    pub fn load(&self) -> (Option<Validated>, Vec<String>) {
+        let mut problems = Vec::new();
+        let mut layers: Vec<(&Path, toml::Value)> = Vec::new();
+        for p in std::iter::once(&self.machine).chain(self.user.as_ref()) {
+            match rot_sys::fsutil::read_opt(p) {
+                Ok(None) => {}
+                Ok(Some(text)) => match text.parse::<toml::Table>() {
+                    Ok(t) => layers.push((p, toml::Value::Table(t))),
+                    Err(e) => problems.push(format!(
+                        "{}: not valid TOML, the whole file is ignored: {}",
+                        p.display(),
+                        e.message()
+                    )),
+                },
+                Err(e) => problems.push(format!("{}: {e:#}", p.display())),
+            }
         }
-        let v = validate_layers(&layers)?;
-        Ok(match &self.greeter {
+        for _ in 0..REPAIRS {
+            let texts: Vec<(&Path, String)> = layers
+                .iter()
+                .map(|(p, v)| (*p, toml::to_string(v).unwrap_or_default()))
+                .collect();
+            let refs: Vec<(Option<&Path>, &str)> =
+                texts.iter().map(|(p, t)| (Some(*p), t.as_str())).collect();
+            let errs = match layered(&refs)
+                .and_then(|(v, warnings)| keymaps(&v).map(|()| (v, warnings)))
+            {
+                Ok((v, warnings)) => {
+                    problems.extend(warnings);
+                    return (Some(self.finish(v)), problems);
+                }
+                Err(errs) => errs,
+            };
+            let repaired = errs
+                .iter()
+                .fold(false, |any, e| drop_key(&mut layers, e) | any);
+            problems.extend(errs.into_iter().map(|e| format!("{e} (ignored)")));
+            if !repaired {
+                break;
+            }
+        }
+        (None, problems)
+    }
+
+    pub fn defaults(&self) -> Validated {
+        self.finish(Validated::defaults())
+    }
+
+    fn finish(&self, v: Validated) -> Validated {
+        match &self.greeter {
             Some(command) => v.into_greeter(command.clone()),
             None => v,
-        })
+        }
     }
 }
 
 pub fn validate_layers(layers: &[(Option<&Path>, &str)]) -> Result<Validated, Vec<String>> {
-    let v = from_layers(layers)?;
-    check_keymap(&v.raw.input.keyboard)?;
-    for d in &v.raw.input.keyboard_device {
-        check_keymap(&d.as_keyboard(&v.raw.input.keyboard))?;
+    let (v, problems) = layered(layers)?;
+    if !problems.is_empty() {
+        return Err(problems);
     }
+    keymaps(&v)?;
     Ok(v)
 }
 

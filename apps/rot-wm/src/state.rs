@@ -1556,56 +1556,54 @@ impl Rot {
             Ok(look) => self.set_look(look),
             Err(e) => errs.push(format!("appearance (kept previous colours): {e:#}")),
         }
-        match self.c.config_paths.load() {
-            Ok(cfg) if cfg == self.c.config => {}
-            Ok(cfg) => {
-                let old_autostart = self.c.config.autostart.clone();
-                self.c.wm.set_config(&cfg, false);
-                self.c.config = cfg;
-                self.c
-                    .wallpaper
-                    .update(&self.c.config.raw.background, self.c.colors.background);
-                self.c.theme_commit.increment();
-                self.queue_redraw_all();
-                let cur = &self.c.config.raw.input.cursor;
-                if !self.c.cursors.is(&cur.theme, cur.size) {
-                    self.c.cursors = Cursors::load(&cur.theme, cur.size);
-                    if let Some((px, size, hot)) = self.c.cursors.default_image()
-                        && let Some(wm) = self.c.xwm.as_mut()
-                        && let Err(e) = wm.set_cursor(&px, size.into(), hot.into())
-                    {
-                        warn!(error = %e, "XWayland root cursor");
-                    }
+        let (cfg, mut problems) = self.c.config_paths.load();
+        if cfg.is_none() {
+            problems.push("wm.toml could not be repaired; kept the last good configuration".into());
+        }
+        crate::report_config(&problems);
+        if !problems.is_empty() {
+            errs.push(format!("wm.toml: {}", problems.join("; ")));
+        }
+        if let Some(cfg) = cfg
+            && cfg != self.c.config
+        {
+            let old_autostart = self.c.config.autostart.clone();
+            self.c.wm.set_config(&cfg, false);
+            self.c.config = cfg;
+            self.c
+                .wallpaper
+                .update(&self.c.config.raw.background, self.c.colors.background);
+            self.c.theme_commit.increment();
+            self.queue_redraw_all();
+            let cur = &self.c.config.raw.input.cursor;
+            if !self.c.cursors.is(&cur.theme, cur.size) {
+                self.c.cursors = Cursors::load(&cur.theme, cur.size);
+                if let Some((px, size, hot)) = self.c.cursors.default_image()
+                    && let Some(wm) = self.c.xwm.as_mut()
+                    && let Err(e) = wm.set_cursor(&px, size.into(), hot.into())
+                {
+                    warn!(error = %e, "XWayland root cursor");
                 }
-                self.c.kb_device = None;
-                self.c.output_runtime.clear();
-                self.update_child_env();
+            }
+            self.c.kb_device = None;
+            self.c.output_runtime.clear();
+            self.update_child_env();
 
-                self.apply_input_config();
-                self.reset_idle_timer();
-                self.reset_night_light();
-                self.reset_session_helpers();
-                self.access_reload();
-                self.start_added_autostart(&old_autostart);
-                if let Err(why) = crate::xwayland::reconfigure(self) {
-                    errs.push(why);
-                }
-                let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
-                for o in outs {
-                    crate::backend::apply_output_config(self, &o);
-                }
-                crate::backend::udev::sync_enabled(self);
-                info!("configuration reloaded");
+            self.apply_input_config();
+            self.reset_idle_timer();
+            self.reset_night_light();
+            self.reset_session_helpers();
+            self.access_reload();
+            self.start_added_autostart(&old_autostart);
+            if let Err(why) = crate::xwayland::reconfigure(self) {
+                errs.push(why);
             }
-            Err(e) => {
-                for m in &e {
-                    warn!("config: {m}");
-                }
-                errs.push(format!(
-                    "wm.toml invalid, kept the last good configuration: {}",
-                    e.join("; ")
-                ));
+            let outs: Vec<Output> = self.c.outputs.iter().map(|e| e.output.clone()).collect();
+            for o in outs {
+                crate::backend::apply_output_config(self, &o);
             }
+            crate::backend::udev::sync_enabled(self);
+            info!("configuration reloaded");
         }
         self.apply();
         if errs.is_empty() {

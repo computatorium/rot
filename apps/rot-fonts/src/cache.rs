@@ -44,7 +44,7 @@ fn stamp(path: &Path) -> Option<(u64, u64)> {
     Some((mtime, m.len()))
 }
 
-pub fn scan(work: Vec<(String, PathBuf, u32)>) -> Vec<(String, Traits)> {
+pub fn scan(work: Vec<(String, PathBuf, u32)>) -> (Vec<(String, Traits)>, Option<String>) {
     let mut store = load();
     let mut live: HashMap<String, Item> = HashMap::new();
     let mut out = Vec::new();
@@ -62,9 +62,10 @@ pub fn scan(work: Vec<(String, PathBuf, u32)>) -> Vec<(String, Traits)> {
             live.insert(key, i);
         }
     }
-    if let (Ok(f), Ok(bytes)) = (file(), serde_json::to_vec(&Store { faces: live })) {
-        let _ = rot_sys::fsutil::atomic_write(&f, &bytes, 0o644);
-    }
+    let saved = file().and_then(|f| {
+        let bytes = serde_json::to_vec(&Store { faces: live })?;
+        rot_sys::fsutil::atomic_write(&f, &bytes, 0o644)
+    });
     rot_sys::mem::release_heap();
-    out
+    (out, saved.err().map(|e| format!("{e:#}")))
 }

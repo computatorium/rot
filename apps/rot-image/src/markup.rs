@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use rot_ui::marks::{Redaction, Tool};
 use rot_ui::{
     Align, ColorButton, ComboBox, Container, FontPicker, Id, Label, Layout, MarkStyle, Rgba, Space,
@@ -23,22 +24,18 @@ pub struct Bar {
     redaction: Id<ComboBox>,
 }
 
-pub fn command(tool: Tool) -> &'static str {
+fn command(tool: Tool) -> Command {
     match tool {
-        Tool::Select => "tool_select",
-        Tool::Arrow => "tool_arrow",
-        Tool::Line => "tool_line",
-        Tool::Rect => "tool_rect",
-        Tool::Ellipse => "tool_ellipse",
-        Tool::Pen => "tool_pen",
-        Tool::Text => "tool_text",
-        Tool::Highlight => "tool_highlight",
-        Tool::Redact => "tool_redact",
+        Tool::Select => Command::ToolSelect,
+        Tool::Arrow => Command::ToolArrow,
+        Tool::Line => Command::ToolLine,
+        Tool::Rect => Command::ToolRect,
+        Tool::Ellipse => Command::ToolEllipse,
+        Tool::Pen => Command::ToolPen,
+        Tool::Text => Command::ToolText,
+        Tool::Highlight => Command::ToolHighlight,
+        Tool::Redact => Command::ToolRedact,
     }
-}
-
-pub fn tool_of(cmd: &str) -> Option<Tool> {
-    Tool::ALL.into_iter().find(|t| command(*t) == cmd)
 }
 
 fn icon(tool: Tool) -> &'static str {
@@ -159,7 +156,7 @@ impl Bar {
 
     pub fn show_tool(&self, ui: &mut Ui, tool: Tool) {
         for t in Tool::ALL {
-            ui.update(self.tools, |b| b.set_checked(command(t), t == tool));
+            ui.update(self.tools, |b| b.set_checked(command(t).name(), t == tool));
         }
     }
 

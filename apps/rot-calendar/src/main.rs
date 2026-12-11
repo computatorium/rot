@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod app;
 mod caldav;
+mod cmd;
 mod config;
 mod editor;
 mod model;

@@ -12,43 +12,19 @@ const MAX_WORK: usize = 20_000_000;
 const MAX_PER_PERIOD: usize = 10_000;
 const MAX_LIST: usize = 366;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Freq {
-    Secondly,
-    Minutely,
-    Hourly,
-    Daily,
-    Weekly,
-    Monthly,
-    Yearly,
+rot_base::named! {
+    pub enum Freq {
+        Secondly = "SECONDLY",
+        Minutely = "MINUTELY",
+        Hourly = "HOURLY",
+        Daily = "DAILY",
+        Weekly = "WEEKLY",
+        Monthly = "MONTHLY",
+        Yearly = "YEARLY",
+    }
 }
 
 impl Freq {
-    fn name(self) -> &'static str {
-        match self {
-            Freq::Secondly => "SECONDLY",
-            Freq::Minutely => "MINUTELY",
-            Freq::Hourly => "HOURLY",
-            Freq::Daily => "DAILY",
-            Freq::Weekly => "WEEKLY",
-            Freq::Monthly => "MONTHLY",
-            Freq::Yearly => "YEARLY",
-        }
-    }
-
-    fn parse(s: &str) -> Option<Freq> {
-        Some(match s {
-            "SECONDLY" => Freq::Secondly,
-            "MINUTELY" => Freq::Minutely,
-            "HOURLY" => Freq::Hourly,
-            "DAILY" => Freq::Daily,
-            "WEEKLY" => Freq::Weekly,
-            "MONTHLY" => Freq::Monthly,
-            "YEARLY" => Freq::Yearly,
-            _ => return None,
-        })
-    }
-
     fn unit_secs(self) -> i64 {
         match self {
             Freq::Hourly => 3600,

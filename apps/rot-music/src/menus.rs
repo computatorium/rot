@@ -1,6 +1,6 @@
 use rot_ui::{Menu, MenuBar, MenuItem, MenuSpec, standard_menu_bar};
 
-use crate::cmd::Command;
+use crate::cmd::{Command, Param};
 use crate::field::{FIELDS, Field};
 use rot_plex::AUDIO_QUALITIES;
 
@@ -15,7 +15,7 @@ pub fn columns(shown: &[Field]) -> Menu {
         FIELDS
             .iter()
             .map(|i| {
-                MenuItem::new(i.title, Command::Column(i.field).name())
+                MenuItem::new(i.title, Param::Column(i.field).name())
                     .checkable(shown.contains(&i.field))
             })
             .collect(),
@@ -24,14 +24,16 @@ pub fn columns(shown: &[Field]) -> Menu {
 
 pub fn ratings() -> Menu {
     Menu::new(
-        (0..=5u8)
-            .map(|n| {
+        Command::RATINGS
+            .iter()
+            .zip(0..)
+            .map(|(c, n)| {
                 let label = if n == 0 {
                     "No rating".to_owned()
                 } else {
                     format!("{n} {}", if n == 1 { "star" } else { "stars" })
                 };
-                MenuItem::new(label, Command::Rate(n).name())
+                MenuItem::new(label, *c)
             })
             .collect(),
     )
@@ -43,7 +45,7 @@ pub fn qualities(current: usize) -> Menu {
             .iter()
             .enumerate()
             .map(|(i, (_, label))| {
-                MenuItem::new(*label, Command::Quality(i).name()).radio(1, i == current)
+                MenuItem::new(*label, Param::Quality(i).name()).radio(1, i == current)
             })
             .collect(),
     )

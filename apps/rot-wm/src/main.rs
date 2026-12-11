@@ -42,11 +42,11 @@ use smithay::reexports::calloop::generic::Generic;
 use smithay::reexports::calloop::{EventLoop, Interest, Mode, PostAction};
 use smithay::reexports::wayland_server::Display;
 use smithay::wayland::socket::ListeningSocketSource;
-use tracing::{error, info, warn};
+use tracing::{info, warn};
 
 use rot_wm::{action, config};
 
-use crate::config::{Paths, Validated};
+use crate::config::Paths;
 use crate::state::Rot;
 
 #[derive(Parser)]
@@ -116,7 +116,7 @@ fn main() -> std::process::ExitCode {
 
 fn check_config(user: Option<PathBuf>) -> Result<()> {
     match Paths::standard(user).load() {
-        Ok(v) => {
+        (Some(v), problems) if problems.is_empty() => {
             println!(
                 "ok: {} bindings, {} rules, {} output entries, {} tags",
                 v.bindings.len(),
@@ -126,18 +126,48 @@ fn check_config(user: Option<PathBuf>) -> Result<()> {
             );
             Ok(())
         }
-        Err(e) => rot_core::diagnosed!("{}", e.join("\n")),
+        (_, problems) => rot_core::diagnosed!("{}", problems.join("\n")),
+    }
+}
+
+const NOTICE_TRIES: u32 = 30;
+const NOTICE_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+
+pub(crate) fn report_config(problems: &[String]) {
+    if problems.is_empty() {
+        return;
+    }
+    for p in problems {
+        warn!("config: {p}");
+    }
+    let notice = rot_desktop::notify::Notification::new("rot-wm", "Problems in wm.toml")
+        .body(&problems.join("\n"))
+        .urgency(rot_desktop::notify::Urgency::Critical);
+    let spawned = std::thread::Builder::new()
+        .name("rot-wm-notice".into())
+        .spawn(move || {
+            let pause = rot_sys::cancel::CancelToken::new();
+            for _ in 0..NOTICE_TRIES {
+                if rot_desktop::notify::show(&notice).is_ok() {
+                    return;
+                }
+                pause.wait_timeout(NOTICE_RETRY);
+            }
+        });
+    if let Err(e) = spawned {
+        warn!(error = %e, "configuration problems are only in the journal");
     }
 }
 
 fn run(paths: Paths) -> Result<()> {
-    let config = paths.load().unwrap_or_else(|errs| {
-        for e in &errs {
-            error!("config: {e}");
-        }
-        warn!("starting with the built-in defaults");
-        Validated::defaults()
+    let (config, mut problems) = paths.load();
+    let config = config.unwrap_or_else(|| {
+        problems.push(
+            "wm.toml could not be repaired; the compositor uses its built-in defaults".into(),
+        );
+        paths.defaults()
     });
+    report_config(&problems);
 
     let mut event_loop: EventLoop<'static, Rot> = EventLoop::try_new().context("event loop")?;
     let mut display: Display<Rot> = Display::new().context("wayland display")?;

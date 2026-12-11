@@ -1,9 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
+use rot_core::state::{self, Encoding};
 use serde::{Deserialize, Serialize};
 
 const LIMIT: usize = 500;
-const FILE_MAX: u64 = 1 << 20;
+const FILE: &str = "explorer-views.toml";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
@@ -19,28 +20,14 @@ pub struct Entry {
 }
 
 #[derive(Default, Serialize, Deserialize)]
-struct Stored {
-    #[serde(default)]
-    view: Vec<Entry>,
-}
-
 pub struct Views {
+    #[serde(default, rename = "view")]
     entries: Vec<Entry>,
-    file: Option<PathBuf>,
 }
 
 impl Views {
     pub fn load() -> Views {
-        let file = rot_sys::fsutil::xdg_state_home()
-            .ok()
-            .map(|s| s.join("rot").join("explorer-views.toml"));
-        let entries = file
-            .as_deref()
-            .and_then(|f| rot_sys::fsutil::read_capped(f, FILE_MAX).ok())
-            .and_then(|t| toml::from_str::<Stored>(&t).ok())
-            .map(|s| s.view)
-            .unwrap_or_default();
-        Views { entries, file }
+        state::load(FILE, Encoding::Toml)
     }
 
     pub fn get(&self, dir: &Path) -> Option<&Entry> {
@@ -61,16 +48,6 @@ impl Views {
         self.entries.push(entry);
         let extra = self.entries.len().saturating_sub(LIMIT);
         self.entries.drain(..extra);
-        self.save();
-    }
-
-    fn save(&self) {
-        let Some(file) = &self.file else { return };
-        let stored = Stored {
-            view: self.entries.clone(),
-        };
-        if let Ok(text) = toml::to_string(&stored) {
-            let _ = rot_sys::fsutil::atomic_write(file, text.as_bytes(), 0o644);
-        }
+        state::keep(FILE, Encoding::Toml, self);
     }
 }

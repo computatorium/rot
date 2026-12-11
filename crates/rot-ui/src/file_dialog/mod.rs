@@ -73,6 +73,7 @@ use logic::*;
 use path::*;
 use path_field::*;
 use places::*;
+pub use places::{Place, user_places};
 use verdict::*;
 
 #[derive(Clone, Debug)]

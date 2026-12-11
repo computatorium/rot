@@ -1,4 +1,5 @@
 use super::*;
+use crate::cmd::Command;
 
 const CLOSED_LIMIT: usize = 10;
 
@@ -99,18 +100,18 @@ impl Explorer {
         let (view, sort, show) = (self.cur.view, self.cur.sort, self.cur.show_hidden);
         let (shown, split) = (self.cur.shown.clone(), self.split());
         ui.update(self.tools, |t| {
-            let a = t.set_checked("view.list", view != View::Icons);
-            let b = t.set_checked("view.icons", view == View::Icons);
+            let a = t.set_checked(Command::ViewList.name(), view != View::Icons);
+            let b = t.set_checked(Command::ViewIcons.name(), view == View::Icons);
             a | b
         });
         ui.update(self.menu, |m| {
-            m.set_checked(&format!("view.{}", view.id()), true);
+            m.set_checked(&format!("view.{}", view.name()), true);
             m.set_checked(&format!("sort.{}", sort.column), true);
             m.set_checked(if sort.desc { "sort.desc" } else { "sort.asc" }, true);
-            m.set_checked("folders_first", sort.folders_first);
-            m.set_checked(&format!("group.{}", sort.group.id()), true);
-            m.set_checked("hidden", show);
-            m.set_checked("pane.toggle", split);
+            m.set_checked(Command::FoldersFirst.name(), sort.folders_first);
+            m.set_checked(&format!("group.{}", sort.group.name()), true);
+            m.set_checked(Command::Hidden.name(), show);
+            m.set_checked(Command::PaneToggle.name(), split);
             for i in 0..COLUMN_TITLES.len() {
                 let on = u8::try_from(i).is_ok_and(|i| shown.contains(&i));
                 m.set_checked(&format!("col.{i}"), on);

@@ -10,9 +10,10 @@ use lofty::probe::Probe;
 use lofty::tag::{Accessor, ItemKey, Tag};
 use walkdir::WalkDir;
 
-use super::rec::{AUDIO_EXTENSIONS, Art, Format, NO_VALUE, Rec};
+use super::rec::{Art, Format, NO_VALUE, Rec};
 use super::strings::{Interner, Strings};
 use super::{Library, MULTI};
+use rot_playback::AUDIO_EXTENSIONS;
 
 use crate::art::{COVER_EXTS, COVER_NAMES};
 const WATCH_LIMIT: usize = 4096;

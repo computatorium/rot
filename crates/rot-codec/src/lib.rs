@@ -122,61 +122,48 @@ pub enum Format {
     Jxl,
 }
 
+const FORMATS: [(Format, &str, &[&str]); 13] = [
+    (Format::Png, "image/png", &["png"]),
+    (Format::Jpeg, "image/jpeg", &["jpg", "jpeg"]),
+    (Format::WebP, "image/webp", &["webp"]),
+    (Format::Gif, "image/gif", &["gif"]),
+    (Format::Bmp, "image/bmp", &["bmp"]),
+    (Format::Tiff, "image/tiff", &["tiff", "tif"]),
+    (Format::Ico, "image/vnd.microsoft.icon", &["ico"]),
+    (Format::Tga, "image/x-tga", &["tga"]),
+    (Format::Qoi, "image/qoi", &["qoi"]),
+    (
+        Format::Pnm,
+        "image/x-portable-pixmap",
+        &["ppm", "pnm", "pgm", "pbm"],
+    ),
+    (Format::Avif, "image/avif", &["avif"]),
+    (Format::Heic, "image/heic", &["heic", "heif"]),
+    (Format::Jxl, "image/jxl", &["jxl"]),
+];
+
 impl Format {
+    fn entry(self) -> (&'static str, &'static [&'static str]) {
+        FORMATS
+            .iter()
+            .find(|(f, _, _)| *f == self)
+            .map_or(("", &[]), |(_, mime, exts)| (*mime, *exts))
+    }
+
     pub fn mime(self) -> &'static str {
-        match self {
-            Format::Png => "image/png",
-            Format::Jpeg => "image/jpeg",
-            Format::WebP => "image/webp",
-            Format::Gif => "image/gif",
-            Format::Bmp => "image/bmp",
-            Format::Tiff => "image/tiff",
-            Format::Ico => "image/vnd.microsoft.icon",
-            Format::Tga => "image/x-tga",
-            Format::Qoi => "image/qoi",
-            Format::Pnm => "image/x-portable-pixmap",
-            Format::Avif => "image/avif",
-            Format::Heic => "image/heic",
-            Format::Jxl => "image/jxl",
-        }
+        self.entry().0
     }
 
     pub fn extension(self) -> &'static str {
-        match self {
-            Format::Png => "png",
-            Format::Jpeg => "jpg",
-            Format::WebP => "webp",
-            Format::Gif => "gif",
-            Format::Bmp => "bmp",
-            Format::Tiff => "tiff",
-            Format::Ico => "ico",
-            Format::Tga => "tga",
-            Format::Qoi => "qoi",
-            Format::Pnm => "ppm",
-            Format::Avif => "avif",
-            Format::Heic => "heic",
-            Format::Jxl => "jxl",
-        }
+        self.entry().1.first().copied().unwrap_or_default()
     }
 
     pub fn from_extension(ext: &str) -> Option<Format> {
         let ext = ext.to_ascii_lowercase();
-        Some(match ext.as_str() {
-            "png" => Format::Png,
-            "jpg" | "jpeg" => Format::Jpeg,
-            "webp" => Format::WebP,
-            "gif" => Format::Gif,
-            "bmp" => Format::Bmp,
-            "tif" | "tiff" => Format::Tiff,
-            "ico" => Format::Ico,
-            "tga" => Format::Tga,
-            "qoi" => Format::Qoi,
-            "ppm" | "pnm" | "pgm" | "pbm" => Format::Pnm,
-            "avif" => Format::Avif,
-            "heic" | "heif" => Format::Heic,
-            "jxl" => Format::Jxl,
-            _ => return None,
-        })
+        FORMATS
+            .iter()
+            .find(|(_, _, exts)| exts.contains(&ext.as_str()))
+            .map(|(f, _, _)| *f)
     }
 }
 

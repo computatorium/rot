@@ -34,4 +34,11 @@ pub struct Logs {
     pub initial_lines: usize,
 }
 
-pub const TABS: [&str; 4] = ["processes", "resources", "services", "logs"];
+rot_ui::named! {
+    pub enum Tab {
+        Processes = "processes",
+        Resources = "resources",
+        Services = "services",
+        Logs = "logs",
+    }
+}

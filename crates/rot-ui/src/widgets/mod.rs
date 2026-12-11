@@ -57,7 +57,7 @@ pub use combo::{ComboBox, SEARCH_THRESHOLD, filter_items};
 pub use empty::Empty;
 pub use find::{FindBar, FindOpts, Matcher};
 pub use font_picker::FontPicker;
-pub use format_bar::{FORMAT_COMMANDS, FormatBar, format_command};
+pub use format_bar::{FormatBar, FormatCommand};
 pub use icon::Icon;
 pub(crate) use icon::paint_icon;
 pub use icon_grid::IconGrid;

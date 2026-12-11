@@ -7,37 +7,13 @@ use xkbcommon::xkb::{self, Keysym};
 
 pub const MAX_TAGS: u8 = 32;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Capture {
-    Region,
-    Window,
-    Output,
-    All,
-    Record,
-}
-
-impl Capture {
-    pub const NAMES: &'static [&'static str] = &["region", "window", "output", "all", "record"];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Capture::Region => "region",
-            Capture::Window => "window",
-            Capture::Output => "output",
-            Capture::All => "all",
-            Capture::Record => "record",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Capture> {
-        Some(match s {
-            "region" => Capture::Region,
-            "window" => Capture::Window,
-            "output" => Capture::Output,
-            "all" => Capture::All,
-            "record" => Capture::Record,
-            _ => return None,
-        })
+rot_base::named! {
+    pub enum Capture {
+        Region = "region",
+        Window = "window",
+        Output = "output",
+        All = "all",
+        Record = "record",
     }
 }
 

@@ -9,7 +9,8 @@ use rot_desktop::abus;
 use rot_desktop::session::{self, SessionEvent};
 use rot_ui::standard::Component;
 use rot_ui::{
-    App, Event, Host, KeyPress, Message, MultiApp, SurfaceId, Tokens, Ui, Waker, WindowSpec,
+    App, Event, Host, KeyPress, Message, MultiApp, SurfaceId, Tokens, Ui, Waker, WindowSize,
+    WindowSpec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -220,11 +221,8 @@ impl Resident {
             show.vault,
             worker,
         );
-        match host.open(
-            WindowSpec::toplevel("Secrets", "org.rot.Secrets", 1100, 700),
-            None,
-            ui,
-        ) {
+        let spec = WindowSpec::sized(&ui, "Secrets", "org.rot.Secrets", WindowSize::Wide);
+        match host.open(spec, None, ui) {
             Ok(id) => {
                 if let Some(ui) = host.ui(id) {
                     app.start(ui, waker);

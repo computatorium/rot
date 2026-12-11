@@ -14,10 +14,14 @@ use crate::widgets::{Menu, MenuBar, MenuItem};
 use crate::{ClipData, Ui};
 
 pub const OPEN_WITH: &str = "open_with";
-pub const REVEAL: &str = "reveal";
-pub const COPY_PATH: &str = "copy_path";
-pub const RENAME: &str = "rename";
-pub const TRASH: &str = "trash";
+rot_base::named! {
+    pub enum FileAction {
+        Reveal = "reveal",
+        CopyPath = "copy_path",
+        Rename = "rename",
+        Trash = "trash",
+    }
+}
 
 const CHOICE: &str = "openwith.";
 const NAME: &str = "name";
@@ -147,8 +151,8 @@ impl FileActions {
         let on = path.is_some();
         ui.update(menu, |m| {
             let mut changed = self.open.sync(m);
-            for c in [REVEAL, COPY_PATH, RENAME, TRASH] {
-                changed |= m.set_enabled(c, on);
+            for c in FileAction::ALL {
+                changed |= m.set_enabled(c.name(), on);
             }
             changed
         });
@@ -172,28 +176,26 @@ impl FileActions {
                 Err(e) => FileOutcome::Problem(format!("{e:#}")),
             });
         }
-        if ![REVEAL, COPY_PATH, RENAME, TRASH].contains(&command) {
-            return None;
-        }
+        let action = FileAction::parse(command)?;
         let Some(path) = path else {
             return Some(FileOutcome::Idle);
         };
         let name = path
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        Some(match command {
-            REVEAL => {
+        Some(match action {
+            FileAction::Reveal => {
                 let argv = vec![FILE_MANAGER.to_string(), path.display().to_string()];
                 match rot_desktop::launch::launch(&argv, None) {
                     Ok(()) => FileOutcome::Idle,
                     Err(e) => FileOutcome::Problem(format!("{e:#}")),
                 }
             }
-            COPY_PATH => {
+            FileAction::CopyPath => {
                 ui.set_clipboard(ClipData::text(path.display().to_string()));
                 FileOutcome::Said("Path copied.".into())
             }
-            RENAME => {
+            FileAction::Rename => {
                 let stem = path.file_stem().map_or(name.chars().count(), |s| {
                     s.to_string_lossy().chars().count()
                 });
@@ -205,7 +207,7 @@ impl FileActions {
                 ui.open_dialog_tagged(spec, Pending::Rename(path.to_path_buf()));
                 FileOutcome::Idle
             }
-            _ if confirm_trash => {
+            FileAction::Trash if confirm_trash => {
                 let m = MessageDialog::confirm(
                     "Move to trash",
                     format!("Move {name} to the trash?"),
@@ -214,7 +216,7 @@ impl FileActions {
                 ui.open_dialog_tagged(m.spec(), Pending::Trash(path.to_path_buf()));
                 FileOutcome::Idle
             }
-            _ => trash_path(path),
+            FileAction::Trash => trash_path(path),
         })
     }
 
@@ -238,11 +240,11 @@ impl FileActions {
 fn items(open_with: Menu) -> Vec<MenuItem> {
     vec![
         MenuItem::submenu_id("Open &with", OPEN_WITH, open_with),
-        MenuItem::new("Show in &folder", REVEAL),
-        MenuItem::new("Copy &path", COPY_PATH),
+        MenuItem::new("Show in &folder", FileAction::Reveal),
+        MenuItem::new("Copy &path", FileAction::CopyPath),
         MenuItem::separator(),
-        MenuItem::new("&Rename\u{2026}", RENAME),
-        MenuItem::new("Move to &trash", TRASH),
+        MenuItem::new("&Rename\u{2026}", FileAction::Rename),
+        MenuItem::new("Move to &trash", FileAction::Trash),
     ]
 }
 

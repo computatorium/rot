@@ -1,6 +1,4 @@
-use std::path::PathBuf;
-
-use anyhow::Result;
+use rot_core::state::{self, Encoding};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -10,18 +8,12 @@ pub struct Remembered {
     pub session: String,
 }
 
-fn path() -> Result<PathBuf> {
-    Ok(rot_sys::fsutil::xdg_state_home()?.join("rot/greeter.toml"))
-}
+const FILE: &str = "greeter.toml";
 
 pub fn load() -> Remembered {
-    path()
-        .ok()
-        .and_then(|p| rot_sys::fsutil::read_opt(&p).ok().flatten())
-        .and_then(|t| toml::from_str(&t).ok())
-        .unwrap_or_default()
+    state::load(FILE, Encoding::Toml)
 }
 
-pub fn save(state: &Remembered) -> Result<()> {
-    rot_sys::fsutil::atomic_write(&path()?, toml::to_string(state)?.as_bytes(), 0o600)
+pub fn save(remembered: &Remembered) {
+    state::keep(FILE, Encoding::Toml, remembered);
 }

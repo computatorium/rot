@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use rot_ui::StatusReport;
 use std::path::PathBuf;
 
@@ -330,24 +331,21 @@ impl Secrets {
         }
     }
 
-    pub(crate) fn keys_command(&mut self, ui: &mut Ui, c: &str) {
-        if !c.starts_with("key.") {
-            return;
-        }
+    pub(crate) fn keys_command(&mut self, ui: &mut Ui, c: Command) {
         if self.page != Page::Keys {
             self.goto(ui, Page::Keys);
         }
         if self.keys.tab == 2 {
             match c {
-                "key.agent" => self.keys_vault_load(ui),
-                "key.agent_remove" => self.keys_vault_unload(ui),
+                Command::KeyAgent => self.keys_vault_load(ui),
+                Command::KeyAgentRemove => self.keys_vault_unload(ui),
                 _ => self.say(ui, "That does not apply to the keys in the vault."),
             }
             return;
         }
         let ssh = self.keys.tab == 0;
         match c {
-            "key.generate" => {
+            Command::KeyGenerate => {
                 if ssh {
                     let comment = String::new();
                     self.open(
@@ -363,7 +361,7 @@ impl Secrets {
                     );
                 }
             }
-            "key.import" => {
+            Command::KeyImport => {
                 if ssh {
                     let d = FileDialog::open()
                         .title("Import an SSH key")
@@ -379,8 +377,8 @@ impl Secrets {
                     self.tag(id, Pending::GpgImport);
                 }
             }
-            "key.copy" => self.copy_public(ui),
-            "key.export" => {
+            Command::KeyCopy => self.copy_public(ui),
+            Command::KeyExport => {
                 if ssh {
                     self.say(ui, "Use Copy public key for an SSH key.");
                 } else if let Some(k) = self.selected_gpg(ui) {
@@ -392,8 +390,8 @@ impl Secrets {
                     self.say(ui, "Select a key first.");
                 }
             }
-            "key.agent" => self.agent_add(ui),
-            "key.agent_remove" => match self.selected_ssh(ui) {
+            Command::KeyAgent => self.agent_add(ui),
+            Command::KeyAgentRemove => match self.selected_ssh(ui) {
                 Some(k) if k.has_private => {
                     self.job(ui, move || match backend::agent_remove(&k.private) {
                         Ok(()) => {
@@ -404,7 +402,7 @@ impl Secrets {
                 }
                 _ => self.say(ui, "Select an SSH key with a private key first."),
             },
-            "key.delete" => self.delete_key(ui),
+            Command::KeyDelete => self.delete_key(ui),
             _ => {}
         }
     }

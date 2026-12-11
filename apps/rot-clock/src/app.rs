@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -11,7 +12,7 @@ use rot_ui::{
     StatusBar, ToolItem, Toolbar, Ui, Waker,
 };
 
-use crate::config::{self, Config};
+use crate::config::{Config, Page};
 use crate::moment::{clock_text, until_boundary};
 use crate::pages::alarms::{self, AlarmsPage};
 use crate::pages::stopwatch::WatchPage;
@@ -27,28 +28,11 @@ use crate::zones::{self, Zone};
 use rot_core::config::{LayerTexts, Loaded};
 use rot_ui::standard::{Component, problem_line};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page {
-    World,
-    Alarms,
-    Timers,
-    Stopwatch,
-}
-
-const PAGES: [Page; 4] = [Page::World, Page::Alarms, Page::Timers, Page::Stopwatch];
 const TITLES: [&str; 4] = ["World", "Alarms", "Timers", "Stopwatch"];
 
 impl Page {
     fn index(self) -> usize {
-        PAGES.iter().position(|p| *p == self).unwrap_or(0)
-    }
-
-    fn named(name: &str) -> Page {
-        config::PAGES
-            .iter()
-            .position(|p| *p == name)
-            .and_then(|i| PAGES.get(i).copied())
-            .unwrap_or(Page::World)
+        Page::ALL.iter().position(|p| *p == self).unwrap_or(0)
     }
 }
 
@@ -152,7 +136,7 @@ impl Clock {
             },
             Err(e) => (None, State::default(), Some(state_problem(&e))),
         };
-        let page = Page::named(&cfg.clock.page);
+        let page = Page::parse(&cfg.clock.page).unwrap_or(Page::World);
         let mut c = Clock {
             cfg,
             component,
@@ -204,32 +188,35 @@ impl Clock {
         let sw = &self.stopwatch;
         let items = match self.page {
             Page::World => vec![
-                ToolItem::new("new", "Add place…"),
-                ToolItem::new("delete", "Remove…"),
+                ToolItem::new(Command::New, "Add place…"),
+                ToolItem::new(Command::Delete, "Remove…"),
                 ToolItem::separator(),
-                ToolItem::new("move_up", "Move up"),
-                ToolItem::new("move_down", "Move down"),
+                ToolItem::new(Command::MoveUp, "Move up"),
+                ToolItem::new(Command::MoveDown, "Move down"),
             ],
             Page::Alarms => vec![
-                ToolItem::new("new", "New alarm…"),
-                ToolItem::new("edit", "Edit…"),
-                ToolItem::new("toggle", "Turn on or off"),
+                ToolItem::new(Command::New, "New alarm…"),
+                ToolItem::new(Command::Edit, "Edit…"),
+                ToolItem::new(Command::Toggle, "Turn on or off"),
                 ToolItem::separator(),
-                ToolItem::new("delete", "Delete…"),
+                ToolItem::new(Command::Delete, "Delete…"),
             ],
             Page::Timers => vec![
-                ToolItem::new("new", "New timer"),
-                ToolItem::new("start_stop", "Start or pause"),
-                ToolItem::new("reset", "Reset"),
+                ToolItem::new(Command::New, "New timer"),
+                ToolItem::new(Command::StartStop, "Start or pause"),
+                ToolItem::new(Command::Reset, "Reset"),
                 ToolItem::separator(),
-                ToolItem::new("delete", "Remove…"),
+                ToolItem::new(Command::Delete, "Remove…"),
             ],
             Page::Stopwatch => vec![
-                ToolItem::new("start_stop", if sw.running() { "Stop" } else { "Start" }),
-                ToolItem::new("lap", "Lap").enabled(sw.running()),
-                ToolItem::new("reset", "Reset").enabled(!sw.is_zero()),
+                ToolItem::new(
+                    Command::StartStop,
+                    if sw.running() { "Stop" } else { "Start" },
+                ),
+                ToolItem::new(Command::Lap, "Lap").enabled(sw.running()),
+                ToolItem::new(Command::Reset, "Reset").enabled(!sw.is_zero()),
                 ToolItem::separator(),
-                ToolItem::new("copy_laps", "Copy laps").enabled(sw.lap_count() > 0),
+                ToolItem::new(Command::CopyLaps, "Copy laps").enabled(sw.lap_count() > 0),
             ],
         };
         ui.update(self.toolbar, |t| t.set_items(items));
@@ -488,10 +475,18 @@ impl Clock {
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
-        match c {
-            "quit" | "close" => ui.quit(),
-            c if self.handle_standard(ui, c) => {}
-            "refresh" => {
+        if self.handle_standard(ui, c) {
+            return;
+        }
+        if let Some(cmd) = Command::parse(c) {
+            self.run(ui, cmd);
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
+        match cmd {
+            Command::Quit | Command::Close => ui.quit(),
+            Command::Refresh => {
                 if let Some(s) = &mut self.store {
                     match s.load() {
                         Ok(st) => self.state = st,
@@ -502,27 +497,26 @@ impl Clock {
                 self.refresh_page(ui);
                 self.update_chrome(ui);
             }
-            "toolbar" => self.toolbar_view.toggle(ui, self.toolbar, self.menu),
-            "new" => self.new_item(ui),
-            "edit" => self.edit_alarm(ui),
-            "delete" => self.delete(ui),
-            "toggle" => self.toggle_alarm(ui),
-            "start_stop" => self.start_stop(ui),
-            "lap" => self.lap(ui),
-            "reset" => self.reset(ui),
-            "move_up" => self.move_place(ui, -1),
-            "move_down" => self.move_place(ui, 1),
-            "copy" if self.page == Page::Stopwatch => self.copy_laps(ui),
-            "copy_laps" => self.copy_laps(ui),
-            _ => {
-                if let Some(i) = c
-                    .strip_prefix("page.")
-                    .and_then(|n| config::PAGES.iter().position(|p| *p == n))
-                    && let Some(p) = PAGES.get(i)
-                {
-                    self.show_page(ui, *p);
+            Command::Toolbar => self.toolbar_view.toggle(ui, self.toolbar, self.menu),
+            Command::New => self.new_item(ui),
+            Command::Edit => self.edit_alarm(ui),
+            Command::Delete => self.delete(ui),
+            Command::Toggle => self.toggle_alarm(ui),
+            Command::StartStop => self.start_stop(ui),
+            Command::Lap => self.lap(ui),
+            Command::Reset => self.reset(ui),
+            Command::MoveUp => self.move_place(ui, -1),
+            Command::MoveDown => self.move_place(ui, 1),
+            Command::Copy => {
+                if self.page == Page::Stopwatch {
+                    self.copy_laps(ui);
                 }
             }
+            Command::CopyLaps => self.copy_laps(ui),
+            Command::PageWorld => self.show_page(ui, Page::World),
+            Command::PageAlarms => self.show_page(ui, Page::Alarms),
+            Command::PageTimers => self.show_page(ui, Page::Timers),
+            Command::PageStopwatch => self.show_page(ui, Page::Stopwatch),
         }
     }
 
@@ -976,31 +970,31 @@ fn report_dialog(lines: &[String]) -> DialogSpec {
 
 fn menu_bar(toolbar: bool) -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
-        file: vec![MenuItem::new("New…", "new")],
+        file: vec![MenuItem::new("New…", Command::New)],
         edit: vec![
-            MenuItem::new("Delete…", "delete"),
-            MenuItem::new("Copy laps", "copy_laps"),
+            MenuItem::new("Delete…", Command::Delete),
+            MenuItem::new("Copy laps", Command::CopyLaps),
         ],
         view: vec![
-            MenuItem::new("World", "page.world"),
-            MenuItem::new("Alarms", "page.alarms"),
-            MenuItem::new("Timers", "page.timers"),
-            MenuItem::new("Stopwatch", "page.stopwatch"),
+            MenuItem::new("World", Command::PageWorld),
+            MenuItem::new("Alarms", Command::PageAlarms),
+            MenuItem::new("Timers", Command::PageTimers),
+            MenuItem::new("Stopwatch", Command::PageStopwatch),
             MenuItem::separator(),
-            MenuItem::new("Refresh", "refresh"),
+            MenuItem::new("Refresh", Command::Refresh),
         ],
         menus: vec![(
             "Clock".to_owned(),
             vec![
-                MenuItem::new("Start or stop", "start_stop"),
-                MenuItem::new("Lap", "lap"),
-                MenuItem::new("Reset", "reset"),
+                MenuItem::new("Start or stop", Command::StartStop),
+                MenuItem::new("Lap", Command::Lap),
+                MenuItem::new("Reset", Command::Reset),
                 MenuItem::separator(),
-                MenuItem::new("Edit alarm…", "edit"),
-                MenuItem::new("Turn alarm on or off", "toggle"),
+                MenuItem::new("Edit alarm…", Command::Edit),
+                MenuItem::new("Turn alarm on or off", Command::Toggle),
                 MenuItem::separator(),
-                MenuItem::new("Move place up", "move_up"),
-                MenuItem::new("Move place down", "move_down"),
+                MenuItem::new("Move place up", Command::MoveUp),
+                MenuItem::new("Move place down", Command::MoveDown),
             ],
         )],
         toolbar: Some(toolbar),
@@ -1088,7 +1082,7 @@ impl App for Clock {
             Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
             Event::Dialog(id, inner) => self.dialog_event(ui, id, *inner),
             Event::SelectionChanged(w, i) if w == self.stack => {
-                if let Some(p) = PAGES.get(i) {
+                if let Some(p) = Page::ALL.get(i) {
                     self.show_page(ui, *p);
                 }
             }
@@ -1138,6 +1132,10 @@ impl StatusReport for Clock {
 }
 
 impl rot_ui::standard::Configured for Clock {
+    fn commands(&self) -> Option<rot_ui::standard::Commands> {
+        Some(rot_ui::standard::Commands::of::<Command>())
+    }
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,

@@ -6,41 +6,18 @@ use crate::num::Notation;
 
 pub const SCHEMA: &str = include_str!("../data/calculate.schema.toml");
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    #[default]
-    Basic,
-    Scientific,
-    Programmer,
-    Financial,
+rot_ui::named! {
+    #[derive(Default)]
+    pub enum Mode {
+        #[default]
+        Basic = "basic",
+        Scientific = "scientific",
+        Programmer = "programmer",
+        Financial = "financial",
+    }
 }
 
 impl Mode {
-    pub const ALL: [Mode; 4] = [
-        Mode::Basic,
-        Mode::Scientific,
-        Mode::Programmer,
-        Mode::Financial,
-    ];
-
-    pub fn parse(s: &str) -> Mode {
-        match s {
-            "scientific" => Mode::Scientific,
-            "programmer" => Mode::Programmer,
-            "financial" => Mode::Financial,
-            _ => Mode::Basic,
-        }
-    }
-
-    pub fn key(self) -> &'static str {
-        match self {
-            Mode::Basic => "basic",
-            Mode::Scientific => "scientific",
-            Mode::Programmer => "programmer",
-            Mode::Financial => "financial",
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Mode::Basic => "Basic",

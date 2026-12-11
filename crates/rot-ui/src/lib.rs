@@ -55,8 +55,7 @@ pub use dirty_guard::{DirtyGuard, Verdict};
 pub use edit::{EditKind, History, Step, TextEdit, wipe};
 pub use env::Env;
 pub use file_actions::{
-    COPY_PATH, FileActions, FileOutcome, OPEN_WITH, OpenWith, RENAME, REVEAL, TRASH,
-    open_with_choice, valid_file_name,
+    FileAction, FileActions, FileOutcome, OPEN_WITH, OpenWith, open_with_choice, valid_file_name,
 };
 pub use finder::{Field, Finder, Found};
 pub use form::{DetailRow, FormFill, FormRow, detail_grid, detail_row, form_field, form_row};
@@ -72,6 +71,7 @@ pub use print::{PRINT_OK, PrintJob, print_dialog};
 pub use quick_pick::{QUICK_KEY, QUICK_OK, QuickItem, QuickPick};
 pub use recent::{RECENT, RecentChoice, recent_choice, recent_item, recent_menu, set_recent};
 pub use ropey;
+pub use rot_base::{Named, named};
 pub use rot_core::uri::uri_list_paths;
 pub use rot_text::{
     Elide, Face, FacePin, Family, PixelOrder, Span, TextLayout, TextStyle, TextSystem,
@@ -108,14 +108,14 @@ pub use widget::{
 };
 pub use widgets::{
     Breadcrumbs, Button, ButtonStyle, Capture, Card, CardContent, Cell, Checkbox, Column,
-    ColumnWidth, ComboBox, ContextMenu, Empty, Expand, FORMAT_COMMANDS, FormatBar, Icon, IconGrid,
+    ColumnWidth, ComboBox, ContextMenu, Empty, Expand, FormatBar, FormatCommand, Icon, IconGrid,
     ItemKind, KeyCapture, Label, LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem,
     MenuNav, MenuPanel, NavKey, NavOut, Pane, PointerArea, PointerEvent, Progress, ProgressState,
     RadioGroup, Ring, SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack,
     Slider, SortDir, Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, StatusReport, Switch,
     Table, TableModel, Tabs, TagInput, TextInput, ToolItem, ToolStrip, Toolbar, TooltipPanel, Tree,
-    TreeCells, TreeData, TreeNode, fill_px, filter_items, format_command, frac_at, max_row_offset,
-    next_sort, offset_for_row, resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
+    TreeCells, TreeData, TreeNode, fill_px, filter_items, frac_at, max_row_offset, next_sort,
+    offset_for_row, resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
 pub use zeroize::Zeroizing;
 pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};
@@ -128,7 +128,8 @@ pub use widgets::{
 
 pub use dialog::{DialogLogic, Finish, LogicOut, PATHS_KEY};
 pub use file_dialog::{
-    Choice, FILE_CANCEL, FILE_OK, FILTER_KEY, FileDialog, Filter, choice_key, glob_match,
+    Choice, FILE_CANCEL, FILE_OK, FILTER_KEY, FileDialog, Filter, Place, choice_key, glob_match,
+    user_places,
 };
 pub use widgets::{
     ACTIVATE_DOUBLE, ACTIVATE_MARKS, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, ACTIVATE_TEXT, Ansi,

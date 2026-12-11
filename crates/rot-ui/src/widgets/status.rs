@@ -373,6 +373,20 @@ pub trait StatusReport {
             s.set_message_for(text, Tone::Urgent, PROBLEM_LIFETIME)
         });
     }
+
+    fn instruct(&self, ui: &mut Ui, text: impl Into<String>) {
+        let text = one_line(&text.into());
+        ui.update(self.status_bar(), |s| s.set_message(text, Tone::Normal));
+    }
+
+    fn clear_status(&self, ui: &mut Ui) {
+        ui.update(self.status_bar(), StatusBar::clear_message);
+    }
+
+    fn withdraw(&self, ui: &mut Ui, text: &str) {
+        let text = one_line(text);
+        ui.update(self.status_bar(), |s| s.clear_message_if(&text));
+    }
 }
 
 fn one_line(text: &str) -> String {

@@ -9,6 +9,7 @@ use rot_ui::{
     standard_menu_bar,
 };
 
+use crate::cmd::Command;
 use crate::highlight::Highlight;
 use crate::keypad::{self, Act};
 use crate::store;
@@ -57,17 +58,17 @@ fn radio(label: &str, command: &str, group: u16, on: bool) -> MenuItem {
 }
 
 fn menu_bar(calc: &Calc, mode: Mode) -> MenuBar {
-    let item = |label: &str, command: &str| MenuItem::new(label, command);
+    let item = |label: &str, command: Command| MenuItem::new(label, command);
     let sep = MenuItem::separator;
     let mut view = vec![
-        MenuItem::new("Keypad", "keypad").checkable(calc.keypad),
-        MenuItem::new("History", "history").checkable(calc.history),
+        MenuItem::new("Keypad", Command::Keypad).checkable(calc.keypad),
+        MenuItem::new("History", Command::History).checkable(calc.history),
         sep(),
     ];
-    for m in Mode::ALL {
+    for &m in Mode::ALL {
         view.push(radio(
             &format!("{} mode", m.label()),
-            &format!("mode_{}", m.key()),
+            &format!("mode_{}", m.name()),
             1,
             m == mode,
         ));
@@ -98,7 +99,7 @@ fn menu_bar(calc: &Calc, mode: Mode) -> MenuBar {
             calc.word_size == bits,
         ));
     }
-    view.push(MenuItem::new("Signed integers", "signed").checkable(calc.signed));
+    view.push(MenuItem::new("Signed integers", Command::Signed).checkable(calc.signed));
     view.push(sep());
     for (label, key) in [
         ("Automatic notation", "auto"),
@@ -113,42 +114,42 @@ fn menu_bar(calc: &Calc, mode: Mode) -> MenuBar {
         ));
     }
     view.push(sep());
-    view.push(item("Clear history", "clear_history"));
+    view.push(item("Clear history", Command::ClearHistory));
     standard_menu_bar(MenuSpec {
         file: vec![
-            item("New", "new"),
+            item("New", Command::New),
             sep(),
-            item("Export history\u{2026}", "export_history"),
+            item("Export history\u{2026}", Command::ExportHistory),
         ],
         edit: vec![
-            item("Undo", "undo"),
-            item("Redo", "redo"),
+            item("Undo", Command::Undo),
+            item("Redo", Command::Redo),
             sep(),
-            item("Cut", "cut"),
-            item("Copy", "copy"),
-            item("Paste", "paste"),
-            item("Select all", "select_all"),
+            item("Cut", Command::Cut),
+            item("Copy", Command::Copy),
+            item("Paste", Command::Paste),
+            item("Select all", Command::SelectAll),
             sep(),
-            item("Copy result", "copy_result"),
+            item("Copy result", Command::CopyResult),
             MenuItem::submenu(
                 "Lines",
                 Menu::new(vec![
-                    item("Duplicate line", "duplicate_line"),
-                    item("Delete line", "delete_line"),
-                    item("Move line up", "move_line_up"),
-                    item("Move line down", "move_line_down"),
-                    item("Join lines", "join_lines"),
+                    item("Duplicate line", Command::DuplicateLine),
+                    item("Delete line", Command::DeleteLine),
+                    item("Move line up", Command::MoveLineUp),
+                    item("Move line down", Command::MoveLineDown),
+                    item("Join lines", Command::JoinLines),
                 ]),
             ),
             sep(),
-            item("Complete name", "complete"),
+            item("Complete name", Command::Complete),
         ],
         view,
         menus: vec![(
             "Tools".to_string(),
             vec![
-                item("Units\u{2026}", "units"),
-                item("Update exchange rates", "update_rates"),
+                item("Units\u{2026}", Command::Units),
+                item("Update exchange rates", Command::UpdateRates),
             ],
         )],
         ..MenuSpec::default()
@@ -165,7 +166,7 @@ impl Calculator {
         let problem = problem_line(&loaded.problems);
         let cfg = loaded.value;
         let calc = cfg.calc.clone();
-        let mode = Mode::parse(&calc.mode);
+        let mode = Mode::parse(&calc.mode).unwrap_or_default();
         let rates = Rates::load();
         let engine = match Engine::new(calc.opts(mode), calc.precision(), rates.as_ref()) {
             Ok(e) => e,
@@ -206,7 +207,7 @@ impl Calculator {
         );
         let mut pads = Vec::new();
         let mut keys = Vec::new();
-        for pad_mode in Mode::ALL {
+        for &pad_mode in Mode::ALL {
             let tracks = [Track::Fr(1.0); keypad::COLUMNS];
             let pad = ui.add(
                 main,
@@ -341,7 +342,7 @@ impl Calculator {
                 self.say(ui, b);
             }
             _ => {
-                ui.update(self.status, |s| s.clear_message());
+                self.clear_status(ui);
             }
         }
     }
@@ -377,11 +378,11 @@ impl Calculator {
         });
         let (calc, mode) = (self.calc.clone(), self.mode);
         ui.update(self.menu, |m| {
-            let mut ch = m.set_checked("keypad", calc.keypad);
-            ch |= m.set_checked("history", calc.history);
-            ch |= m.set_checked("signed", calc.signed);
-            for md in Mode::ALL {
-                ch |= m.set_checked(&format!("mode_{}", md.key()), md == mode);
+            let mut ch = m.set_checked(Command::Keypad.name(), calc.keypad);
+            ch |= m.set_checked(Command::History.name(), calc.history);
+            ch |= m.set_checked(Command::Signed.name(), calc.signed);
+            for &md in Mode::ALL {
+                ch |= m.set_checked(&format!("mode_{}", md.name()), md == mode);
             }
             for k in ["degrees", "radians", "gradians"] {
                 ch |= m.set_checked(&format!("angle_{k}"), calc.angle == k);
@@ -593,7 +594,7 @@ impl Calculator {
             self.problem(ui, format!("{e:#}"));
         }
         match kind {
-            "mode" => self.set_mode(ui, Mode::parse(value)),
+            "mode" => self.set_mode(ui, Mode::parse(value).unwrap_or_default()),
             "angle" => self.calc.angle = value.into(),
             "base" => self.calc.base = value.into(),
             "word" => self.calc.word_size = value.into(),
@@ -634,60 +635,74 @@ impl Calculator {
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
-        match c {
-            "quit" | "close" => {
+        if self.handle_standard(ui, c) {
+            return;
+        }
+        match Command::parse(c) {
+            Some(cmd) => self.run(ui, cmd),
+            None => {
+                self.setting(ui, c);
+            }
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
+        match cmd {
+            Command::Quit | Command::Close => {
                 self.save(ui);
                 ui.quit();
             }
-            c if self.handle_standard(ui, c) => {}
-            "new" => self.clear(ui),
-            "export_history" => self.export_dialog(ui),
-            "refresh" => self.evaluate(ui),
-            "undo" => self.edit(ui, TextArea::undo),
-            "redo" => self.edit(ui, TextArea::redo),
-            "cut" => self.copy(ui, true),
-            "copy" => self.copy(ui, false),
-            "paste" => ui.paste_as(self.editor, &TEXT_MIMES),
-            "select_all" => {
+            Command::New => self.clear(ui),
+            Command::ExportHistory => self.export_dialog(ui),
+            Command::Refresh => self.evaluate(ui),
+            Command::Undo => self.edit(ui, TextArea::undo),
+            Command::Redo => self.edit(ui, TextArea::redo),
+            Command::Cut => self.copy(ui, true),
+            Command::Copy => self.copy(ui, false),
+            Command::Paste => ui.paste_as(self.editor, &TEXT_MIMES),
+            Command::SelectAll => {
                 self.with_text(ui, |t| {
                     let n = t.len();
                     t.select(0..n)
                 });
             }
-            "copy_result" => self.copy_result(ui),
-            "duplicate_line" => self.edit(ui, TextArea::duplicate_lines),
-            "delete_line" => self.edit(ui, TextArea::delete_lines),
-            "move_line_up" => self.edit(ui, |t| t.move_lines(false)),
-            "move_line_down" => self.edit(ui, |t| t.move_lines(true)),
-            "join_lines" => self.edit(ui, TextArea::join_lines),
-            "complete" => self.complete(ui),
-            "keypad" => {
+            Command::CopyResult => self.copy_result(ui),
+            Command::DuplicateLine => self.edit(ui, TextArea::duplicate_lines),
+            Command::DeleteLine => self.edit(ui, TextArea::delete_lines),
+            Command::MoveLineUp => self.edit(ui, |t| t.move_lines(false)),
+            Command::MoveLineDown => self.edit(ui, |t| t.move_lines(true)),
+            Command::JoinLines => self.edit(ui, TextArea::join_lines),
+            Command::Complete => self.complete(ui),
+            Command::Keypad => {
                 self.calc.keypad = !self.calc.keypad;
                 self.sync_fields(ui);
             }
-            "history" => {
+            Command::History => {
                 self.calc.history = !self.calc.history;
                 self.sync_fields(ui);
             }
-            "signed" => {
+            Command::Signed => {
                 self.calc.signed = !self.calc.signed;
                 self.sync_opts();
                 self.evaluate(ui);
                 self.sync_fields(ui);
             }
-            "clear_history" => {
+            Command::ClearHistory => {
                 self.entries.clear();
                 self.fill_history(ui);
                 if let Err(e) = store::save_history(&self.entries) {
                     self.problem(ui, format!("{e:#}"));
                 }
             }
-            "units" | "find" => {
+            Command::Units | Command::Find => {
                 ui.open_dialog(crate::browser::units_dialog(self.engine.unit_rows()));
             }
-            "update_rates" => self.update_rates(ui),
-            other => {
-                self.setting(ui, other);
+            Command::UpdateRates => self.update_rates(ui),
+            Command::ModeBasic
+            | Command::ModeScientific
+            | Command::ModeProgrammer
+            | Command::ModeFinancial => {
+                self.setting(ui, cmd.name());
             }
         }
     }
@@ -745,7 +760,7 @@ impl App for Calculator {
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
         match e {
-            Event::CloseRequested => self.command(ui, "quit"),
+            Event::CloseRequested => self.run(ui, Command::Quit),
             Event::Command(c) => self.command(ui, &c),
             Event::DialogClosed(id, r) if self.export_dialog == Some(id) => {
                 self.export_dialog = None;
@@ -772,6 +787,10 @@ impl StatusReport for Calculator {
 }
 
 impl rot_ui::standard::Configured for Calculator {
+    fn commands(&self) -> Option<rot_ui::standard::Commands> {
+        Some(rot_ui::standard::Commands::of::<Command>())
+    }
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,
@@ -786,7 +805,7 @@ impl rot_ui::standard::Configured for Calculator {
         let problem = problem_line(&loaded.problems);
         self.cfg = loaded.value;
         self.calc = self.cfg.calc.clone();
-        self.mode = Mode::parse(&self.calc.mode);
+        self.mode = Mode::parse(&self.calc.mode).unwrap_or_default();
         self.bind_keys(ui);
         self.fill_history(ui);
         self.rebuild(ui);

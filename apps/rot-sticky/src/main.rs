@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod app;
+mod cmd;
 mod config;
 mod instance;
 mod note;

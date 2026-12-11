@@ -13,7 +13,8 @@ use rot_ui::{
     StatusBar, Table, TableModel, Tone, ToolStrip, Tree, Ui, Waker, WidgetId,
 };
 
-use crate::config::{Config, TABS};
+use crate::cmd::Command;
+use crate::config::{Config, Tab};
 use crate::journal::{self, Entry, Feed, Filter, Store, priority_name};
 use crate::proc::{self, COLUMNS, Proc, Sig};
 use crate::procview::{self, Data, ProcCells};
@@ -23,22 +24,7 @@ use crate::units::{self, Action, Level, TYPES, Unit};
 use rot_core::config::{LayerTexts, Loaded};
 use rot_ui::standard::{Component, problem_line};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tab {
-    Processes,
-    Resources,
-    Services,
-    Logs,
-}
-
-const ALL_TABS: [Tab; 4] = [Tab::Processes, Tab::Resources, Tab::Services, Tab::Logs];
 const TITLES: [&str; 4] = ["Processes", "Resources", "Services", "Logs"];
-
-impl Tab {
-    fn index(self) -> usize {
-        ALL_TABS.iter().position(|t| *t == self).unwrap_or(0)
-    }
-}
 
 enum Pending {
     Kill {
@@ -67,24 +53,24 @@ fn key_of(name: &str) -> u64 {
 
 fn process_menu() -> Vec<MenuItem> {
     vec![
-        MenuItem::new("Details", "proc.details"),
+        MenuItem::new("Details", Command::ProcDetails),
         MenuItem::separator(),
-        MenuItem::new("Stop (SIGTERM)", "proc.term"),
-        MenuItem::new("Kill (SIGKILL)…", "proc.kill"),
+        MenuItem::new("Stop (SIGTERM)", Command::ProcTerm),
+        MenuItem::new("Kill (SIGKILL)…", Command::ProcKill),
         MenuItem::separator(),
-        MenuItem::new("Suspend (SIGSTOP)", "proc.stop"),
-        MenuItem::new("Continue (SIGCONT)", "proc.cont"),
+        MenuItem::new("Suspend (SIGSTOP)", Command::ProcStop),
+        MenuItem::new("Continue (SIGCONT)", Command::ProcCont),
     ]
 }
 
 fn service_menu() -> Vec<MenuItem> {
     vec![
-        MenuItem::new("Start", "unit.start"),
-        MenuItem::new("Stop…", "unit.stop"),
-        MenuItem::new("Restart", "unit.restart"),
+        MenuItem::new("Start", Command::UnitStart),
+        MenuItem::new("Stop…", Command::UnitStop),
+        MenuItem::new("Restart", Command::UnitRestart),
         MenuItem::separator(),
-        MenuItem::new("Enable", "unit.enable"),
-        MenuItem::new("Disable", "unit.disable"),
+        MenuItem::new("Enable", Command::UnitEnable),
+        MenuItem::new("Disable", Command::UnitDisable),
     ]
 }
 
@@ -258,13 +244,6 @@ pub struct Monitor {
     acts_pending: Vec<Instant>,
 }
 
-fn tab_from(name: &str) -> Tab {
-    TABS.iter()
-        .position(|t| *t == name)
-        .and_then(|i| ALL_TABS.get(i).copied())
-        .unwrap_or(Tab::Processes)
-}
-
 fn bar(ui: &mut Ui, parent: impl Into<WidgetId>) -> ToolStrip {
     ToolStrip::new(ui, parent)
 }
@@ -321,21 +300,21 @@ impl Monitor {
             root,
             rot_ui::standard_menu_bar(MenuSpec {
                 edit: vec![
-                    MenuItem::new("Copy", "copy"),
-                    MenuItem::new("Select all", "select_all"),
+                    MenuItem::new("Copy", Command::Copy),
+                    MenuItem::new("Select all", Command::SelectAll),
                 ],
                 view: vec![
-                    MenuItem::new("Processes", "tab.processes"),
-                    MenuItem::new("Resources", "tab.resources"),
-                    MenuItem::new("Services", "tab.services"),
-                    MenuItem::new("Logs", "tab.logs"),
+                    MenuItem::new("Processes", Command::TabProcesses),
+                    MenuItem::new("Resources", Command::TabResources),
+                    MenuItem::new("Services", Command::TabServices),
+                    MenuItem::new("Logs", Command::TabLogs),
                     MenuItem::separator(),
                     MenuItem::submenu("Refresh interval", Menu::new(interval_items)),
                     MenuItem::submenu("Columns", Menu::new(col_items)),
-                    MenuItem::new("Tree view", "tree").checkable(cfg.processes.tree),
+                    MenuItem::new("Tree view", Command::Tree).checkable(cfg.processes.tree),
                     MenuItem::separator(),
-                    MenuItem::new("Filter", "find"),
-                    MenuItem::new("Refresh now", "refresh"),
+                    MenuItem::new("Filter", Command::Find),
+                    MenuItem::new("Refresh now", Command::Refresh),
                 ],
                 menus: vec![
                     ("Process".to_string(), process_menu()),
@@ -358,7 +337,7 @@ impl Monitor {
         let ss = Self::build_services(ui, stack);
         let ls = Self::build_logs(ui, stack, &cfg);
         let status = ui.add(root, StatusBar::new(), Layout::default());
-        let tab = tab_from(&cfg.monitor.tab);
+        let tab = Tab::parse(&cfg.monitor.tab).unwrap_or(Tab::Processes);
         let mut m = Monitor {
             interval: cfg.monitor.refresh_secs,
             cfg,
@@ -561,7 +540,9 @@ impl Monitor {
 
     fn show_tab(&mut self, ui: &mut Ui, tab: Tab) {
         self.tab = tab;
-        ui.update(self.stack, |s| s.set_value(tab.index()));
+        ui.update(self.stack, |s| {
+            s.set_value(Tab::ALL.iter().position(|t| *t == tab).unwrap_or(0))
+        });
         let focus = match tab {
             Tab::Processes => Some(self.ps.table.id()),
             Tab::Resources => None,
@@ -851,7 +832,7 @@ impl Monitor {
 
     fn set_tree(&mut self, ui: &mut Ui, on: bool) {
         self.ps.tree_on = on;
-        ui.update(self.menu, |b| b.set_checked("tree", on));
+        ui.update(self.menu, |b| b.set_checked(Command::Tree.name(), on));
         ui.update(self.ps.tree, |c| c.set_value(on));
         self.refresh_procs(ui);
     }
@@ -1045,12 +1026,12 @@ impl Monitor {
             ),
             None => (false, "", false),
         };
-        m.set_enabled("unit.start", u.is_some() && !active && loaded);
-        m.set_enabled("unit.stop", u.is_some() && active);
-        m.set_enabled("unit.restart", u.is_some() && loaded);
-        m.set_enabled("unit.enable", matches!(state, "disabled"));
+        m.set_enabled(Command::UnitStart.name(), u.is_some() && !active && loaded);
+        m.set_enabled(Command::UnitStop.name(), u.is_some() && active);
+        m.set_enabled(Command::UnitRestart.name(), u.is_some() && loaded);
+        m.set_enabled(Command::UnitEnable.name(), matches!(state, "disabled"));
         m.set_enabled(
-            "unit.disable",
+            Command::UnitDisable.name(),
             matches!(state, "enabled" | "enabled-runtime"),
         );
     }
@@ -1334,14 +1315,33 @@ impl Monitor {
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
-        match c {
-            "quit" | "close" => ui.quit(),
-            "refresh" => {
+        if self.handle_standard(ui, c) {
+            return;
+        }
+        if let Some(cmd) = Command::parse(c) {
+            self.run(ui, cmd);
+        } else if let Some(n) = c.strip_prefix("proc.nice.").and_then(|n| n.parse().ok()) {
+            self.renice(ui, n);
+        } else if let Some(n) = c.strip_prefix("interval.").and_then(|n| n.parse().ok()) {
+            self.set_interval(ui, n);
+        } else if let Some(i) = c.strip_prefix("col.").and_then(|n| n.parse::<usize>().ok()) {
+            let on = ui
+                .get(self.menu)
+                .and_then(|m| m.is_checked(c))
+                .unwrap_or(true);
+            ui.update(self.ps.table, |t| t.set_column_visible(i, on));
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
+        match cmd {
+            Command::Quit | Command::Close => ui.quit(),
+            Command::Refresh => {
                 if let Some(t) = &mut self.telemetry {
                     t.now();
                 }
             }
-            "find" => {
+            Command::Find => {
                 let id = match self.tab {
                     Tab::Processes => Some(self.ps.filter.id()),
                     Tab::Services => Some(self.ss.filter.id()),
@@ -1352,53 +1352,29 @@ impl Monitor {
                     ui.set_focus(id);
                 }
             }
-            "copy" => self.copy_selection(ui),
-            "select_all" => self.select_all(ui),
-            c if self.handle_standard(ui, c) => {}
-            "tree" => {
+            Command::Copy => self.copy_selection(ui),
+            Command::SelectAll => self.select_all(ui),
+            Command::Tree => {
                 let on = ui
                     .get(self.menu)
-                    .and_then(|m| m.is_checked("tree"))
+                    .and_then(|m| m.is_checked(Command::Tree.name()))
                     .unwrap_or(false);
                 self.set_tree(ui, on);
             }
-            "proc.details" => self.details(ui),
-            "proc.term" => self.signal(ui, Sig::Term),
-            "proc.kill" => self.signal(ui, Sig::Kill),
-            "proc.stop" => self.signal(ui, Sig::Stop),
-            "proc.cont" => self.signal(ui, Sig::Cont),
-            _ if c
-                .strip_prefix("proc.nice.")
-                .and_then(|n| n.parse::<i32>().ok())
-                .is_some() =>
-            {
-                if let Some(n) = c.strip_prefix("proc.nice.").and_then(|n| n.parse().ok()) {
-                    self.renice(ui, n);
-                }
-            }
-            "unit.start" => self.unit_action(ui, Action::Start),
-            "unit.stop" => self.unit_action(ui, Action::Stop),
-            "unit.restart" => self.unit_action(ui, Action::Restart),
-            "unit.enable" => self.unit_action(ui, Action::Enable),
-            "unit.disable" => self.unit_action(ui, Action::Disable),
-            _ => {
-                if let Some(tab) = c
-                    .strip_prefix("tab.")
-                    .and_then(|n| TABS.iter().position(|t| *t == n))
-                    .and_then(|i| ALL_TABS.get(i).copied())
-                {
-                    self.show_tab(ui, tab);
-                } else if let Some(n) = c.strip_prefix("interval.").and_then(|n| n.parse().ok()) {
-                    self.set_interval(ui, n);
-                } else if let Some(i) = c.strip_prefix("col.").and_then(|n| n.parse::<usize>().ok())
-                {
-                    let on = ui
-                        .get(self.menu)
-                        .and_then(|m| m.is_checked(c))
-                        .unwrap_or(true);
-                    ui.update(self.ps.table, |t| t.set_column_visible(i, on));
-                }
-            }
+            Command::ProcDetails => self.details(ui),
+            Command::ProcTerm => self.signal(ui, Sig::Term),
+            Command::ProcKill => self.signal(ui, Sig::Kill),
+            Command::ProcStop => self.signal(ui, Sig::Stop),
+            Command::ProcCont => self.signal(ui, Sig::Cont),
+            Command::UnitStart => self.unit_action(ui, Action::Start),
+            Command::UnitStop => self.unit_action(ui, Action::Stop),
+            Command::UnitRestart => self.unit_action(ui, Action::Restart),
+            Command::UnitEnable => self.unit_action(ui, Action::Enable),
+            Command::UnitDisable => self.unit_action(ui, Action::Disable),
+            Command::TabProcesses => self.show_tab(ui, Tab::Processes),
+            Command::TabResources => self.show_tab(ui, Tab::Resources),
+            Command::TabServices => self.show_tab(ui, Tab::Services),
+            Command::TabLogs => self.show_tab(ui, Tab::Logs),
         }
     }
 
@@ -1526,7 +1502,7 @@ impl App for Monitor {
             Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
             Event::SelectionChanged(w, i) => {
                 if w == self.stack {
-                    if let Some(t) = ALL_TABS.get(i) {
+                    if let Some(t) = Tab::ALL.get(i) {
                         self.show_tab(ui, *t);
                     }
                 } else if w == self.ss.kind {
@@ -1572,6 +1548,10 @@ impl StatusReport for Monitor {
 }
 
 impl rot_ui::standard::Configured for Monitor {
+    fn commands(&self) -> Option<rot_ui::standard::Commands> {
+        Some(rot_ui::standard::Commands::of::<Command>())
+    }
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,

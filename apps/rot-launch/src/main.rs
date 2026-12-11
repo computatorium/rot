@@ -1,9 +1,11 @@
 #![forbid(unsafe_code)]
+mod cmd;
 mod config;
 mod extras;
 mod history;
 mod rank;
 
+use crate::cmd::Command;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -15,7 +17,7 @@ use anyhow::Result;
 use rot_base::stats;
 use rot_ui::{
     Align, App, Edge, Event, Extent, Id, Key, KeyPress, KeyboardMode, Layer, LayerSpec, Layout,
-    List, ListRow, LookOverride, Space, TextInput, Ui, WindowSpec,
+    List, ListRow, LookOverride, Space, TextInput, Ui, WindowSize, WindowSpec,
 };
 
 use crate::extras::{Act, Extra, Extras, Mode};
@@ -380,24 +382,22 @@ impl Launcher {
 impl App for Launcher {
     fn key(&mut self, ui: &mut Ui, k: &KeyPress) -> bool {
         let page = self.rows as isize;
-        let sc = ui.shortcuts();
-        let (delta, wrap) = if sc.triggers("select_prev", k) {
-            (-1, k.key == Key::Tab)
-        } else if sc.triggers("select_next", k) {
-            (1, k.key == Key::Tab)
-        } else if sc.triggers("page_up", k) {
-            (-page, false)
-        } else if sc.triggers("page_down", k) {
-            (page, false)
-        } else if sc.triggers("accept", k) {
-            self.choose(ui, None);
-            return true;
-        } else if sc.triggers("actions_show", k) {
-            return !self.dmenu && self.caret_at_end(ui) && self.expand(ui, true);
-        } else if sc.triggers("actions_hide", k) {
-            return !self.dmenu && self.expand(ui, false);
-        } else {
+        let Some(cmd) = ui.shortcuts().triggered::<Command>(k) else {
             return false;
+        };
+        let (delta, wrap) = match cmd {
+            Command::SelectPrev => (-1, k.key == Key::Tab),
+            Command::SelectNext => (1, k.key == Key::Tab),
+            Command::PageUp => (-page, false),
+            Command::PageDown => (page, false),
+            Command::Accept => {
+                self.choose(ui, None);
+                return true;
+            }
+            Command::ActionsShow => {
+                return !self.dmenu && self.caret_at_end(ui) && self.expand(ui, true);
+            }
+            Command::ActionsHide => return !self.dmenu && self.expand(ui, false),
         };
         ui.update(self.list, |l| {
             let n = l.len() as isize;
@@ -454,6 +454,7 @@ fn assemble(
     let rows = args.rows.unwrap_or(cfg.launcher.rows);
     let problems = [
         standard::problem_line(&loaded.problems),
+        standard::problem_line(&component.unhandled(&rot_ui::standard::Commands::of::<Command>())),
         standard::problem_line(&component.bind(ui, &cfg.keys)),
     ];
     for p in problems.iter().flatten() {
@@ -562,7 +563,12 @@ fn run(args: Args) -> Result<i32> {
         rot_ui::check_display()?;
         rot_ui::run(read, |ui, _, component| {
             (
-                WindowSpec::toplevel("Launcher preferences", "org.rot.Launch", 520, 420),
+                WindowSpec::sized(
+                    ui,
+                    "Launcher preferences",
+                    "org.rot.Launch",
+                    WindowSize::Compact,
+                ),
                 PrefsHost::build(ui, component, focus),
             )
         })?;

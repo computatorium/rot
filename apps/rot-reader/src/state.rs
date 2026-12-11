@@ -1,6 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
+use rot_core::state::{self, Encoding};
 use serde::{Deserialize, Serialize};
 
 pub const RECENT_MAX: usize = 25;
@@ -21,25 +22,15 @@ pub struct State {
     pub docs: Vec<Entry>,
 }
 
-fn file() -> Result<PathBuf> {
-    Ok(rot_sys::fsutil::xdg_state_home()?.join("rot/reader/docs.toml"))
-}
+const FILE: &str = "reader/docs.toml";
 
 pub fn load() -> State {
-    let Ok(f) = file() else {
-        return State::default();
-    };
-    rot_sys::fsutil::read_opt(&f)
-        .ok()
-        .flatten()
-        .and_then(|t| toml::from_str(&t).ok())
-        .unwrap_or_default()
+    state::load(FILE, Encoding::Toml)
 }
 
 impl State {
     pub fn save(&self) -> Result<()> {
-        let text = toml::to_string(self).context("writing the reading state")?;
-        rot_sys::fsutil::atomic_write(&file()?, text.as_bytes(), 0o600)
+        state::save(FILE, Encoding::Toml, self)
     }
 
     pub fn find(&self, path: &Path) -> Option<&Entry> {

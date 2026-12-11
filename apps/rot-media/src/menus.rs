@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use rot_core::recent::Recent;
 use rot_ui::{FileActions, Menu, MenuBar, MenuItem, MenuSpec, recent_item};
 
@@ -26,32 +27,32 @@ pub fn bar(recent: &Recent) -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
         fullscreen: true,
         file: vec![
-            MenuItem::new("Open…", "open"),
-            MenuItem::new("Open folder…", "open_folder"),
-            MenuItem::new("Open URL…", "open_url"),
-            MenuItem::new("Sign in to Plex…", "plex_sign_in"),
-            MenuItem::new("Sign out of Plex", "plex_sign_out"),
+            MenuItem::new("Open…", Command::Open),
+            MenuItem::new("Open folder…", Command::OpenFolder),
+            MenuItem::new("Open URL…", Command::OpenUrl),
+            MenuItem::new("Sign in to Plex…", Command::PlexSignIn),
+            MenuItem::new("Sign out of Plex", Command::PlexSignOut),
             recent_item(recent.iter()),
             MenuItem::separator(),
-            MenuItem::new("Save queue as…", "save_queue"),
+            MenuItem::new("Save queue as…", Command::SaveQueue),
             MenuItem::separator(),
         ]
         .into_iter()
         .chain(FileActions::items())
         .chain([
             MenuItem::separator(),
-            MenuItem::new("Properties", "properties"),
+            MenuItem::new("Properties", Command::Properties),
         ])
         .collect(),
         edit: vec![
-            MenuItem::new("Copy location", "copy"),
-            MenuItem::new("Select all", "select_all"),
+            MenuItem::new("Copy location", Command::Copy),
+            MenuItem::new("Select all", Command::SelectAll),
         ],
         view: vec![
-            MenuItem::new("Now playing", "page.now"),
-            MenuItem::new("Queue", "page.queue"),
+            MenuItem::new("Now playing", Command::PageNow),
+            MenuItem::new("Queue", Command::PageQueue),
             MenuItem::separator(),
-            MenuItem::new("Picture in picture", "pip"),
+            MenuItem::new("Picture in picture", Command::Pip),
         ],
         menus: vec![
             ("Playback".to_string(), playback(false, false, false)),
@@ -70,32 +71,29 @@ pub fn playback(repeat_one: bool, repeat_all: bool, shuffle: bool) -> Vec<MenuIt
         .map(|(i, s)| MenuItem::new(speed_label(*s), format!("speed.{i}")))
         .collect();
     vec![
-        MenuItem::new("Play or pause", "play_pause"),
-        MenuItem::new("Stop", "stop"),
-        MenuItem::new("Next", "next"),
-        MenuItem::new("Previous", "previous"),
+        MenuItem::new("Play or pause", Command::PlayPause),
+        MenuItem::new("Stop", Command::Stop),
+        MenuItem::new("Next", Command::Next),
+        MenuItem::new("Previous", Command::Previous),
         MenuItem::separator(),
-        MenuItem::new("Seek forward", "seek_forward"),
-        MenuItem::new("Seek back", "seek_back"),
-        MenuItem::new("Next frame", "frame_step"),
-        MenuItem::new("Previous frame", "frame_back"),
+        MenuItem::new("Seek forward", Command::SeekForward),
+        MenuItem::new("Seek back", Command::SeekBack),
+        MenuItem::new("Next frame", Command::FrameStep),
+        MenuItem::new("Previous frame", Command::FrameBack),
         MenuItem::separator(),
         MenuItem::submenu("Speed", Menu::new(speeds)),
-        MenuItem::new("A-B loop", "ab_loop"),
-        MenuItem::new("Repeat one", "repeat_one").checkable(repeat_one),
-        MenuItem::new("Repeat all", "repeat_all").checkable(repeat_all),
-        MenuItem::new("Shuffle", "shuffle").checkable(shuffle),
+        MenuItem::new("A-B loop", Command::AbLoop),
+        MenuItem::new("Repeat one", Command::RepeatOne).checkable(repeat_one),
+        MenuItem::new("Repeat all", Command::RepeatAll).checkable(repeat_all),
+        MenuItem::new("Shuffle", Command::Shuffle).checkable(shuffle),
         MenuItem::separator(),
-        MenuItem::new("Mute", "mute"),
-        MenuItem::new("Volume up", "volume_up"),
-        MenuItem::new("Volume down", "volume_down"),
+        MenuItem::new("Mute", Command::Mute),
+        MenuItem::new("Volume up", Command::VolumeUp),
+        MenuItem::new("Volume down", Command::VolumeDown),
         MenuItem::separator(),
-        MenuItem::new("Screenshot", "screenshot"),
-        MenuItem::new("Screenshot with subtitles", "screenshot_subs"),
-        MenuItem::new("Clear queue", "clear_queue"),
-        MenuItem::separator(),
-        MenuItem::new("Play selected", "lib.play"),
-        MenuItem::new("Add selected to queue", "lib.enqueue"),
+        MenuItem::new("Screenshot", Command::Screenshot),
+        MenuItem::new("Screenshot with subtitles", Command::ScreenshotSubs),
+        MenuItem::new("Clear queue", Command::ClearQueue),
     ]
 }
 
@@ -127,10 +125,10 @@ pub fn audio(lists: &Lists) -> Vec<MenuItem> {
             "Track",
             Menu::new(track_items(&of(lists, TrackKind::Audio), "audio", false, 1)),
         ),
-        MenuItem::new("Next track", "audio_next"),
+        MenuItem::new("Next track", Command::AudioNext),
         MenuItem::separator(),
-        MenuItem::new("Delay +0.1 s", "audio_delay_up"),
-        MenuItem::new("Delay -0.1 s", "audio_delay_down"),
+        MenuItem::new("Delay +0.1 s", Command::AudioDelayUp),
+        MenuItem::new("Delay -0.1 s", Command::AudioDelayDown),
     ]
 }
 
@@ -140,14 +138,14 @@ pub fn subtitles(lists: &Lists, visible: bool) -> Vec<MenuItem> {
             "Track",
             Menu::new(track_items(&of(lists, TrackKind::Sub), "sub", true, 2)),
         ),
-        MenuItem::new("Next track", "subtitle_next"),
-        MenuItem::new("Load subtitle file…", "add_subtitle"),
-        MenuItem::new("Visible", "sub_visible").checkable(visible),
+        MenuItem::new("Next track", Command::SubtitleNext),
+        MenuItem::new("Load subtitle file…", Command::AddSubtitle),
+        MenuItem::new("Visible", Command::SubVisible).checkable(visible),
         MenuItem::separator(),
-        MenuItem::new("Delay +0.1 s", "sub_delay_up"),
-        MenuItem::new("Delay -0.1 s", "sub_delay_down"),
-        MenuItem::new("Larger", "sub_larger"),
-        MenuItem::new("Smaller", "sub_smaller"),
+        MenuItem::new("Delay +0.1 s", Command::SubDelayUp),
+        MenuItem::new("Delay -0.1 s", Command::SubDelayDown),
+        MenuItem::new("Larger", Command::SubLarger),
+        MenuItem::new("Smaller", Command::SubSmaller),
     ]
 }
 
@@ -185,13 +183,13 @@ pub fn video(
         .collect();
     vec![
         MenuItem::submenu("Aspect ratio", Menu::new(aspects)),
-        MenuItem::new("Deinterlace", "deinterlace").checkable(deinterlace),
-        MenuItem::new("Rotate", "rotate"),
-        MenuItem::new("Equalizer…", "equalizer"),
-        MenuItem::new("Hardware decoding", "hwdec").checkable(hwdec),
+        MenuItem::new("Deinterlace", Command::Deinterlace).checkable(deinterlace),
+        MenuItem::new("Rotate", Command::Rotate),
+        MenuItem::new("Equalizer…", Command::Equalizer),
+        MenuItem::new("Hardware decoding", Command::Hwdec).checkable(hwdec),
         MenuItem::separator(),
         MenuItem::submenu("Chapters", Menu::new(chapters(marks, current))),
-        MenuItem::new("Next chapter", "chapter_next"),
-        MenuItem::new("Previous chapter", "chapter_prev"),
+        MenuItem::new("Next chapter", Command::ChapterNext),
+        MenuItem::new("Previous chapter", Command::ChapterPrev),
     ]
 }

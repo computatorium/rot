@@ -3,7 +3,14 @@ use serde::Deserialize;
 
 pub const SCHEMA: &str = include_str!("../data/clock.schema.toml");
 
-pub const PAGES: [&str; 4] = ["world", "alarms", "timers", "stopwatch"];
+rot_ui::named! {
+    pub enum Page {
+        World = "world",
+        Alarms = "alarms",
+        Timers = "timers",
+        Stopwatch = "stopwatch",
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]

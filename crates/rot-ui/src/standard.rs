@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 
+use rot_base::Named;
 use rot_core::config::{self, Diagnostic, LayerTexts, Loaded, Migrations};
 use rot_core::schema::{self, Schema};
 use serde::Deserialize;
@@ -43,7 +44,43 @@ pub(crate) fn scope_of(s: schema::Scope) -> Scope {
     }
 }
 
-pub fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnostic> {
+pub struct Commands(Vec<&'static str>);
+
+impl Commands {
+    pub fn of<C: Named>() -> Commands {
+        Commands(Vec::new()).and::<C>()
+    }
+
+    pub fn and<C: Named>(mut self) -> Commands {
+        self.0.extend(C::ALL.iter().map(|c| c.name()));
+        self
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.0.contains(&name)
+    }
+}
+
+fn unhandled(schema: &Schema, handled: &Commands) -> Vec<Diagnostic> {
+    let standard = schema::builtin("standard");
+    schema
+        .commands()
+        .iter()
+        .filter(|c| {
+            !handled.has(&c.name)
+                && !standard
+                    .as_ref()
+                    .is_some_and(|s| s.command(&c.name).is_some())
+        })
+        .map(|c| Diagnostic {
+            file: None,
+            key: format!("command {}", c.name),
+            message: "the application has no handler for it".into(),
+        })
+        .collect()
+}
+
+fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
     for name in keys.0.keys() {
         if schema.command(name).is_none() {
@@ -185,6 +222,10 @@ impl Component {
         bind_commands(ui, &self.schema, keys)
     }
 
+    pub fn unhandled(&self, handled: &Commands) -> Vec<Diagnostic> {
+        unhandled(&self.schema, handled)
+    }
+
     pub fn set(&self, path: &str, text: &str) -> anyhow::Result<()> {
         self.set_value(path, self.schema.value_from_text(path, text))
     }
@@ -256,11 +297,20 @@ pub struct Standard<'a> {
 pub trait Configured: crate::StatusReport {
     fn standard(&self) -> Standard<'_>;
 
+    fn commands(&self) -> Option<Commands> {
+        None
+    }
+
     fn apply_config(&mut self, ui: &mut Ui, texts: &LayerTexts);
 
     fn bind_keys(&mut self, ui: &mut Ui) {
         let std = self.standard();
-        if let Some(msg) = problem_line(&std.component.bind(ui, std.keys)) {
+        let mut problems = self
+            .commands()
+            .map(|c| std.component.unhandled(&c))
+            .unwrap_or_default();
+        problems.extend(std.component.bind(ui, std.keys));
+        if let Some(msg) = problem_line(&problems) {
             self.problem(ui, msg);
         }
     }

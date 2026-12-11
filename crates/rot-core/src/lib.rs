@@ -30,6 +30,7 @@ pub mod recur;
 pub mod schema;
 pub mod service;
 pub mod snapshot;
+pub mod state;
 pub mod step;
 pub mod sysinfo;
 pub mod undo;

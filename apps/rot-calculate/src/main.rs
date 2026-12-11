@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod app;
 mod browser;
+mod cmd;
 mod highlight;
 mod keypad;
 mod store;

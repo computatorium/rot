@@ -62,6 +62,7 @@ pub struct PlexFetched {
     pub machine: String,
     pub library: String,
     pub result: Result<(Library, Vec<u32>), String>,
+    pub unsaved: Option<String>,
 }
 
 pub struct PlexPlaylists {

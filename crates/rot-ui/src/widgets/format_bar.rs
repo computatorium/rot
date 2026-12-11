@@ -13,41 +13,45 @@ const LINK_OK: u32 = 1;
 const LINK_CANCEL: u32 = 2;
 const LINK_KEY: &str = "url";
 
-pub const FORMAT_COMMANDS: [(&str, &str); 13] = [
-    ("bold", "Bold"),
-    ("italic", "Italic"),
-    ("underline", "Underline"),
-    ("strike", "Strikethrough"),
-    ("align_left", "Align left"),
-    ("align_center", "Centre"),
-    ("align_right", "Align right"),
-    ("bullet_list", "Bulleted list"),
-    ("number_list", "Numbered list"),
-    ("check_list", "Checklist"),
-    ("toggle_check", "Toggle check"),
-    ("link", "Link\u{2026}"),
-    ("clear_format", "Clear formatting"),
-];
+rot_base::named! {
+    pub enum FormatCommand {
+        Bold = "bold",
+        Italic = "italic",
+        Underline = "underline",
+        Strike = "strike",
+        AlignLeft = "align_left",
+        AlignCenter = "align_center",
+        AlignRight = "align_right",
+        BulletList = "bullet_list",
+        NumberList = "number_list",
+        CheckList = "check_list",
+        ToggleCheck = "toggle_check",
+        Link = "link",
+        ClearFormat = "clear_format",
+    }
+}
+
+impl FormatCommand {
+    fn format(self) -> Option<Format> {
+        Some(match self {
+            FormatCommand::Bold => Format::Bold,
+            FormatCommand::Italic => Format::Italic,
+            FormatCommand::Underline => Format::Underline,
+            FormatCommand::Strike => Format::Strike,
+            FormatCommand::AlignLeft => Format::Align(Align::Start),
+            FormatCommand::AlignCenter => Format::Align(Align::Center),
+            FormatCommand::AlignRight => Format::Align(Align::End),
+            FormatCommand::BulletList => Format::List(ListKind::Bullet),
+            FormatCommand::NumberList => Format::List(ListKind::Number),
+            FormatCommand::CheckList => Format::List(ListKind::Check { done: false }),
+            FormatCommand::ToggleCheck => Format::ToggleCheck,
+            FormatCommand::ClearFormat => Format::Clear,
+            FormatCommand::Link => return None,
+        })
+    }
+}
 
 struct LinkTag;
-
-pub fn format_command(name: &str) -> Option<Format> {
-    Some(match name {
-        "bold" => Format::Bold,
-        "italic" => Format::Italic,
-        "underline" => Format::Underline,
-        "strike" => Format::Strike,
-        "align_left" => Format::Align(Align::Start),
-        "align_center" => Format::Align(Align::Center),
-        "align_right" => Format::Align(Align::End),
-        "bullet_list" => Format::List(ListKind::Bullet),
-        "number_list" => Format::List(ListKind::Number),
-        "check_list" => Format::List(ListKind::Check { done: false }),
-        "toggle_check" => Format::ToggleCheck,
-        "clear_format" => Format::Clear,
-        _ => return None,
-    })
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct FormatBar {
@@ -61,70 +65,75 @@ pub struct FormatBar {
 
 fn tool_items(s: &FormatState) -> Vec<ToolItem> {
     let st = &s.style;
-    let item = |cmd: &str, label: &str, icon: &str, on: bool| {
+    let item = |cmd: FormatCommand, label: &str, icon: &str, on: bool| {
         ToolItem::new(cmd, label)
             .icon(icon)
             .tooltip(label)
             .toggle(on)
     };
     vec![
-        item("bold", "Bold", "format-text-bold", st.bold),
-        item("italic", "Italic", "format-text-italic", st.italic),
+        item(FormatCommand::Bold, "Bold", "format-text-bold", st.bold),
         item(
-            "underline",
+            FormatCommand::Italic,
+            "Italic",
+            "format-text-italic",
+            st.italic,
+        ),
+        item(
+            FormatCommand::Underline,
             "Underline",
             "format-text-underline",
             st.underline,
         ),
         item(
-            "strike",
+            FormatCommand::Strike,
             "Strikethrough",
             "format-text-strikethrough",
             st.strike,
         ),
         ToolItem::separator(),
         item(
-            "align_left",
+            FormatCommand::AlignLeft,
             "Align left",
             "format-justify-left",
             s.para.align == Align::Start,
         ),
         item(
-            "align_center",
+            FormatCommand::AlignCenter,
             "Centre",
             "format-justify-center",
             s.para.align == Align::Center,
         ),
         item(
-            "align_right",
+            FormatCommand::AlignRight,
             "Align right",
             "format-justify-right",
             s.para.align == Align::End,
         ),
         ToolItem::separator(),
         item(
-            "bullet_list",
+            FormatCommand::BulletList,
             "Bulleted list",
             "view-list-bullet-symbolic",
             s.para.list == ListKind::Bullet,
         ),
         item(
-            "number_list",
+            FormatCommand::NumberList,
             "Numbered list",
             "view-list-ordered-symbolic",
             s.para.list == ListKind::Number,
         ),
         item(
-            "check_list",
+            FormatCommand::CheckList,
             "Checklist",
             "checkbox-checked-symbolic",
             matches!(s.para.list, ListKind::Check { .. }),
         ),
         ToolItem::separator(),
-        ToolItem::new("link", "Link")
+        ToolItem::new(FormatCommand::Link, "Link")
             .icon("insert-link")
             .tooltip("Link\u{2026}"),
-        ToolItem::new("clear_format", "Clear")
+        ToolItem::new(FormatCommand::ClearFormat, "Clear")
             .icon("edit-clear")
             .tooltip("Clear formatting"),
     ]
@@ -217,11 +226,13 @@ impl FormatBar {
 
     pub fn event(&self, ui: &mut Ui, e: &Event, link: Option<&str>) -> Option<Format> {
         match e {
-            Event::Command(c) if c == "link" => {
-                self.link_dialog(ui, link);
-                None
+            Event::Command(c) => {
+                let cmd = FormatCommand::parse(c)?;
+                if cmd == FormatCommand::Link {
+                    self.link_dialog(ui, link);
+                }
+                cmd.format()
             }
-            Event::Command(c) => format_command(c),
             Event::DialogClosed(id, r) => {
                 ui.take_dialog_tag::<LinkTag>(*id)?;
                 r.is(LINK_OK).then(|| {

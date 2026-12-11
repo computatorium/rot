@@ -212,19 +212,6 @@ impl Config {
 }
 
 fn music_dir() -> PathBuf {
-    let home = rot_sys::fsutil::home().unwrap_or_default();
-    let text = rot_sys::fsutil::xdg_config_home()
-        .ok()
-        .and_then(|c| rot_sys::fsutil::read_capped(&c.join("user-dirs.dirs"), 1 << 20).ok())
-        .unwrap_or_default();
-    text.lines()
-        .filter_map(|l| {
-            let (k, v) = l.trim().split_once('=')?;
-            (k.trim() == "XDG_MUSIC_DIR").then(|| v.trim().trim_matches('"').to_owned())
-        })
-        .find_map(|v| match v.strip_prefix("$HOME") {
-            Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
-            None => v.starts_with('/').then(|| PathBuf::from(v)),
-        })
-        .unwrap_or_else(|| home.join("Music"))
+    rot_sys::fsutil::user_dir("MUSIC")
+        .unwrap_or_else(|| rot_sys::fsutil::home().unwrap_or_default().join("Music"))
 }

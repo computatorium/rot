@@ -1,8 +1,10 @@
+use crate::cmd::Command;
 use std::collections::HashMap;
 use std::time::Duration;
 
 use anyhow::Result;
 use rot_sys::secret::Secret;
+use rot_ui::StatusReport;
 use rot_ui::prefs::controls::{ListCtl, ListEdit, Mark, NumberCtl, SubsetCtl, applies_note};
 use rot_ui::{
     Align, App, Button, ButtonStyle, Checkbox, ComboBox, Container, DialogId, DialogResult,
@@ -21,10 +23,10 @@ use crate::bindings;
 use crate::config::Config;
 use crate::debounce::{self, Debounce};
 use crate::dialogs;
-use crate::netforms;
 use crate::host::Host;
 use crate::live::{Feed, Op, Update};
 use crate::model::{self, Action, Control, Finder, Found, Item, Kind, Page, State, Toggle};
+use crate::netforms;
 use crate::pages::about::About;
 use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter};
 use crate::pages::{
@@ -428,7 +430,7 @@ pub struct Settings {
     flash: Option<(WidgetId, u64)>,
     flash_seq: u64,
 
-    status_owner: Option<&'static str>,
+    status_owner: Option<(&'static str, String)>,
 
     waker: Option<Waker>,
     debounce: Debounce<State>,
@@ -448,10 +450,6 @@ pub struct Settings {
     menu: Id<MenuBar>,
     component: Component,
     preferences: Option<Option<String>>,
-}
-
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl Settings {
@@ -489,10 +487,10 @@ impl Settings {
             root,
             rot_ui::standard_menu_bar(MenuSpec {
                 view: vec![
-                    MenuItem::new("&Search settings", "find"),
+                    MenuItem::new("&Search settings", Command::Find),
                     MenuItem::separator(),
-                    MenuItem::new("&Previous category", "prev-category"),
-                    MenuItem::new("&Next category", "next-category"),
+                    MenuItem::new("&Previous category", Command::PrevCategory),
+                    MenuItem::new("&Next category", Command::NextCategory),
                 ],
                 ..MenuSpec::default()
             }),
@@ -580,21 +578,25 @@ impl Settings {
         s.bind_keys(ui);
 
         if let Some(p) = config_problem.or(page_problem).or(layers_problem) {
-            s.say(ui, &p, true);
+            s.problem(ui, &p);
         }
         ui.set_focus(Some(stack.id()));
         s
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.config.keys)) {
-            self.say(ui, &msg, true);
+        let mut problems = self
+            .component
+            .unhandled(&rot_ui::standard::Commands::of::<Command>());
+        problems.extend(self.component.bind(ui, &self.config.keys));
+        if let Some(msg) = problem_line(&problems) {
+            self.problem(ui, &msg);
         }
     }
 
     fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
         if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.say(ui, &e, true);
+            self.problem(ui, &e);
         }
     }
 
@@ -642,27 +644,15 @@ impl Settings {
         self.shown().get(idx)
     }
 
-    fn say_as(&mut self, ui: &mut Ui, owner: Option<&'static str>, msg: &str, error: bool) {
-        self.status_owner = owner;
-        let text = one_line(msg);
-        let tone = if error { Tone::Urgent } else { Tone::Normal };
-        ui.update(self.status, |s| {
-            if text.is_empty() {
-                s.clear_message()
-            } else {
-                s.set_message(text, tone)
-            }
-        });
+    fn problem_as(&mut self, ui: &mut Ui, owner: &'static str, msg: &str) {
+        self.status_owner = Some((owner, msg.to_string()));
+        self.problem(ui, msg);
     }
 
     fn clear_as(&mut self, ui: &mut Ui, owner: &'static str) {
-        if self.status_owner == Some(owner) {
-            self.say_as(ui, None, "", false);
+        if let Some((_, msg)) = self.status_owner.take_if(|(o, _)| *o == owner) {
+            self.withdraw(ui, &msg);
         }
-    }
-
-    fn say(&mut self, ui: &mut Ui, msg: &str, error: bool) {
-        self.say_as(ui, None, msg, error);
     }
 
     fn open_page(&mut self, ui: &mut Ui, i: usize) {
@@ -677,7 +667,7 @@ impl Settings {
         self.rebuild_pages();
         self.refresh_view(ui, i);
         ui.update(self.stack, |s| s.set_value(i));
-        self.say(ui, "", false);
+        self.clear_status(ui);
         if inside || ui.focused().is_none() {
             ui.set_focus(Some(self.stack.id()));
         }
@@ -885,14 +875,14 @@ impl Settings {
                     if refresh_on_err {
                         self.refresh_values(ui);
                     }
-                    self.say(ui, &format!("{label}: {e}"), true);
+                    self.problem(ui, format!("{label}: {e}"));
                 }
                 Ok(saved) if !saved.changed => {
                     if refresh_on_same {
                         self.refresh_values(ui);
                     }
                     if let Some(note) = same_note {
-                        self.say(ui, note, false);
+                        self.say(ui, note);
                     }
                 }
                 Ok(saved) => {
@@ -925,7 +915,7 @@ impl Settings {
                 self.data.news = Some(r);
                 self.rebuild(ui);
                 match err {
-                    Some(e) => self.say_as(ui, Some("news"), &e, true),
+                    Some(e) => self.problem_as(ui, "news", &e),
                     None => self.clear_as(ui, "news"),
                 }
             }
@@ -946,9 +936,8 @@ impl Settings {
                         } else {
                             "Update check disabled."
                         },
-                        false,
                     ),
-                    Err(e) => self.say(ui, &e, true),
+                    Err(e) => self.problem(ui, &e),
                 }
             }
             Msg::Time { what, set, state } => {
@@ -957,8 +946,8 @@ impl Settings {
                 self.rebuild(ui);
                 match set {
                     Ok(()) if what.is_empty() => {}
-                    Ok(()) => self.say(ui, &format!("{what} changed."), false),
-                    Err(e) => self.say(ui, &e, true),
+                    Ok(()) => self.say(ui, format!("{what} changed.")),
+                    Err(e) => self.problem(ui, &e),
                 }
             }
             Msg::Firewall { set, state } => {
@@ -966,7 +955,7 @@ impl Settings {
                 self.data.firewall = Some(state);
                 self.rebuild(ui);
                 if let Err(e) = set {
-                    self.say(ui, &e, true);
+                    self.problem(ui, &e);
                 }
             }
             Msg::Restarted { unit, result } => match result {
@@ -974,13 +963,13 @@ impl Settings {
                     self.banners
                         .retain(|b| b.unit.as_deref() != Some(unit.as_str()));
                     self.sync_banners(ui);
-                    self.say(ui, &format!("{unit} restarted."), false);
+                    self.say(ui, format!("{unit} restarted."));
                 }
-                Err(e) => self.say(ui, &e, true),
+                Err(e) => self.problem(ui, &e),
             },
             Msg::LoggedOut(result) => {
                 if let Err(e) = result {
-                    self.say(ui, &e, true);
+                    self.problem(ui, &e);
                 }
             }
             Msg::Live(u) => self.live(ui, u),
@@ -1007,11 +996,7 @@ impl Settings {
             ui.quit();
         } else {
             self.quitting = true;
-            self.say(
-                ui,
-                "Finishing before quit. Press Ctrl+Q again to quit now.",
-                false,
-            );
+            self.say(ui, "Finishing before quit. Press Ctrl+Q again to quit now.");
         }
     }
 
@@ -1735,7 +1720,7 @@ impl Settings {
                 if !keep_input || !text_ctl {
                     self.refresh_values(ui);
                 }
-                self.say(ui, &format!("{label}: {e}"), true);
+                self.problem(ui, format!("{label}: {e}"));
                 return;
             }
         };
@@ -1870,11 +1855,7 @@ impl Settings {
             return;
         };
         if modified.is_empty() {
-            self.say(
-                ui,
-                &format!("Nothing on {} has been changed.", page.title),
-                false,
-            );
+            self.say(ui, format!("Nothing on {} has been changed.", page.title));
             return;
         }
         let n = modified.len();
@@ -1912,24 +1893,19 @@ impl Settings {
         self.sync_preview();
         self.refresh_values(ui);
         match problem {
-            Some(p) => self.say(ui, &p, true),
+            Some(p) => self.problem(ui, &p),
             None => self.applied(ui, target, label, result),
         }
     }
 
     fn applied(&mut self, ui: &mut Ui, target: Target, label: &str, result: Result<(), String>) {
         match result {
-            Err(e) => self.say(
-                ui,
-                &format!("{label} saved, but applying it failed: {e}"),
-                true,
-            ),
+            Err(e) => self.problem(ui, format!("{label} saved, but applying it failed: {e}")),
             Ok(()) if target == Target::WM && self.host.wm_sock.is_none() => self.say(
                 ui,
-                &format!("{label} saved. rot-wm is not running here; it reads the file at start."),
-                false,
+                format!("{label} saved. rot-wm is not running here; it reads the file at start."),
             ),
-            Ok(()) => self.say(ui, &format!("{label} saved."), false),
+            Ok(()) => self.say(ui, format!("{label} saved.")),
         }
     }
 
@@ -1945,21 +1921,21 @@ impl Settings {
             }
             Action::ReloadUpdates => {
                 self.start_updates(ui);
-                self.say(ui, "", false);
+                self.clear_status(ui);
             }
             Action::ShowNews => {
                 self.start(ui, Job::News, || {
                     Msg::News(rot_core::news::unread().map_err(|e| format!("Arch news: {e:#}")))
                 });
-                self.say(ui, "", false);
+                self.clear_status(ui);
             }
             Action::SetTimezone => self.ask(ui, FormKind::Timezone),
             Action::CopyAbout => match &self.data.about {
                 Some(Ok(a)) => {
                     ui.set_clipboard(a.text());
-                    self.say(ui, "Copied to the clipboard.", false);
+                    self.say(ui, "Copied to the clipboard.");
                 }
-                _ => self.say(ui, "System information is not available.", true),
+                _ => self.problem(ui, "System information is not available."),
             },
         }
     }
@@ -2039,7 +2015,7 @@ impl Settings {
             Update::Found(r) => {
                 match r {
                     Ok(found) => self.data.found = found,
-                    Err(e) => self.say(ui, &e, true),
+                    Err(e) => self.problem(ui, &e),
                 }
                 printers::ID
             }
@@ -2110,7 +2086,7 @@ impl Settings {
                     ui.close_dialog(d);
                     drop(ui.take_dialog_tag::<Ask>(d));
                 }
-                self.say(ui, "Pairing was cancelled.", true);
+                self.problem(ui, "Pairing was cancelled.");
             }
             e @ (AgentEvent::ShowPin { .. } | AgentEvent::ShowPasskey { .. }) => {
                 let (AgentEvent::ShowPin { device, .. } | AgentEvent::ShowPasskey { device, .. }) =
@@ -2120,7 +2096,7 @@ impl Settings {
                 };
                 let name = self.bt_name(device);
                 if let Some(t) = bluetooth::event_text(&name, &e) {
-                    self.say(ui, &t, false);
+                    self.say(ui, &t);
                 }
             }
         }
@@ -2137,7 +2113,7 @@ impl Settings {
             (AskKind::Passkey, Some(dialogs::CONNECT)) => match typed.trim().parse::<u32>() {
                 Ok(k) if k <= 999_999 => Answer::Passkey(k),
                 _ => {
-                    self.say(ui, "A passkey is up to six digits.", true);
+                    self.problem(ui, "A passkey is up to six digits.");
                     Answer::No
                 }
             },
@@ -2180,35 +2156,26 @@ impl Settings {
             self.reload_login();
         }
         match (result, op) {
-            (Err(e), _) => self.say_as(ui, Some("op"), &e, true),
-            (Ok(()), Op::UserAdd { user, .. }) => self.say(
+            (Err(e), _) => self.problem_as(ui, "op", &e),
+            (Ok(()), Op::UserAdd { user, .. }) => self.instruct(
                 ui,
-                &format!(
+                format!(
                     "User {user} added without a password. An administrator sets one with: \
                      sudo passwd {user}"
                 ),
-                false,
             ),
             (Ok(()), Op::LoginSession { .. } | Op::LoginFlag { .. } | Op::LoginKind { .. }) => {
-                self.say(
-                    ui,
-                    "Saved. The change shows at the next login screen.",
-                    false,
-                );
+                self.say(ui, "Saved. The change shows at the next login screen.");
             }
-            (
-                Ok(()),
-                Op::WifiConnect { ssid, .. } | Op::WifiEnterprise { ssid, .. },
-            ) => {
-                self.say(ui, &format!("Connecting to {ssid}\u{2026}"), false);
+            (Ok(()), Op::WifiConnect { ssid, .. } | Op::WifiEnterprise { ssid, .. }) => {
+                self.say(ui, format!("Connecting to {ssid}\u{2026}"));
             }
-            (Ok(()), Op::Hotspot { ssid, password, .. }) => self.say(
+            (Ok(()), Op::Hotspot { ssid, password, .. }) => self.instruct(
                 ui,
-                &format!(
+                format!(
                     "Hotspot {ssid} is on. Password: {}. Write it down; it is not shown again.",
                     password.expose()
                 ),
-                false,
             ),
             (Ok(()), _) => self.clear_as(ui, "op"),
         }
@@ -2242,7 +2209,7 @@ impl Settings {
                 if let Feed::Up(st) = &mut self.data.displays {
                     st.discard();
                 }
-                self.say(ui, "", false);
+                self.clear_status(ui);
                 self.rebuild(ui);
             }
             Op::OutApply => self.apply_displays(ui),
@@ -2276,7 +2243,7 @@ impl Settings {
                     Feed::Up(o) => o.printers.clone(),
                     _ => Vec::new(),
                 };
-                self.say(ui, "Searching for printers\u{2026}", false);
+                self.say(ui, "Searching for printers\u{2026}");
                 self.work("printers-scan", move || {
                     Update::Found(rot_desktop::printers::discover(&known))
                 });
@@ -2287,11 +2254,11 @@ impl Settings {
             Op::AskRemoveUser { user, uid } => self.ask(ui, FormKind::RemoveUser { user, uid }),
             Op::LoginSession { .. } | Op::LoginFlag { .. } | Op::LoginKind { .. } => {
                 if self.login_busy {
-                    self.say(ui, "Waiting for the previous login change to finish.", true);
+                    self.problem(ui, "Waiting for the previous login change to finish.");
                     self.rebuild(ui);
                 } else {
                     self.login_busy = true;
-                    self.say(ui, "Saving the login configuration\u{2026}", false);
+                    self.say(ui, "Saving the login configuration\u{2026}");
                     self.act_async(ui, op, None);
                 }
             }
@@ -2428,7 +2395,7 @@ impl Settings {
                 let full = text("full");
                 match rot_desktop::users::valid_full_name(&full) {
                     Ok(()) => Op::UserFullName { user, full },
-                    Err(e) => return self.say(ui, &e, true),
+                    Err(e) => return self.problem(ui, &e),
                 }
             }
             FormKind::AddUser => {
@@ -2439,7 +2406,7 @@ impl Settings {
                 if let Err(e) = rot_desktop::users::valid_login(&user)
                     .and(rot_desktop::users::valid_full_name(&full))
                 {
-                    return self.say(ui, &e, true);
+                    return self.problem(ui, &e);
                 }
                 Op::UserAdd { user, full }
             }
@@ -2455,7 +2422,7 @@ impl Settings {
                 }
                 match netforms::hidden_op(device, &text("ssid"), &text("security")) {
                     Ok(op) => return self.run_op(ui, op),
-                    Err(e) => return self.say(ui, &e, true),
+                    Err(e) => return self.problem(ui, &e),
                 }
             }
             FormKind::Timezone => {
@@ -2548,7 +2515,7 @@ impl Settings {
                         ui.open_dialog_tagged(spec, Ask::Confirm(Box::new(op)));
                     }
                     Ok(op) => self.act_async(ui, op, None),
-                    Err(e) => self.say(ui, &e, true),
+                    Err(e) => self.problem(ui, &e),
                 }
             }
             Ask::Wifi(op) => {
@@ -2576,7 +2543,7 @@ impl Settings {
                 };
                 match r.take_text(dialogs::PASSWORD).filter(|t| !t.is_empty()) {
                     Some(typed) => self.act_async(ui, op, Some(Secret::new(typed))),
-                    None => self.say(ui, "A password is needed to connect.", true),
+                    None => self.problem(ui, "A password is needed to connect."),
                 }
             }
             Ask::Keep(token) => {
@@ -2586,11 +2553,10 @@ impl Settings {
                         self.say(
                             ui,
                             "Display settings kept. Save them to make them permanent.",
-                            false,
                         );
                         self.displays_changed(ui);
                     } else {
-                        self.say(ui, "These display settings were already reverted.", true);
+                        self.problem(ui, "These display settings were already reverted.");
                     }
                 } else {
                     self.revert_displays(ui, token);
@@ -2606,7 +2572,7 @@ impl Settings {
 
     fn edit_display(&mut self, ui: &mut Ui, op: &Op) {
         if self.reverter.busy() {
-            self.say(ui, "Wait for the current display change to finish.", true);
+            self.problem(ui, "Wait for the current display change to finish.");
             self.rebuild(ui);
             return;
         }
@@ -2615,7 +2581,7 @@ impl Settings {
         };
         match st.edit(op) {
             Err(e) => {
-                self.say(ui, &e, true);
+                self.problem(ui, &e);
                 self.rebuild(ui);
             }
             Ok(()) if op.is_draft_edit() => self.sync_apply_buttons(ui),
@@ -2647,7 +2613,7 @@ impl Settings {
             return;
         };
         if let Err(e) = st.validate() {
-            self.say(ui, &e, true);
+            self.problem(ui, &e);
             return;
         }
         let (cfg, previous) = (st.draft.clone(), st.current());
@@ -2662,12 +2628,12 @@ impl Settings {
             })
         });
         if sent {
-            self.say(ui, "Testing the new display settings\u{2026}", false);
+            self.say(ui, "Testing the new display settings\u{2026}");
         } else {
             let _ = self
                 .reverter
                 .applied(token, Err("Output management is not available.".into()));
-            self.say(ui, "Output management is not available.", true);
+            self.problem(ui, "Output management is not available.");
         }
         self.displays_changed(ui);
     }
@@ -2692,17 +2658,17 @@ impl Settings {
                         Msg::KeepTimeout { token },
                     );
                 }
-                self.say(ui, "Display settings applied. Keep them?", false);
+                self.say(ui, "Display settings applied. Keep them?");
             }
             Applied::Failed(e) => {
-                self.say(ui, &format!("Display settings not applied: {e}"), true);
+                self.problem(ui, format!("Display settings not applied: {e}"));
                 self.displays_changed(ui);
             }
             Applied::Reverted => {
                 if let Feed::Up(st) = &mut self.data.displays {
                     st.discard();
                 }
-                self.say(ui, "The previous display settings are back.", false);
+                self.say(ui, "The previous display settings are back.");
                 self.displays_changed(ui);
             }
             Applied::Stale => {}
@@ -2729,7 +2695,7 @@ impl Settings {
             })
         });
         if sent {
-            self.say(ui, "Restoring the previous display settings\u{2026}", false);
+            self.say(ui, "Restoring the previous display settings\u{2026}");
         } else {
             let _ = self
                 .reverter
@@ -2743,7 +2709,7 @@ impl Settings {
             return;
         };
         if st.dirty() || self.reverter.busy() {
-            self.say(ui, "Apply or discard the changes first.", true);
+            self.problem(ui, "Apply or discard the changes first.");
             return;
         }
         let (env, current) = (self.env.clone(), st.current());
@@ -2782,8 +2748,8 @@ impl Settings {
             link.key.clone(),
         ];
         match rot_desktop::launch::launch(&argv, None) {
-            Ok(()) => self.say(ui, &format!("Opening {} preferences.", link.title), false),
-            Err(e) => self.say(ui, &format!("{}: {e:#}", link.app), true),
+            Ok(()) => self.say(ui, format!("Opening {} preferences.", link.title)),
+            Err(e) => self.problem(ui, format!("{}: {e:#}", link.app)),
         }
     }
 
@@ -2940,7 +2906,7 @@ impl Settings {
         self.rebuild_pages();
         self.refresh_view(ui, v);
         ui.update(self.stack, |s| s.set_value(v));
-        self.say(ui, "", false);
+        self.clear_status(ui);
     }
 
     fn filter_rows(&mut self, ui: &mut Ui, idx: usize) {
@@ -2975,14 +2941,18 @@ impl Settings {
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
-        match c {
-            "quit" | "close" => self.request_quit(ui),
-            "find" => ui.set_focus(Some(self.search.id())),
-            "prev-category" => self.step_category(ui, -1),
-            "next-category" => self.step_category(ui, 1),
-            "preferences" => self.preferences(ui, None),
-            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
-            _ => {}
+        if self.component.handle_help(ui, self.menu, &ABOUT, c) {
+            return;
+        }
+        let Some(cmd) = Command::parse(c) else {
+            return;
+        };
+        match cmd {
+            Command::Quit | Command::Close => self.request_quit(ui),
+            Command::Find => ui.set_focus(Some(self.search.id())),
+            Command::PrevCategory => self.step_category(ui, -1),
+            Command::NextCategory => self.step_category(ui, 1),
+            Command::Preferences => self.preferences(ui, None),
         }
     }
 
@@ -2990,8 +2960,8 @@ impl Settings {
         let loaded = self.component.reload::<Config>(texts);
         self.config = loaded.value;
         match problem_line(&loaded.problems) {
-            Some(p) => self.say(ui, &p, true),
-            None => self.say(ui, "Preferences reloaded.", false),
+            Some(p) => self.problem(ui, &p),
+            None => self.say(ui, "Preferences reloaded."),
         }
         self.bind_keys(ui);
     }
@@ -3070,7 +3040,7 @@ impl Settings {
         match out {
             Out::Commit(state) => self.commit(ui, idx, state, false),
             Out::Schedule(state) => self.schedule(idx, state),
-            Out::Reject(why) => self.say(ui, &why, true),
+            Out::Reject(why) => self.problem(ui, &why),
             Out::Number(v) => {
                 let draft = match self.shown_at(idx).map(|s| &s.item.kind) {
                     Some(Kind::Level { op, .. }) if op.is_draft_edit() => Some(op.with_level(v)),
@@ -3218,6 +3188,12 @@ impl Settings {
     }
 }
 
+impl StatusReport for Settings {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
+    }
+}
+
 impl App for Settings {
     fn wire(&mut self, wire: &mut Wire<'_>, waker: &Waker) {
         if let Some(o) = outputs::Outputs::bind(wire, waker.clone()) {
@@ -3246,7 +3222,7 @@ impl App for Settings {
             self.jobs.clear();
             self.login_busy = false;
             self.rebuild(ui);
-            self.say(ui, &f.to_string(), true);
+            self.problem(ui, f.to_string());
         }
     }
 

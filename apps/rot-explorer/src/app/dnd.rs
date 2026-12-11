@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use rot_ui::{ClipData, DragIcon, DropInfo, Point};
 
 use super::*;
@@ -172,8 +173,8 @@ impl Explorer {
             DragAction::Ask => {
                 self.drop_ask = Some((srcs, dir));
                 let menu = Menu::new(vec![
-                    MenuItem::new("Copy here", "drop.copy"),
-                    MenuItem::new("Move here", "drop.move"),
+                    MenuItem::new("Copy here", Command::DropCopy),
+                    MenuItem::new("Move here", Command::DropMove),
                 ]);
                 ui.open_menu_at(info.at, menu, false);
             }

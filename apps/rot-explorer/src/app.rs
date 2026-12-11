@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -139,18 +140,6 @@ fn crumbs(p: &Path) -> (Vec<String>, Vec<PathBuf>) {
         }
     }
     (labels, paths)
-}
-
-fn place_icon(label: &str) -> &'static str {
-    match label {
-        "Desktop" => "user-desktop",
-        "Documents" => "folder-documents",
-        "Downloads" => "folder-download",
-        "Music" => "folder-music",
-        "Pictures" => "folder-pictures",
-        "Videos" => "folder-videos",
-        _ => "folder",
-    }
 }
 
 enum Msg {
@@ -581,7 +570,7 @@ impl Explorer {
             ("Size", Group::Size),
         ]
         .iter()
-        .map(|(n, g)| MenuItem::new(*n, format!("group.{}", g.id())).radio(4, *g == sort.group))
+        .map(|(n, g)| MenuItem::new(*n, format!("group.{}", g.name())).radio(4, *g == sort.group))
         .collect();
         let shown = cfg.columns();
         let column_items: Vec<MenuItem> = COLUMN_TITLES
@@ -600,82 +589,83 @@ impl Explorer {
                 zoom: true,
                 toolbar: Some(toolbar_view.shown()),
                 file: vec![
-                    MenuItem::new("New folder", "new_folder"),
-                    MenuItem::new("New file", "new_file"),
-                    MenuItem::new("New window", "new_window"),
-                    MenuItem::new("New tab", "tab.new"),
-                    MenuItem::new("Reopen closed tab", "tab.restore"),
+                    MenuItem::new("New folder", Command::NewFolder),
+                    MenuItem::new("New file", Command::NewFile),
+                    MenuItem::new("New window", Command::NewWindow),
+                    MenuItem::new("New tab", Command::TabNew),
+                    MenuItem::new("Reopen closed tab", Command::TabRestore),
                     MenuItem::separator(),
-                    MenuItem::new("Open", "open"),
+                    MenuItem::new("Open", Command::Open),
                     MenuItem::submenu_id("Open with", rot_ui::OPEN_WITH, Menu::new(Vec::new())),
-                    MenuItem::new("Open terminal here", "terminal"),
+                    MenuItem::new("Open terminal here", Command::Terminal),
                     MenuItem::separator(),
-                    MenuItem::new("Rename…", "rename"),
-                    MenuItem::new("Rename several…", "batch_rename"),
-                    MenuItem::new("Duplicate", "duplicate"),
-                    MenuItem::new("Make link", "link"),
-                    MenuItem::new("Copy to other pane", "pane.copy"),
-                    MenuItem::new("Move to other pane", "pane.move"),
+                    MenuItem::new("Rename…", Command::Rename),
+                    MenuItem::new("Rename several…", Command::BatchRename),
+                    MenuItem::new("Duplicate", Command::Duplicate),
+                    MenuItem::new("Make link", Command::Link),
+                    MenuItem::new("Copy to other pane", Command::PaneCopy),
+                    MenuItem::new("Move to other pane", Command::PaneMove),
                     MenuItem::separator(),
-                    MenuItem::new("Move to trash", "trash"),
-                    MenuItem::new("Delete permanently…", "delete"),
-                    MenuItem::new("Restore from trash", "restore"),
-                    MenuItem::new("Empty trash…", "empty_trash"),
+                    MenuItem::new("Move to trash", Command::Trash),
+                    MenuItem::new("Delete permanently…", Command::Delete),
+                    MenuItem::new("Restore from trash", Command::Restore),
+                    MenuItem::new("Empty trash…", Command::EmptyTrash),
                     MenuItem::separator(),
-                    MenuItem::new("Extract here", "extract"),
-                    MenuItem::new("Compress", "compress"),
-                    MenuItem::new("Permissions…", "permissions"),
+                    MenuItem::new("Extract here", Command::Extract),
+                    MenuItem::new("Compress", Command::Compress),
+                    MenuItem::new("Permissions…", Command::Permissions),
                     MenuItem::separator(),
-                    MenuItem::new("Properties", "properties"),
+                    MenuItem::new("Properties", Command::Properties),
                 ],
                 edit: vec![
-                    MenuItem::new("Undo", "undo"),
-                    MenuItem::new("Redo", "redo"),
+                    MenuItem::new("Undo", Command::Undo),
+                    MenuItem::new("Redo", Command::Redo),
                     MenuItem::separator(),
-                    MenuItem::new("Cut", "cut"),
-                    MenuItem::new("Copy", "copy"),
-                    MenuItem::new("Paste", "paste"),
-                    MenuItem::new("Copy path", "copy_path"),
+                    MenuItem::new("Cut", Command::Cut),
+                    MenuItem::new("Copy", Command::Copy),
+                    MenuItem::new("Paste", Command::Paste),
+                    MenuItem::new("Copy path", Command::CopyPath),
                     MenuItem::separator(),
-                    MenuItem::new("Select all", "select_all"),
-                    MenuItem::new("Select by pattern…", "select_pattern"),
-                    MenuItem::new("Invert selection", "select_invert"),
+                    MenuItem::new("Select all", Command::SelectAll),
+                    MenuItem::new("Select by pattern…", Command::SelectPattern),
+                    MenuItem::new("Invert selection", Command::SelectInvert),
                     MenuItem::separator(),
-                    MenuItem::new("Filter this folder", "find"),
-                    MenuItem::new("Search subfolders…", "search"),
+                    MenuItem::new("Filter this folder", Command::Find),
+                    MenuItem::new("Search subfolders…", Command::Search),
                 ],
                 view: vec![
-                    MenuItem::new("Details", "view.list").radio(3, view == View::List),
-                    MenuItem::new("Icons", "view.icons").radio(3, view == View::Icons),
-                    MenuItem::new("Compact", "view.compact").radio(3, view == View::Compact),
-                    MenuItem::new("Split view", "pane.toggle").checkable(false),
-                    MenuItem::new("Switch pane", "pane.switch"),
+                    MenuItem::new("Details", Command::ViewList).radio(3, view == View::List),
+                    MenuItem::new("Icons", Command::ViewIcons).radio(3, view == View::Icons),
+                    MenuItem::new("Compact", Command::ViewCompact).radio(3, view == View::Compact),
+                    MenuItem::new("Split view", Command::PaneToggle).checkable(false),
+                    MenuItem::new("Switch pane", Command::PaneSwitch),
                     MenuItem::separator(),
-                    MenuItem::new("Show hidden files", "hidden").checkable(show_hidden),
-                    MenuItem::new("Folders first", "folders_first").checkable(sort.folders_first),
+                    MenuItem::new("Show hidden files", Command::Hidden).checkable(show_hidden),
+                    MenuItem::new("Folders first", Command::FoldersFirst)
+                        .checkable(sort.folders_first),
                     MenuItem::submenu("Sort by", Menu::new(sort_items)),
                     MenuItem::submenu("Group by", Menu::new(group_items)),
                     MenuItem::submenu("Columns", Menu::new(column_items)),
-                    MenuItem::new("Ascending", "sort.asc").radio(2, !sort.desc),
-                    MenuItem::new("Descending", "sort.desc").radio(2, sort.desc),
+                    MenuItem::new("Ascending", Command::SortAsc).radio(2, !sort.desc),
+                    MenuItem::new("Descending", Command::SortDesc).radio(2, sort.desc),
                     MenuItem::separator(),
-                    MenuItem::new("Refresh", "refresh"),
+                    MenuItem::new("Refresh", Command::Refresh),
                 ],
                 menus: vec![(
                     "Go".into(),
                     vec![
-                        MenuItem::new("Back", "back"),
-                        MenuItem::new("Forward", "forward"),
-                        MenuItem::new("Next tab", "tab.next"),
-                        MenuItem::new("Previous tab", "tab.prev"),
-                        MenuItem::new("Up", "up"),
-                        MenuItem::new("Home", "home"),
-                        MenuItem::new("Trash", "go.trash"),
-                        MenuItem::new("Location…", "location"),
-                        MenuItem::new("Connect to server…", "connect"),
-                        MenuItem::new("Unmount or eject", "eject"),
+                        MenuItem::new("Back", Command::Back),
+                        MenuItem::new("Forward", Command::Forward),
+                        MenuItem::new("Next tab", Command::TabNext),
+                        MenuItem::new("Previous tab", Command::TabPrev),
+                        MenuItem::new("Up", Command::Up),
+                        MenuItem::new("Home", Command::Home),
+                        MenuItem::new("Trash", Command::GoTrash),
+                        MenuItem::new("Location…", Command::Location),
+                        MenuItem::new("Connect to server…", Command::Connect),
+                        MenuItem::new("Unmount or eject", Command::Eject),
                         MenuItem::separator(),
-                        MenuItem::new("Add or remove bookmark", "bookmark"),
+                        MenuItem::new("Add or remove bookmark", Command::Bookmark),
                     ],
                 )],
                 ..MenuSpec::default()
@@ -694,31 +684,31 @@ impl Explorer {
         let tools = ui.add(
             bar,
             Toolbar::new(vec![
-                ToolItem::new("back", "Back")
+                ToolItem::new(Command::Back, "Back")
                     .icon("go-previous")
                     .tooltip("Back"),
-                ToolItem::new("forward", "Forward")
+                ToolItem::new(Command::Forward, "Forward")
                     .icon("go-next")
                     .tooltip("Forward"),
-                ToolItem::new("up", "Up")
+                ToolItem::new(Command::Up, "Up")
                     .icon("go-up")
                     .tooltip("Parent folder"),
-                ToolItem::new("home", "Home")
+                ToolItem::new(Command::Home, "Home")
                     .icon("go-home")
                     .tooltip("Home folder"),
                 ToolItem::separator(),
-                ToolItem::new("new_folder", "New folder")
+                ToolItem::new(Command::NewFolder, "New folder")
                     .icon("folder-new")
                     .tooltip("New folder"),
-                ToolItem::new("refresh", "Refresh")
+                ToolItem::new(Command::Refresh, "Refresh")
                     .icon("view-refresh")
                     .tooltip("Refresh"),
                 ToolItem::separator(),
-                ToolItem::new("view.list", "Details")
+                ToolItem::new(Command::ViewList, "Details")
                     .icon("view-list-symbolic")
                     .tooltip("Details view")
                     .toggle(view != View::Icons),
-                ToolItem::new("view.icons", "Icons")
+                ToolItem::new(Command::ViewIcons, "Icons")
                     .icon("view-grid-symbolic")
                     .tooltip("Icon view")
                     .toggle(view == View::Icons),
@@ -873,10 +863,10 @@ impl Explorer {
         let Loc::Dir(p) = &self.cur.loc else { return };
         let entry = Entry {
             path: String::new(),
-            view: self.cur.view.id().to_string(),
+            view: self.cur.view.name().to_string(),
             sort: self.cur.sort.column,
             desc: self.cur.sort.desc,
-            group: self.cur.sort.group.id().to_string(),
+            group: self.cur.sort.group.name().to_string(),
             columns: self.cur.shown.clone(),
         };
         let p = p.clone();
@@ -897,7 +887,7 @@ impl Explorer {
                 if e.group.is_empty() {
                     self.cfg.group()
                 } else {
-                    Group::parse(&e.group)
+                    Group::parse(&e.group).unwrap_or_default()
                 },
                 if e.columns.is_empty() {
                     self.cfg.columns()
@@ -1059,14 +1049,8 @@ impl Explorer {
             Goto::Loc(Loc::Dir(self.env.home.clone())),
             None,
         );
-        for (label, p) in places::user_dirs(&self.env.home, &self.env.config_home) {
-            add(
-                label.into(),
-                None,
-                place_icon(label),
-                Goto::Loc(Loc::Dir(p)),
-                None,
-            );
+        for p in rot_ui::user_places(&self.env.home) {
+            add(p.name, None, p.icon, Goto::Loc(Loc::Dir(p.path)), None);
         }
         add(
             "Trash".into(),
@@ -1188,13 +1172,13 @@ impl Explorer {
             .base_dir()
             .is_some_and(|p| p.parent().is_some() || self.cur_dir().is_none());
         ui.update(self.tools, |t| {
-            let a = t.set_enabled("back", can_back);
-            let b = t.set_enabled("forward", can_fwd);
-            let c = t.set_enabled("up", can_up);
+            let a = t.set_enabled(Command::Back.name(), can_back);
+            let b = t.set_enabled(Command::Forward.name(), can_fwd);
+            let c = t.set_enabled(Command::Up.name(), can_up);
             a | b | c
         });
         let hidden = self.cur.show_hidden;
-        ui.update(self.menu, |m| m.set_checked("hidden", hidden));
+        ui.update(self.menu, |m| m.set_checked(Command::Hidden.name(), hidden));
         let (at, title) = (self.tab, loc_title(&self.cur.loc));
         ui.update(self.tabs_bar, |t| t.set_title(at, title));
     }
@@ -1238,12 +1222,12 @@ impl Explorer {
         self.select_keys(ui, &keys);
         if !self.foreign {
             ui.update(self.tools, |t| {
-                let a = t.set_checked("view.list", view != View::Icons);
-                let b = t.set_checked("view.icons", view == View::Icons);
+                let a = t.set_checked(Command::ViewList.name(), view != View::Icons);
+                let b = t.set_checked(Command::ViewIcons.name(), view == View::Icons);
                 a | b
             });
             ui.update(self.menu, |m| {
-                m.set_checked(&format!("view.{}", view.id()), true)
+                m.set_checked(&format!("view.{}", view.name()), true)
             });
             ui.set_focus(Some(self.cur.view_id()));
         }
@@ -1342,7 +1326,7 @@ impl Explorer {
         self.cur.restore_keys.clear();
         self.cur.restore_scroll = 0.0;
         if !self.foreign {
-            ui.update(self.status, |s| s.clear_message());
+            self.clear_status(ui);
             ui.update(self.search, |s| s.set_value(""));
         }
         self.cur.rows.borrow_mut().set_filter("");
@@ -1634,68 +1618,90 @@ impl Explorer {
         f != Some(self.sidebar.id()) && f != Some(self.search.id()) && f != Some(self.loc_edit.id())
     }
 
-    fn command(&mut self, ui: &mut Ui, cmd: &str) {
+    fn command(&mut self, ui: &mut Ui, c: &str) {
+        if self.handle_standard(ui, c) {
+            return;
+        }
+        if let Some(cmd) = Command::parse(c) {
+            self.run(ui, cmd);
+        } else if let Some(i) = c.strip_prefix("loc.pick.").and_then(|n| n.parse().ok()) {
+            self.completion_picked(ui, i);
+        } else if let Some(g) = c.strip_prefix("group.") {
+            self.cur.sort.group = Group::parse(g).unwrap_or_default();
+            self.resort(ui);
+            self.remember();
+        } else if let Some(i) = c.strip_prefix("col.").and_then(|n| n.parse::<u8>().ok()) {
+            self.toggle_column(ui, i);
+        } else if let Some(i) = c
+            .strip_prefix("sort.")
+            .and_then(|n| n.parse::<usize>().ok())
+        {
+            let last = if self.in_trash() {
+                3
+            } else {
+                COLUMN_TITLES.len() - 1
+            };
+            self.cur.sort.column = i.min(last);
+            self.resort(ui);
+            self.remember();
+        } else if let Some(i) = c.strip_prefix("action.").and_then(|n| n.parse().ok()) {
+            self.run_action(ui, i);
+        } else if let Some(i) = c.strip_prefix("default.").and_then(|n| n.parse().ok()) {
+            self.set_default_app(ui, i);
+        } else if rot_ui::open_with_choice(c).is_some() {
+            self.open_with(ui, c);
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
         if matches!(
             cmd,
-            "copy"
-                | "cut"
-                | "trash"
-                | "delete"
-                | "rename"
-                | "undo"
-                | "redo"
-                | "duplicate"
-                | "link"
-                | "copy_path"
-                | "batch_rename"
-                | "extract"
-                | "compress"
-                | "permissions"
-                | "pane.copy"
-                | "pane.move"
+            Command::Copy
+                | Command::Cut
+                | Command::Trash
+                | Command::Delete
+                | Command::Rename
+                | Command::Undo
+                | Command::Redo
+                | Command::Duplicate
+                | Command::Link
+                | Command::CopyPath
+                | Command::BatchRename
+                | Command::Extract
+                | Command::Compress
+                | Command::Permissions
+                | Command::PaneCopy
+                | Command::PaneMove
         ) && !self.files_focused(ui)
         {
             return;
         }
         match cmd {
-            "quit" => self.request_quit(ui),
-            "close" => {
+            Command::Quit => self.request_quit(ui),
+            Command::Close => {
                 if self.tabs.len() > 1 {
                     self.close_tab(ui, self.tab);
                 } else {
                     self.request_quit(ui);
                 }
             }
-            "tab.new" => self.open_tab(ui),
-            "tab.restore" => self.restore_tab(ui),
-            "tab.next" => self.step_tab(ui, true),
-            "tab.prev" => self.step_tab(ui, false),
-            "pane.toggle" => self.toggle_split(ui),
-            "pane.switch" => self.switch_pane(ui),
-            "pane.copy" => self.send_to_other_pane(ui, false),
-            "pane.move" => self.send_to_other_pane(ui, true),
-            c if let Some(i) = c.strip_prefix("loc.pick.").and_then(|n| n.parse().ok()) => {
-                self.completion_picked(ui, i)
-            }
-            "drop.copy" => self.drop_chosen(ui, false),
-            "drop.move" => self.drop_chosen(ui, true),
-            c if c.starts_with("group.") => {
-                self.cur.sort.group = Group::parse(&c[6..]);
-                self.resort(ui);
-                self.remember();
-            }
-            c if c.starts_with("col.") => {
-                if let Ok(i) = c[4..].parse::<u8>() {
-                    self.toggle_column(ui, i);
-                }
-            }
-            "back" => {
+            Command::TabNew => self.open_tab(ui),
+            Command::TabRestore => self.restore_tab(ui),
+            Command::TabNext => self.step_tab(ui, true),
+            Command::TabPrev => self.step_tab(ui, false),
+            Command::PaneToggle => self.toggle_split(ui),
+            Command::PaneSwitch => self.switch_pane(ui),
+            Command::PaneCopy => self.send_to_other_pane(ui, false),
+            Command::PaneMove => self.send_to_other_pane(ui, true),
+            Command::DropCopy => self.drop_chosen(ui, false),
+            Command::DropMove => self.drop_chosen(ui, true),
+            Command::Back => {
                 if self.cur.hpos > 0 {
                     self.go_history(ui, self.cur.hpos - 1);
                 }
             }
-            "forward" => self.go_history(ui, self.cur.hpos + 1),
-            "up" => {
+            Command::Forward => self.go_history(ui, self.cur.hpos + 1),
+            Command::Up => {
                 if matches!(self.cur.loc, Loc::Search(_)) {
                     if let Some(root) = self.base_dir().map(Path::to_path_buf) {
                         self.go(ui, Loc::Dir(root), true);
@@ -1707,122 +1713,97 @@ impl Explorer {
                     self.cur.select_after.extend(from);
                 }
             }
-            "home" => self.go(ui, Loc::Dir(self.env.home.clone()), true),
-            "go.trash" => self.go(ui, Loc::Trash, true),
-            "location" => self.edit_location(ui),
-            "zoom_in" => self.set_zoom(ui, self.zoom.saturating_add(1)),
-            "zoom_out" => self.set_zoom(ui, self.zoom.saturating_sub(1)),
-            "zoom_reset" => self.set_zoom(ui, ZOOM_DEFAULT),
-            "toolbar" => self.toolbar_view.toggle(ui, self.tools, self.menu),
-            "find" => ui.set_focus(Some(self.search.id())),
-            "hidden" => self.set_hidden(ui, !self.cur.show_hidden),
-            "folders_first" => {
+            Command::Home => self.go(ui, Loc::Dir(self.env.home.clone()), true),
+            Command::GoTrash => self.go(ui, Loc::Trash, true),
+            Command::Location => self.edit_location(ui),
+            Command::ZoomIn => self.set_zoom(ui, self.zoom.saturating_add(1)),
+            Command::ZoomOut => self.set_zoom(ui, self.zoom.saturating_sub(1)),
+            Command::ZoomReset => self.set_zoom(ui, ZOOM_DEFAULT),
+            Command::Toolbar => self.toolbar_view.toggle(ui, self.tools, self.menu),
+            Command::Find => ui.set_focus(Some(self.search.id())),
+            Command::Hidden => self.set_hidden(ui, !self.cur.show_hidden),
+            Command::FoldersFirst => {
                 self.cur.sort.folders_first = !self.cur.sort.folders_first;
                 self.resort(ui);
             }
-            "view.list" => {
+            Command::ViewList => {
                 self.set_view(ui, View::List);
                 self.remember();
             }
-            "view.icons" => {
+            Command::ViewIcons => {
                 self.set_view(ui, View::Icons);
                 self.remember();
             }
-            "view.compact" => {
+            Command::ViewCompact => {
                 self.set_view(ui, View::Compact);
                 self.remember();
             }
-            "refresh" => {
+            Command::Refresh => {
                 self.rebuild_places(ui);
                 self.refresh_devices(ui);
                 self.reload(ui);
             }
-            "undo" => self.undo_last(ui, Mode::Undoing),
-            "redo" => self.undo_last(ui, Mode::Redoing),
-            "new_file" => self.new_file(ui),
-            "new_window" => self.new_window(ui, None),
-            "new_window.item" => {
+            Command::Undo => self.undo_last(ui, Mode::Undoing),
+            Command::Redo => self.undo_last(ui, Mode::Redoing),
+            Command::NewFile => self.new_file(ui),
+            Command::NewWindow => self.new_window(ui, None),
+            Command::NewWindowItem => {
                 let t = self.ctx_target.clone();
                 self.new_window(ui, t);
             }
-            "duplicate" => self.duplicate(ui),
-            "link" => self.make_link(ui),
-            "copy_path" => self.copy_path(ui),
-            "select_pattern" => self.select_pattern(ui),
-            "select_invert" => self.select_invert(ui),
-            "batch_rename" => self.batch_rename(ui),
-            "extract" => self.extract(ui),
-            "compress" => self.compress(ui),
-            "permissions" => self.permissions(ui),
-            "search" => self.search(ui),
-            "eject" => self.eject(ui),
-            "connect" => self.connect_dialog(ui),
-            "open_parent" => self.open_parent(ui),
-            "select_all" => {
+            Command::Duplicate => self.duplicate(ui),
+            Command::Link => self.make_link(ui),
+            Command::CopyPath => self.copy_path(ui),
+            Command::SelectPattern => self.select_pattern(ui),
+            Command::SelectInvert => self.select_invert(ui),
+            Command::BatchRename => self.batch_rename(ui),
+            Command::Extract => self.extract(ui),
+            Command::Compress => self.compress(ui),
+            Command::Permissions => self.permissions(ui),
+            Command::Search => self.search(ui),
+            Command::Eject => self.eject(ui),
+            Command::Connect => self.connect_dialog(ui),
+            Command::OpenParent => self.open_parent(ui),
+            Command::SelectAll => {
                 let keys = self.cur.rows.borrow().keys();
                 self.select_keys(ui, &keys);
                 self.update_status(ui);
             }
-            "copy" => self.clip_selection(ui, ClipOp::Copy),
-            "cut" => self.clip_selection(ui, ClipOp::Cut),
-            "paste" => {
+            Command::Copy => self.clip_selection(ui, ClipOp::Copy),
+            Command::Cut => self.clip_selection(ui, ClipOp::Cut),
+            Command::Paste => {
                 self.paste_into = None;
                 self.start_paste(ui);
             }
-            "paste.into" => {
+            Command::PasteInto => {
                 self.paste_into = self.ctx_target.clone();
                 self.start_paste(ui);
             }
-            "new_folder" => self.new_folder(ui),
-            "rename" => {
+            Command::NewFolder => self.new_folder(ui),
+            Command::Rename => {
                 if self.selected_keys(ui).len() > 1 {
                     self.batch_rename(ui);
                 } else {
                     self.rename(ui);
                 }
             }
-            "trash" => self.trash_selection(ui),
-            "delete" => self.delete_selection(ui),
-            "restore" => self.restore_selection(ui),
-            "empty_trash" => self.ask_empty_trash(ui),
-            "open" => self.open_selection(ui),
-            "terminal" => self.open_terminal(ui, None),
-            "terminal.item" => {
+            Command::Trash => self.trash_selection(ui),
+            Command::Delete => self.delete_selection(ui),
+            Command::Restore => self.restore_selection(ui),
+            Command::EmptyTrash => self.ask_empty_trash(ui),
+            Command::Open => self.open_selection(ui),
+            Command::Terminal => self.open_terminal(ui, None),
+            Command::TerminalItem => {
                 let t = self.ctx_target.clone();
                 self.open_terminal(ui, t);
             }
-            "properties" => self.properties(ui),
-            "bookmark" => self.toggle_bookmark(ui),
-            c if self.handle_standard(ui, c) => {}
-            "sort.asc" | "sort.desc" => {
-                self.cur.sort.desc = cmd == "sort.desc";
+            Command::Properties => self.properties(ui),
+            Command::Bookmark => self.toggle_bookmark(ui),
+            Command::SortAsc | Command::SortDesc => {
+                self.cur.sort.desc = cmd == Command::SortDesc;
                 self.resort(ui);
                 self.remember();
             }
-            c if c.starts_with("sort.") => {
-                if let Ok(i) = c[5..].parse::<usize>() {
-                    let last = if self.in_trash() {
-                        3
-                    } else {
-                        COLUMN_TITLES.len() - 1
-                    };
-                    self.cur.sort.column = i.min(last);
-                    self.resort(ui);
-                    self.remember();
-                }
-            }
-            c if c.starts_with("action.") => {
-                if let Ok(i) = c[7..].parse::<usize>() {
-                    self.run_action(ui, i);
-                }
-            }
-            c if c.starts_with("default.") => {
-                if let Ok(i) = c[8..].parse::<usize>() {
-                    self.set_default_app(ui, i);
-                }
-            }
-            c if rot_ui::open_with_choice(c).is_some() => self.open_with(ui, c),
-            _ => {}
         }
     }
 
@@ -1832,7 +1813,7 @@ impl Explorer {
             r.show_hidden = on;
             r.reindex();
         });
-        ui.update(self.menu, |m| m.set_checked("hidden", on));
+        ui.update(self.menu, |m| m.set_checked(Command::Hidden.name(), on));
         self.update_status(ui);
     }
 
@@ -1849,8 +1830,8 @@ impl Explorer {
             ui.update(self.menu, |m| {
                 let a = m.set_checked(&format!("sort.{}", sort.column), true);
                 let b = m.set_checked(if sort.desc { "sort.desc" } else { "sort.asc" }, true);
-                let c = m.set_checked("folders_first", sort.folders_first);
-                let d = m.set_checked(&format!("group.{}", sort.group.id()), true);
+                let c = m.set_checked(Command::FoldersFirst.name(), sort.folders_first);
+                let d = m.set_checked(&format!("group.{}", sort.group.name()), true);
                 a | b | c | d
             });
         }
@@ -2103,7 +2084,7 @@ impl Explorer {
 
     fn ask_empty_trash(&mut self, ui: &mut Ui) {
         if !self.in_trash() {
-            self.command(ui, "go.trash");
+            self.run(ui, Command::GoTrash);
             return;
         }
         let n = self.cur.rows.borrow().all.len();
@@ -2365,49 +2346,49 @@ impl Explorer {
         let mut v: Vec<MenuItem> = Vec::new();
         if key.is_none() || sel.is_empty() {
             if trash {
-                v.push(MenuItem::new("&Empty trash…", "empty_trash"));
+                v.push(MenuItem::new("&Empty trash…", Command::EmptyTrash));
                 v.push(MenuItem::separator());
             } else if searching {
-                v.push(MenuItem::new("&Search subfolders again…", "search"));
+                v.push(MenuItem::new("&Search subfolders again…", Command::Search));
                 v.push(MenuItem::separator());
-                v.push(MenuItem::new("Select &all", "select_all"));
+                v.push(MenuItem::new("Select &all", Command::SelectAll));
             } else {
-                v.push(MenuItem::new("New &folder", "new_folder"));
-                v.push(MenuItem::new("New fi&le", "new_file"));
-                v.push(MenuItem::new("&Paste", "paste"));
-                v.push(MenuItem::new("&Undo", "undo"));
+                v.push(MenuItem::new("New &folder", Command::NewFolder));
+                v.push(MenuItem::new("New fi&le", Command::NewFile));
+                v.push(MenuItem::new("&Paste", Command::Paste));
+                v.push(MenuItem::new("&Undo", Command::Undo));
                 v.push(MenuItem::separator());
-                v.push(MenuItem::new("Open &terminal here", "terminal"));
-                v.push(MenuItem::new("&Search subfolders…", "search"));
+                v.push(MenuItem::new("Open &terminal here", Command::Terminal));
+                v.push(MenuItem::new("&Search subfolders…", Command::Search));
                 let extra = self.action_items(ActionTarget::Empty, &[]);
                 if !extra.is_empty() {
                     v.push(MenuItem::separator());
                     v.extend(extra);
                 }
                 v.push(MenuItem::separator());
-                v.push(MenuItem::new("Select &all", "select_all"));
-                v.push(MenuItem::new("Select by &Pattern…", "select_pattern"));
-                v.push(MenuItem::new("&Invert selection", "select_invert"));
+                v.push(MenuItem::new("Select &all", Command::SelectAll));
+                v.push(MenuItem::new("Select by &Pattern…", Command::SelectPattern));
+                v.push(MenuItem::new("&Invert selection", Command::SelectInvert));
             }
-            v.push(MenuItem::new("&Refresh", "refresh"));
+            v.push(MenuItem::new("&Refresh", Command::Refresh));
             if !trash && !searching {
                 v.push(MenuItem::separator());
-                v.push(MenuItem::new("P&roperties", "properties"));
+                v.push(MenuItem::new("P&roperties", Command::Properties));
             }
             return Menu::new(v);
         }
         if trash {
-            v.push(MenuItem::new("&Restore", "restore"));
-            v.push(MenuItem::new("&Delete permanently…", "delete"));
+            v.push(MenuItem::new("&Restore", Command::Restore));
+            v.push(MenuItem::new("&Delete permanently…", Command::Delete));
             v.push(MenuItem::separator());
-            v.push(MenuItem::new("P&roperties", "properties"));
+            v.push(MenuItem::new("P&roperties", Command::Properties));
             return Menu::new(v);
         }
         let single = match sel.as_slice() {
             [one] => Some(one.clone()),
             _ => None,
         };
-        v.push(MenuItem::new("&Open", "open"));
+        v.push(MenuItem::new("&Open", Command::Open));
         if let Some(it) = &single
             && !it.is_dir
         {
@@ -2431,11 +2412,14 @@ impl Explorer {
             && it.is_dir
         {
             self.ctx_target = Some(it.path.clone());
-            v.push(MenuItem::new("Open in new &window", "new_window.item"));
-            v.push(MenuItem::new("Open &terminal here", "terminal.item"));
+            v.push(MenuItem::new("Open in new &window", Command::NewWindowItem));
+            v.push(MenuItem::new("Open &terminal here", Command::TerminalItem));
         }
         if searching && single.is_some() {
-            v.push(MenuItem::new("Open containing &folder", "open_parent"));
+            v.push(MenuItem::new(
+                "Open containing &folder",
+                Command::OpenParent,
+            ));
         }
         let extra = self.action_items(ActionTarget::Selection, &sel);
         if !extra.is_empty() {
@@ -2443,32 +2427,32 @@ impl Explorer {
             v.extend(extra);
         }
         v.push(MenuItem::separator());
-        v.push(MenuItem::new("Cu&t", "cut"));
-        v.push(MenuItem::new("&Copy", "copy"));
+        v.push(MenuItem::new("Cu&t", Command::Cut));
+        v.push(MenuItem::new("&Copy", Command::Copy));
         if single.as_ref().is_some_and(|i| i.is_dir) {
-            v.push(MenuItem::new("&Paste into folder", "paste.into"));
+            v.push(MenuItem::new("&Paste into folder", Command::PasteInto));
         }
-        v.push(MenuItem::new("Copy pat&h", "copy_path"));
+        v.push(MenuItem::new("Copy pat&h", Command::CopyPath));
         v.push(MenuItem::separator());
         if single.is_some() {
-            v.push(MenuItem::new("&Rename…", "rename"));
+            v.push(MenuItem::new("&Rename…", Command::Rename));
         } else {
-            v.push(MenuItem::new("&Rename several…", "batch_rename"));
+            v.push(MenuItem::new("&Rename several…", Command::BatchRename));
         }
-        v.push(MenuItem::new("D&uplicate", "duplicate"));
-        v.push(MenuItem::new("Make &link", "link"));
-        v.push(MenuItem::new("Move to &Trash", "trash"));
-        v.push(MenuItem::new("&Delete permanently…", "delete"));
+        v.push(MenuItem::new("D&uplicate", Command::Duplicate));
+        v.push(MenuItem::new("Make &link", Command::Link));
+        v.push(MenuItem::new("Move to &Trash", Command::Trash));
+        v.push(MenuItem::new("&Delete permanently…", Command::Delete));
         v.push(MenuItem::separator());
         if sel
             .iter()
             .all(|i| !i.is_dir && archive::is_archive(&i.name))
         {
-            v.push(MenuItem::new("E&xtract Here", "extract"));
+            v.push(MenuItem::new("E&xtract Here", Command::Extract));
         }
-        v.push(MenuItem::new("Co&mpress", "compress"));
-        v.push(MenuItem::new("Permissi&ons…", "permissions"));
-        v.push(MenuItem::new("P&roperties", "properties"));
+        v.push(MenuItem::new("Co&mpress", Command::Compress));
+        v.push(MenuItem::new("Permissi&ons…", Command::Permissions));
+        v.push(MenuItem::new("P&roperties", Command::Properties));
         Menu::new(v)
     }
 
@@ -3702,7 +3686,7 @@ impl App for Explorer {
             Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
             Event::RowActivated(w, key) if self.is_view(w) => self.activated(ui, key),
             Event::RowSelected(w, _) if self.is_view(w) => {
-                ui.update(self.status, |s| s.clear_message());
+                self.clear_status(ui);
                 self.update_status(ui);
                 self.sync_open_with(ui);
             }
@@ -3781,6 +3765,10 @@ impl StatusReport for Explorer {
 }
 
 impl rot_ui::standard::Configured for Explorer {
+    fn commands(&self) -> Option<rot_ui::standard::Commands> {
+        Some(rot_ui::standard::Commands::of::<Command>())
+    }
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,
