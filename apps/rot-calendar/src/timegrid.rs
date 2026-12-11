@@ -418,7 +418,7 @@ impl CanvasDelegate for TimeGrid {
             let x0 = gutter + cw * i as f32;
             let col = Bounds::new(x0, 0.0, x0 + cw, total_h);
             if *d == self.selected {
-                cx.painter.fill(to_px(col), alpha(colors.selection, 40));
+                cx.painter.fill(to_px(col), cx.theme.tokens.selection_soft);
             }
             let mut v = to_px(Bounds::new(x0, 0.0, x0, total_h));
             v.x1 = v.x0 + line;

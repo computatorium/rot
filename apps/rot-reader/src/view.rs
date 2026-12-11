@@ -1017,6 +1017,11 @@ impl CanvasDelegate for View {
         self.scale = cx.scale;
         self.view = (cx.bounds.w(), cx.bounds.h());
         let colors = cx.theme.tokens.colors.clone();
+        let (current_hit, selected) = if cx.focused && cx.window_focused {
+            (colors.selection, colors.selection)
+        } else {
+            (cx.theme.tokens.selection_quiet, cx.theme.tokens.selection_quiet)
+        };
         let back = if self.presenting {
             Rgba::BLACK
         } else {
@@ -1089,7 +1094,7 @@ impl CanvasDelegate for View {
                     for (i, r) in hs.iter().enumerate() {
                         let current = self.hit_focus == Some((slot.page, i));
                         let (c, a) = if current {
-                            (colors.accent, CURRENT_ALPHA)
+                            (current_hit, CURRENT_ALPHA)
                         } else {
                             (colors.warning, HIT_ALPHA)
                         };
@@ -1100,7 +1105,7 @@ impl CanvasDelegate for View {
                     overlays.push((
                         slot.page,
                         dest,
-                        colors.selection.with_alpha(SELECT_ALPHA),
+                        selected.with_alpha(SELECT_ALPHA),
                         r,
                     ));
                 }
