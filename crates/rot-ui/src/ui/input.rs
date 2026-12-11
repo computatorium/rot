@@ -334,6 +334,11 @@ impl Ui {
         }
     }
 
+    pub(super) fn release_hover(&mut self, to: Option<WidgetId>) {
+        let old = std::mem::replace(&mut self.hover, to);
+        self.move_hover(old, to);
+    }
+
     fn move_hover(&mut self, old: Option<WidgetId>, new: Option<WidgetId>) {
         let mut cur = old;
         while let Some(id) = cur {

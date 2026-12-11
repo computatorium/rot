@@ -211,6 +211,9 @@ impl Ui {
             return false;
         };
         let (parent, px) = (n.parent, n.px);
+        if self.hover.is_some_and(|h| self.is_within(h, id)) {
+            self.release_hover(parent);
+        }
 
         let heir = self.focus.and_then(|f| {
             let mut sub = vec![id];
@@ -250,10 +253,8 @@ impl Ui {
                 stack.extend(n.children);
                 self.free.push(i.index);
             }
-            for r in [&mut self.focus, &mut self.hover] {
-                if *r == Some(i) {
-                    *r = None;
-                }
+            if self.focus == Some(i) {
+                self.focus = None;
             }
             if self.capture.is_some_and(|(c, _)| c == i) {
                 self.capture = None;

@@ -386,6 +386,24 @@ impl Shell {
         }
     }
 
+    fn close_toasts(&mut self, keep_critical: bool) {
+        let now = self.now_ms();
+        let gone = self.model.queue.close_all(keep_critical, now);
+        if gone.is_empty() {
+            return;
+        }
+        for id in &gone {
+            if let Some(c) = &self.dbus {
+                notifyd::closed(c, *id, REASON_DISMISSED);
+            }
+        }
+        if self.hover.is_some_and(|h| gone.contains(&h)) {
+            self.hover = None;
+        }
+        self.notes_dirty = true;
+        self.arm_expiry();
+    }
+
     fn on_expiry(&mut self) {
         let now = self.now_ms();
         let expired = self.model.queue.expire(now);
@@ -863,6 +881,9 @@ impl Shell {
             Command::Dnd => {
                 let on = self.dnd.load(Ordering::SeqCst);
                 self.model.queue.set_dnd(on);
+                if on {
+                    self.close_toasts(true);
+                }
                 self.bars_dirty = true;
                 self.history_dirty = true;
             }
@@ -928,6 +949,7 @@ impl Shell {
     }
 
     fn clear_history(&mut self) {
+        self.close_toasts(false);
         if self.model.queue.clear_history() {
             self.history_dirty = true;
             self.bars_dirty = true;
@@ -1172,6 +1194,7 @@ impl Shell {
         if open {
             return;
         }
+        self.close_toasts(true);
         let mut ui = Ui::new(&self.tokens);
         let cfg = &self.model.cfg;
         let ids = overlay::build_history(&mut ui, &self.model.queue, &cfg.notifications);
