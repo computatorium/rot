@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.rot.capture
+Exec=/usr/bin/rot-capture portal
+SystemdService=rot-capture-portal.service

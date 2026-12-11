@@ -255,14 +255,17 @@ pub fn pick_colour() -> Result<Option<[u8; 4]>> {
 }
 
 pub fn pick(json: bool) -> Result<()> {
-    let [r, g, b, _] = pick_colour()?.context("nothing was picked")?;
-    let c = Colour {
+    let c = pick_colour()?.map(|[r, g, b, _]| Colour {
         hex: rot_ui::Rgba::rgb(r, g, b).hex(),
         r,
         g,
         b,
-    };
-    rot_core::cli::emit(json, &c, |c| println!("{}", c.hex))
+    });
+    rot_core::cli::emit(json, &c, |c| {
+        if let Some(c) = c {
+            println!("{}", c.hex);
+        }
+    })
 }
 
 pub fn default_path(dir: PathBuf, pattern: &str, ext: &str) -> Result<PathBuf> {

@@ -530,7 +530,7 @@ impl ColorApp {
             return;
         }
         if !pick::available() {
-            self.problem(ui, "Install grim and slurp to pick colors from the screen.");
+            self.problem(ui, "Install rot-capture to pick colors from the screen.");
             return;
         }
         let Some(w) = &self.waker else { return };

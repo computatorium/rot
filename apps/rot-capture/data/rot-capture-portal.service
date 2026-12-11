@@ -1,0 +1,13 @@
+[Unit]
+Description=Rot screenshot portal
+PartOf=rot-session.target
+After=rot-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.rot.capture
+ExecStart=/usr/bin/rot-capture portal
+Slice=session.slice
+Restart=on-failure
+RestartSec=1s
+TimeoutStopSec=10s

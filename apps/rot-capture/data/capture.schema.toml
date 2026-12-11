@@ -263,6 +263,7 @@ help = "The level of the microphone in the recording."
 name = "accept"
 chord = "Enter"
 scope = "global"
+label = "Capture the choice"
 label = "Take the selection, or the whole screen when nothing is selected"
 
 [[command]]
@@ -270,17 +271,20 @@ name = "cancel"
 chord = "Escape"
 scope = "global"
 label = "Cancel"
+label = "Cancel"
 
 [[command]]
 name = "toggle_mode"
 chord = "Space"
 scope = "global"
+label = "Switch between area and window"
 label = "Switch between window and area"
 
 [[command]]
 name = "copy_only"
 chord = "Ctrl+C"
 scope = "global"
+label = "Copy without saving"
 label = "Copy the selection without saving"
 
 [[command]]
@@ -288,51 +292,60 @@ name = "toggle_loupe"
 chord = "Z"
 scope = "global"
 label = "Show or hide the magnifier"
+label = "Show or hide the magnifier"
 
 [[command]]
 name = "move_left"
 chord = "Left"
 scope = "global"
+label = "Move left one pixel"
 label = "Move the selection left"
 
 [[command]]
 name = "move_right"
 chord = "Right"
 scope = "global"
+label = "Move right one pixel"
 label = "Move the selection right"
 
 [[command]]
 name = "move_up"
 chord = "Up"
 scope = "global"
+label = "Move up one pixel"
 label = "Move the selection up"
 
 [[command]]
 name = "move_down"
 chord = "Down"
 scope = "global"
+label = "Move down one pixel"
 label = "Move the selection down"
 
 [[command]]
 name = "narrow"
 chord = "Shift+Left"
 scope = "global"
+label = "Make the area narrower"
 label = "Make the selection narrower"
 
 [[command]]
 name = "widen"
 chord = "Shift+Right"
 scope = "global"
+label = "Make the area wider"
 label = "Make the selection wider"
 
 [[command]]
 name = "shorten"
 chord = "Shift+Up"
 scope = "global"
+label = "Make the area shorter"
 label = "Make the selection shorter"
 
 [[command]]
 name = "lengthen"
 chord = "Shift+Down"
 scope = "global"
+label = "Make the area taller"
 label = "Make the selection taller"
