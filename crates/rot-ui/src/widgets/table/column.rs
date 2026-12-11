@@ -148,12 +148,12 @@ impl<M: TableModel> Table<M> {
         let pad = 2.0 * look.pad_x + m.mark;
         for i in 0..self.columns.len() {
             let Some(c) = self.columns.get(i) else { break };
-            let min_w = c.min_chars.map_or(m.column_min_w, |n| n * adv);
+            let min_w = c.min_chars.map_or(m.column_min_w, |n| n * adv + pad);
             let sized = c.user_sized;
             let auto = !sized && c.spec == Some(ColumnWidth::Auto);
             let w = match (sized, c.spec) {
                 (true, _) | (_, Some(ColumnWidth::Fr(_))) => c.width,
-                (false, Some(ColumnWidth::Chars(n))) => n * adv,
+                (false, Some(ColumnWidth::Chars(n))) => n * adv + pad,
                 (false, Some(ColumnWidth::Auto)) => c.width,
                 (false, None) => m.column_w,
             };
