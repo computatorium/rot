@@ -202,13 +202,20 @@ fn put_filesystem(rows: &mut Vec<Filesystem>, used: &mut usize, mount: &Path, fs
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct Gpu {
+    pub name: String,
+    pub busy: Option<f32>,
+    pub vram: Option<(u64, u64)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Resources {
     pub summary: Summary,
     pub cores: Vec<f32>,
     pub nets: Vec<(String, f64, f64)>,
     pub disks: Vec<(String, f64, f64)>,
 
-    pub gpus: Vec<(String, f32)>,
+    pub gpus: Vec<Gpu>,
 
     pub temps: Vec<(String, f32)>,
 
@@ -430,42 +437,48 @@ impl ResSampler {
         out.truncate(used);
     }
 
-    fn gpus(&mut self, out: &mut Vec<(String, f32)>) {
-        let mut used = 0;
+    fn gpus(&mut self, out: &mut Vec<Gpu>) {
+        out.clear();
         let sc = &mut self.scan;
         let drm = &self.drm_root;
-        if sc.names.scan(drm).is_ok() {
-            sc.names.sort();
-            for name in sc.names.iter() {
-                let Some(digits) = name.strip_prefix(b"card") else {
-                    continue;
-                };
-                if !digits.iter().all(u8::is_ascii_digit) {
-                    continue;
-                }
-                let Ok(card) = std::str::from_utf8(name) else {
-                    continue;
-                };
-                set_path(&mut sc.path, drm, &[card, "device", "gpu_busy_percent"]);
-                if !read(&sc.path, &mut self.buf) {
-                    continue;
-                }
-                let Ok(p) = self.buf.trim().parse::<f32>() else {
-                    continue;
-                };
-                set_path(&mut sc.path, drm, &[card, "device", "driver"]);
-                let driver = rot_sys::fsutil::link_name_into(&sc.path, &mut sc.driver)
-                    .ok()
-                    .and_then(|()| std::str::from_utf8(&sc.driver).ok())
-                    .unwrap_or("");
-                put_pair(out, &mut used, format_args!("{card} {driver}"), p);
-                if let Some(row) = out.get_mut(used - 1) {
-                    let t = row.0.trim_end().len();
-                    row.0.truncate(t);
-                }
-            }
+        if sc.names.scan(drm).is_err() {
+            return;
         }
-        out.truncate(used);
+        sc.names.sort();
+        for name in sc.names.iter() {
+            let Some(digits) = name.strip_prefix(b"card") else {
+                continue;
+            };
+            if !digits.iter().all(u8::is_ascii_digit) {
+                continue;
+            }
+            let Ok(card) = std::str::from_utf8(name) else {
+                continue;
+            };
+            let mut number = |file: &str| {
+                set_path(&mut sc.path, drm, &[card, "device", file]);
+                read(&sc.path, &mut self.buf)
+                    .then(|| self.buf.trim().parse::<u64>().ok())
+                    .flatten()
+            };
+            let busy = number("gpu_busy_percent").map(|b| b as f32);
+            let vram = number("mem_info_vram_used")
+                .zip(number("mem_info_vram_total"))
+                .filter(|(_, total)| *total > 0);
+            if busy.is_none() && vram.is_none() {
+                continue;
+            }
+            set_path(&mut sc.path, drm, &[card, "device", "driver"]);
+            let driver = rot_sys::fsutil::link_name_into(&sc.path, &mut sc.driver)
+                .ok()
+                .and_then(|()| std::str::from_utf8(&sc.driver).ok())
+                .unwrap_or("");
+            out.push(Gpu {
+                name: format!("{card} {driver}").trim_end().to_string(),
+                busy,
+                vram,
+            });
+        }
     }
 
     fn temps(&mut self, out: &mut Vec<(String, f32)>) {
@@ -661,13 +674,27 @@ pub fn resource_rows(r: &Resources, peaks: &mut HashMap<String, f64>) -> Vec<RRo
     }
     if !r.gpus.is_empty() {
         v.push(head("GPU"));
-        for (n, busy) in &r.gpus {
-            v.push(line(
-                format!("gpu:{n}"),
-                n,
-                Some(busy / 100.0),
-                format!("{busy:.0} % busy"),
-            ));
+        for g in &r.gpus {
+            if let Some(busy) = g.busy {
+                v.push(line(
+                    format!("gpu:{}", g.name),
+                    &g.name,
+                    Some(busy / 100.0),
+                    format!("{busy:.0} % busy"),
+                ));
+            }
+            if let Some((used, total)) = g.vram {
+                v.push(line(
+                    format!("vram:{}", g.name),
+                    &format!("{} memory", g.name),
+                    Some(used as f32 / total as f32),
+                    format!(
+                        "{} of {}",
+                        rot_core::fmt::bytes(used),
+                        rot_core::fmt::bytes(total)
+                    ),
+                ));
+            }
         }
     }
     if !r.temps.is_empty() {
