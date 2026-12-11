@@ -266,6 +266,13 @@ const SYSTEM_DB: &str = "/var/lib/pacman";
 
 pub const CONFIG: &str = "/etc/pacman.conf";
 
+#[derive(Clone, Copy)]
+enum Local {
+    System,
+
+    Empty,
+}
+
 struct ScratchDb {
     dir: std::path::PathBuf,
     config: Option<std::path::PathBuf>,
@@ -284,7 +291,7 @@ impl ScratchDb {
         a
     }
 
-    fn synced(config: Option<&str>) -> Result<ScratchDb> {
+    fn synced(config: Option<&str>, local: Local) -> Result<ScratchDb> {
         use std::os::unix::fs::DirBuilderExt;
         use std::sync::atomic::{AtomicU32, Ordering};
         static N: AtomicU32 = AtomicU32::new(0);
@@ -303,7 +310,7 @@ impl ScratchDb {
             rot_sys::fsutil::atomic_write(&path, text.as_bytes(), 0o644)?;
             db.config = Some(path);
         }
-        db.refresh()?;
+        db.refresh(local)?;
         Ok(db)
     }
 
@@ -317,18 +324,26 @@ impl ScratchDb {
         for e in entries.flatten() {
             if e.path().extension().is_some_and(|x| x == "db") {
                 let to = sync.join(e.file_name());
-                std::fs::copy(e.path(), &to)
-                    .with_context(|| format!("copying {} to {}", e.path().display(), to.display()))?;
+                std::fs::copy(e.path(), &to).with_context(|| {
+                    format!("copying {} to {}", e.path().display(), to.display())
+                })?;
             }
         }
         Ok(())
     }
 
-    fn refresh(&self) -> Result<()> {
-        let local = std::path::Path::new(SYSTEM_DB).join("local");
+    fn refresh(&self, local: Local) -> Result<()> {
         let link = self.dir.join("local");
-        std::os::unix::fs::symlink(&local, &link)
-            .with_context(|| format!("linking {} to {}", link.display(), local.display()))?;
+        match local {
+            Local::System => {
+                let system = std::path::Path::new(SYSTEM_DB).join("local");
+                std::os::unix::fs::symlink(&system, &link).with_context(|| {
+                    format!("linking {} to {}", link.display(), system.display())
+                })?;
+            }
+            Local::Empty => std::fs::create_dir(&link)
+                .with_context(|| format!("creating {}", link.display()))?,
+        }
         let sync = self.dir.join("sync");
         std::fs::create_dir(&sync).with_context(|| format!("creating {}", sync.display()))?;
         self.seed(&sync)?;
@@ -366,7 +381,7 @@ impl SyncDb {
     }
 
     pub fn refreshed(config: &str) -> Result<SyncDb> {
-        SyncDb::load(Some(ScratchDb::synced(Some(config))?))
+        SyncDb::load(Some(ScratchDb::synced(Some(config), Local::Empty)?))
     }
 
     fn pacman(&self, args: &[&str]) -> Result<rot_sys::process::Finished> {
@@ -402,12 +417,69 @@ impl SyncDb {
                     .is_ok_and(|f| f.success()))
     }
 
+    pub fn install_size(&self, packages: &BTreeSet<String>) -> Result<InstallSize> {
+        let mut args = vec!["-Sp", "--noconfirm", "--print-format", "%r/%n %s", "--"];
+        args.extend(packages.iter().map(String::as_str));
+        let f = self.pacman(&args)?;
+        if !f.success() {
+            bail!(f.describe_failure("pacman -Sp"));
+        }
+        let mut download = 0u64;
+        let mut targets = Vec::new();
+        for line in f.stdout_str().lines() {
+            let mut it = line.split_whitespace();
+            if let (Some(t), Some(size)) =
+                (it.next(), it.next().and_then(|n| n.parse::<u64>().ok()))
+            {
+                download = download.saturating_add(size);
+                targets.push(t.to_string());
+            }
+        }
+        let mut args = vec!["-Si", "--"];
+        args.extend(targets.iter().map(String::as_str));
+        let f = self.pacman(&args)?;
+        if !f.success() {
+            bail!(f.describe_failure("pacman -Si"));
+        }
+        let installed = f
+            .stdout_str()
+            .lines()
+            .filter_map(|l| l.split_once(':'))
+            .filter(|(k, _)| k.trim() == "Installed Size")
+            .filter_map(|(_, v)| parse_size(v))
+            .fold(0u64, u64::saturating_add);
+        Ok(InstallSize {
+            download,
+            installed,
+        })
+    }
+
     pub fn keyrings(&self, installed: &BTreeSet<String>) -> Vec<String> {
         keyrings_in(installed)
             .into_iter()
             .filter(|k| self.names.contains(k))
             .collect()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InstallSize {
+    pub download: u64,
+    pub installed: u64,
+}
+
+fn parse_size(text: &str) -> Option<u64> {
+    let mut it = text.split_whitespace();
+    let n: f64 = it.next()?.parse().ok()?;
+    let unit: f64 = match it.next()? {
+        "B" => 1.0,
+        "KiB" => 1024.0,
+        "MiB" => 1024.0 * 1024.0,
+        "GiB" => 1024.0 * 1024.0 * 1024.0,
+        "TiB" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((n * unit) as u64)
 }
 
 pub const ROT_REPO: &str = "rot";
@@ -794,6 +866,7 @@ impl Transaction {
                     _ => None,
                 }
                 .as_deref(),
+                Local::System,
             )?),
             _ => None,
         };

@@ -29,8 +29,6 @@ pub const PREFLIGHT_DB: &str = "/run/rot-install/db";
 
 pub const KEYRING_REFRESH_DB: &str = "/run/rot-install/keyring";
 
-pub const PACKAGE_CACHE: &str = "/tmp/rot-install-pkg";
-
 const ESP_LABEL_ROT: &str = "Rot";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +250,8 @@ pub struct Inputs<'a> {
     pub sel: &'a Selection,
 
     pub live_pacman_conf: &'a str,
+
+    pub keyrings: &'a [String],
     pub rot_version: &'a str,
 
     pub created: &'a str,
@@ -455,15 +455,13 @@ impl<'a> Install<'a> {
         self.repos(None)
     }
 
-    pub fn preflight_steps(&self, keyrings: &[String]) -> Vec<Step> {
+    pub fn preflight_steps(&self) -> Vec<Step> {
+        let keyrings = self.inputs.keyrings;
         let untouched = "Nothing on the disks was changed.";
         let network = format!(
             "{untouched} Check the network (`ping archlinux.org`; Wi-Fi with `iwctl` or `nmtui`) and the mirrors in /etc/pacman.d/mirrorlist, then start the installation again."
         );
-        let conf = files::with_cache_dir(
-            &self.repos(self.inputs.cfg.rot_repo.as_deref()),
-            PACKAGE_CACHE,
-        );
+        let conf = self.repos(self.inputs.cfg.rot_repo.as_deref());
         let mut write = write_file_step(PACSTRAP_CONF, &conf, 0o644);
         write.label = "Write the pacman configuration for the installation".into();
         let mut v = vec![
@@ -486,7 +484,6 @@ impl<'a> Install<'a> {
                     &format!("{PREFLIGHT_DB}/local"),
                     &format!("{PREFLIGHT_DB}/sync"),
                     KEYRING_REFRESH_DB,
-                    PACKAGE_CACHE,
                 ],
                 untouched,
             ),
@@ -547,20 +544,22 @@ impl<'a> Install<'a> {
             PREFLIGHT_DB.into(),
             "--logfile".into(),
             "/dev/null".into(),
-            "-Sw".into(),
+            "-Sp".into(),
             "--noconfirm".into(),
+            "--print-format".into(),
+            "%n".into(),
             "--".into(),
         ];
         a.extend(self.packages.iter().cloned());
         v.push(Step::new(
             format!(
-                "Download and verify {} packages and their dependencies",
+                "Check that {} packages and their dependencies are available",
                 self.packages.len()
             ),
             "pacman",
             a,
             format!(
-                "{network} A signature error usually means the installation medium is old; use a current one. The downloads are kept in memory ({PACKAGE_CACHE}); with little memory, leave out some software."
+                "{untouched} A package or one of its dependencies is missing from the repositories: the mirrors may be out of date (pick current ones in /etc/pacman.d/mirrorlist) or a selected package was renamed; leave it out and start the installation again."
             ),
         ));
         v
@@ -570,7 +569,6 @@ impl<'a> Install<'a> {
         let t = &self.plan.request.target;
         let mut args = vec![
             "-K".to_string(),
-            "-c".into(),
             "-C".into(),
             PACSTRAP_CONF.into(),
             t.clone(),
@@ -586,7 +584,7 @@ impl<'a> Install<'a> {
             "",
         );
         pacstrap.recovery = format!(
-            "The system at {t} is incomplete and the installer unmounts it when it stops. Check the network (`ping archlinux.org`; Wi-Fi with `iwctl` or `nmtui`) and the mirrors in /etc/pacman.d/mirrorlist, then run the installer again. Every step is logged as a `planned` line in {LOG_PATH} (`rot-install --dry-run --config <file>` prints them too)."
+            "The system at {t} is incomplete and the installer unmounts it when it stops. The packages are downloaded into {t}/var/cache/pacman/pkg, on the new root file system. Check the network (`ping archlinux.org`; Wi-Fi with `iwctl` or `nmtui`), the mirrors in /etc/pacman.d/mirrorlist and, if pacman reports a partition too full, the size of the root partition, then run the installer again. Every step is logged as a `planned` line in {LOG_PATH} (`rot-install --dry-run --config <file>` prints them too)."
         );
 
         let mut out = vec![pacstrap];

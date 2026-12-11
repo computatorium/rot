@@ -182,12 +182,7 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool, given: Given) -> Resu
 fn print_steps(env: &Env, p: &Prepared) -> Result<()> {
     match (&p.plan, p.install(env)?) {
         (Some(plan), Some(install)) => {
-            maintain::show_phase(
-                "preflight",
-                &install.preflight_steps(&rot_core::pacman::keyrings_in(
-                    &rot_core::pacman::installed()?,
-                )),
-            );
+            maintain::show_phase("preflight", &install.preflight_steps());
             maintain::show_phase("storage", &rot_storage::steps(plan));
             let planned = install.planned_firmware()?;
             maintain::show_phase(

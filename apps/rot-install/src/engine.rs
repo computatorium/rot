@@ -9,7 +9,7 @@ use std::sync::mpsc::Sender;
 use anyhow::{Context, Result, anyhow, bail};
 use rot_core::catalog::{Catalog, Selection};
 use rot_core::hardware::{Detected, Rules};
-use rot_core::pacman::SyncDb;
+use rot_core::pacman::{InstallSize, SyncDb};
 use rot_install::config::{Facts, InstallConfig, StorageChoice};
 use rot_install::system::{
     FirmwareBoot, Inputs, Install, LOG_PATH, PROVISIONAL_RECEIPT, ROOT_SECRET, TargetFiles,
@@ -18,7 +18,7 @@ use rot_install::system::{
 };
 use rot_storage::receipt::ReceiptState;
 use rot_storage::{
-    DiscoverOptions, Executor, Ids, LUKS_SECRET, Plan, Refusal, Snapshot, Step, StepInput,
+    DiscoverOptions, Executor, Ids, LUKS_SECRET, Plan, Refusal, Role, Snapshot, Step, StepInput,
     SystemRunner, Unwound, discover, execute, run_steps, unwind,
 };
 use rot_sys::cancel::CancelToken;
@@ -159,6 +159,10 @@ pub struct Prepared {
     pub digest: String,
     pub sel: Selection,
     pub created: String,
+
+    pub keyrings: Vec<String>,
+
+    pub size: Option<InstallSize>,
 }
 
 impl Prepared {
@@ -169,6 +173,7 @@ impl Prepared {
             facts: &env.facts,
             sel: &self.sel,
             live_pacman_conf: &env.live_pacman_conf,
+            keyrings: &self.keyrings,
             rot_version: env!("CARGO_PKG_VERSION"),
             created: &self.created,
         }
@@ -199,6 +204,13 @@ impl Prepared {
             Some(i) => {
                 v.push(i.boot.describe());
                 v.extend(i.notes(&self.cfg.keymap));
+                if let Some(size) = &self.size {
+                    v.push(format!(
+                        "Software: {} to download and {} installed, both on the new root file system.",
+                        rot_core::fmt::bytes(size.download),
+                        rot_core::fmt::bytes(size.installed)
+                    ));
+                }
                 i.packages.len()
             }
             None => {
@@ -270,7 +282,8 @@ pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Resul
         cfg.rot_repo = env.rot_repo.clone();
     }
     let cfg = &cfg;
-    let sel = env.selection(cfg, Some(&env.sync_db(cfg)?))?;
+    let sync = env.sync_db(cfg)?;
+    let sel = env.selection(cfg, Some(&sync))?;
     if !env.firstboot
         && let Some(why) = missing_rot_repo(&env.catalog, cfg, &sel)
     {
@@ -287,7 +300,7 @@ pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Resul
         let ids = Ids::generate()?;
         Some(plan_choice(choice, &ids, snap).map_err(|e| anyhow!("{e}"))?)
     };
-    let p = Prepared {
+    let mut p = Prepared {
         cfg: cfg.clone(),
         digest: plan
             .as_ref()
@@ -298,9 +311,31 @@ pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Resul
         plan,
         sel,
         created: now_utc(),
+        keyrings: if env.firstboot {
+            Vec::new()
+        } else {
+            sync.keyrings(&rot_core::pacman::installed()?)
+        },
+        size: None,
     };
-
-    p.install(env)?;
+    if let (Some(install), Some(plan)) = (p.install(env)?, &p.plan) {
+        let size = sync.install_size(&install.packages).context(
+            "The download and installed size of the selected software could not be determined",
+        )?;
+        if let Some(root) = plan.volume(Role::Root) {
+            let need = size.download.saturating_add(size.installed);
+            if need > root.bytes {
+                bail!(
+                    "The selected software needs {} on the root file system ({} of downloads and {} installed), but the root partition will be {}. Choose a larger partition or leave out some software. Nothing was changed.",
+                    rot_core::fmt::bytes(need),
+                    rot_core::fmt::bytes(size.download),
+                    rot_core::fmt::bytes(size.installed),
+                    rot_core::fmt::bytes(root.bytes)
+                );
+            }
+        }
+        p.size = Some(size);
+    }
     Ok(p)
 }
 
@@ -477,9 +512,7 @@ fn run_inner(
     let plan = p.plan.as_ref().ok_or_else(|| anyhow!("no storage plan"))?;
     let install = p.install(env)?.ok_or_else(|| anyhow!("no storage plan"))?;
     let target = plan.request.target.clone();
-    let preflight = install.preflight_steps(&rot_core::pacman::keyrings_in(
-        &rot_core::pacman::installed()?,
-    ));
+    let preflight = install.preflight_steps();
     let planned = install.planned_firmware()?;
     let firmware = install.firmware_steps()?;
 
