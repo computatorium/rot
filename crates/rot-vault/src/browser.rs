@@ -2,6 +2,7 @@ use rot_kdbx::Uuid;
 use rot_sys::secret::Secret;
 use serde::{Deserialize, Serialize};
 
+use crate::edit::subdomains_of;
 use crate::session::Session;
 use crate::sites;
 use crate::view::{self, PASSWORD, TITLE, USERNAME, trash_id};
@@ -13,28 +14,46 @@ const MAX_LOGINS: usize = 50;
 pub struct Origin {
     pub scheme: String,
     pub host: String,
+    pub port: u16,
 }
 
 impl Origin {
     pub fn parse(origin: &str) -> Option<Origin> {
         let scheme = sites::scheme(origin)?;
-        if scheme != "https" && scheme != "http" {
-            return None;
-        }
-        let host = sites::host(origin)?;
-        Some(Origin { scheme, host })
+        let default = sites::default_port(&scheme)?;
+        let authority = sites::authority(origin)?;
+        Some(Origin {
+            port: authority.port.unwrap_or(default),
+            host: authority.host,
+            scheme,
+        })
     }
 
     pub fn label(&self) -> String {
-        format!("{}://{}", self.scheme, self.host)
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        if sites::default_port(&self.scheme) == Some(self.port) {
+            format!("{}://{host}", self.scheme)
+        } else {
+            format!("{}://{host}:{}", self.scheme, self.port)
+        }
     }
 
-    fn accepts(&self, stored: &str) -> bool {
-        if !sites::same_site(stored, &self.host) {
+    fn accepts(&self, stored: &str, subdomains: bool) -> bool {
+        let Some(authority) = sites::authority(stored) else {
             return false;
-        }
+        };
         let stored_scheme = sites::scheme(stored).unwrap_or_else(|| "https".to_string());
-        self.scheme == "https" || stored_scheme == "http"
+        let port_matches = match authority.port {
+            Some(port) => port == self.port,
+            None => sites::default_port(&self.scheme) == Some(self.port),
+        };
+        port_matches
+            && sites::same_host(&authority, &self.host, subdomains)
+            && (self.scheme == "https" || stored_scheme == "http")
     }
 }
 
@@ -60,7 +79,7 @@ impl Session {
             if found.len() >= MAX_LOGINS
                 || trash.is_some_and(|t| chain.iter().any(|g| g.uuid == t))
                 || view::text(entry, PASSWORD).is_empty()
-                || !view::urls(entry).any(|u| origin.accepts(u))
+                || !view::urls(entry).any(|u| origin.accepts(u, subdomains_of(entry)))
             {
                 return;
             }

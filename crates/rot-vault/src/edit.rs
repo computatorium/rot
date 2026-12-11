@@ -16,6 +16,8 @@ use crate::view::{
 };
 
 pub const PRESET_KEY: &str = "rot.generator.preset";
+pub const SUBDOMAINS_KEY: &str = "rot.browser.subdomains";
+const ON: &str = "true";
 pub const ATTACHMENT_MAX_BYTES: u64 = 256 << 20;
 
 pub fn read_attachment(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
@@ -37,6 +39,7 @@ pub struct EntryDraft {
     pub custom: Vec<(String, Value)>,
     pub auto_type: AutoType,
     pub preset: Option<String>,
+    pub subdomains: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,19 +137,16 @@ pub fn draft_of(entry: &Entry) -> EntryDraft {
             .cloned()
             .collect(),
         auto_type: entry.auto_type.clone(),
-        preset: entry
-            .custom_data
-            .iter()
-            .find(|(k, _)| k == PRESET_KEY)
-            .map(|(_, item)| item.value.clone()),
+        preset: custom_of(entry, PRESET_KEY).map(str::to_string),
+        subdomains: subdomains_of(entry),
     }
 }
 
-fn store_preset(entry: &mut Entry, preset: Option<String>, now: i64) {
-    entry.custom_data.retain(|(k, _)| k != PRESET_KEY);
-    if let Some(value) = preset.filter(|p| !p.is_empty()) {
+fn store_custom(entry: &mut Entry, key: &str, value: Option<String>, now: i64) {
+    entry.custom_data.retain(|(k, _)| k != key);
+    if let Some(value) = value.filter(|p| !p.is_empty()) {
         entry.custom_data.push((
-            PRESET_KEY.to_string(),
+            key.to_string(),
             CustomItem {
                 value,
                 modified: Some(now),
@@ -155,12 +155,21 @@ fn store_preset(entry: &mut Entry, preset: Option<String>, now: i64) {
     }
 }
 
-fn preset_of(entry: &Entry) -> Option<&str> {
+fn custom_of<'a>(entry: &'a Entry, key: &str) -> Option<&'a str> {
     entry
         .custom_data
         .iter()
-        .find(|(k, _)| k == PRESET_KEY)
+        .find(|(k, _)| k == key)
         .map(|(_, item)| item.value.as_str())
+}
+
+pub fn subdomains_of(entry: &Entry) -> bool {
+    custom_of(entry, SUBDOMAINS_KEY) == Some(ON)
+}
+
+fn store_options(entry: &mut Entry, preset: Option<String>, subdomains: bool, now: i64) {
+    store_custom(entry, PRESET_KEY, preset, now);
+    store_custom(entry, SUBDOMAINS_KEY, subdomains.then(|| ON.to_string()), now);
 }
 
 fn stored(protect: bool, text: String) -> Value {
@@ -380,7 +389,7 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
             let id = entry.uuid;
             draft.kind.store(&mut entry.custom_data, now);
             entry.auto_type = draft.auto_type.clone();
-            store_preset(&mut entry, draft.preset.clone(), now);
+            store_options(&mut entry, draft.preset.clone(), draft.subdomains, now);
             fill(
                 &mut entry.fields,
                 &mut entry.tags,
@@ -400,6 +409,7 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
             let kind = draft.kind;
             let auto_type = draft.auto_type.clone();
             let preset = draft.preset.clone().filter(|p| !p.is_empty());
+            let subdomains = draft.subdomains;
             let current = entry_mut(db, id)?;
             let mut fields = current.fields.clone();
             let mut tags = current.tags.clone();
@@ -409,7 +419,8 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
                 && tags == current.tags
                 && kind == Kind::of(&current.custom_data)
                 && auto_type == current.auto_type
-                && preset.as_deref() == preset_of(current)
+                && preset.as_deref() == custom_of(current, PRESET_KEY)
+                && subdomains == subdomains_of(current)
                 && times.expires == current.times.expires
                 && (!times.expires || times.expiry == current.times.expiry)
             {
@@ -422,7 +433,7 @@ pub(crate) fn apply(db: &mut Database, edit: Edit, now: i64) -> Result<Applied> 
             entry.times.expiry = times.expiry;
             kind.store(&mut entry.custom_data, now);
             entry.auto_type = auto_type;
-            store_preset(entry, preset, now);
+            store_options(entry, preset, subdomains, now);
             entry.touch(now);
         }
         Edit::Recycle(ids) => {

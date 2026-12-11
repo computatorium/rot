@@ -113,6 +113,7 @@ pub struct Editor {
     url_box: Section,
     urls: Id<Container>,
     add_url: Id<Button>,
+    subdomains: Id<Checkbox>,
     otp_box: Section,
     otp_status: Id<Label>,
     otp_set: Id<Button>,
@@ -285,6 +286,11 @@ impl Editor {
                 .style(ButtonStyle::Compact),
             Layout::default().align_self(Align::Start),
         );
+        let subdomains = ui.add(
+            c,
+            Checkbox::new("Fill on subdomains of these websites too", false),
+            Layout::default(),
+        );
         let (otp_box, c) = section(ui, body, "One-time password");
         let line = ui.add(c, Container::new(), row_layout());
         let otp_status = ui.add(
@@ -409,6 +415,7 @@ impl Editor {
             url_box,
             urls,
             add_url,
+            subdomains,
             otp_box,
             otp_status,
             otp_set,
@@ -778,6 +785,7 @@ impl Secrets {
         });
         ui.update(self.editor.notes, |t| t.set_text(&d.notes));
         ui.update(self.editor.favourite, |c| c.set_value(d.favourite));
+        ui.update(self.editor.subdomains, |c| c.set_value(d.subdomains));
         self.editor.autotype.fill(ui, &d.auto_type);
         self.editor_set_preset(ui, d.preset.clone());
         ui.update(self.editor.tags, |t| t.set_value(d.tags.clone()));
@@ -886,6 +894,7 @@ impl Secrets {
             text_of(ui, e.password),
             ui.get(e.notes).map(TextArea::text).unwrap_or_default(),
             ui.get(e.favourite).is_some_and(Checkbox::value).to_string(),
+            ui.get(e.subdomains).is_some_and(Checkbox::value).to_string(),
             pick(e.folder).to_string(),
             ui.get(e.expires).is_some_and(Checkbox::value).to_string(),
             ui.get(e.date)
@@ -1121,6 +1130,7 @@ impl Secrets {
             .map(TextArea::text)
             .unwrap_or_default();
         draft.favourite = ui.get(self.editor.favourite).is_some_and(Checkbox::value);
+        draft.subdomains = ui.get(self.editor.subdomains).is_some_and(Checkbox::value);
         draft.auto_type = self.editor.autotype.collect(ui);
         draft.preset = self.editor.preset.clone();
         if let Some(t) = ui.get(self.editor.tags) {

@@ -20,7 +20,13 @@ pub fn scheme(url: &str) -> Option<String> {
     Some(scheme.to_ascii_lowercase())
 }
 
-pub fn host(url: &str) -> Option<String> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Authority {
+    pub host: String,
+    pub port: Option<u16>,
+}
+
+pub fn authority(url: &str) -> Option<Authority> {
     let url = url.trim();
     if url.is_empty() || url.len() > MAX_URL {
         return None;
@@ -28,13 +34,33 @@ pub fn host(url: &str) -> Option<String> {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next()?;
     let authority = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host = if let Some(v6) = authority.strip_prefix('[') {
-        v6.split(']').next()?
+    let (host, port) = if let Some(v6) = authority.strip_prefix('[') {
+        let (host, after) = v6.split_once(']')?;
+        (host, after.strip_prefix(':'))
     } else {
-        authority.split(':').next()?
+        match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        }
+    };
+    let port = match port {
+        Some(p) if !p.is_empty() => Some(p.parse().ok()?),
+        _ => None,
     };
     let host = host.trim_end_matches('.').to_ascii_lowercase();
-    (!host.is_empty()).then_some(host)
+    (!host.is_empty()).then_some(Authority { host, port })
+}
+
+pub fn host(url: &str) -> Option<String> {
+    authority(url).map(|a| a.host)
+}
+
+pub fn default_port(scheme: &str) -> Option<u16> {
+    match scheme {
+        "https" => Some(443),
+        "http" => Some(80),
+        _ => None,
+    }
 }
 
 pub fn insecure(url: &str) -> bool {
@@ -62,9 +88,10 @@ pub fn offers_two_factor(url: &str) -> bool {
     host(url).is_some_and(|h| suffixes(&h).any(|s| two_factor().contains(s)))
 }
 
-pub fn same_site(stored: &str, origin_host: &str) -> bool {
-    host(stored).is_some_and(|h| {
-        let h = h.strip_prefix("www.").unwrap_or(&h);
-        origin_host == h || origin_host.ends_with(&format!(".{h}"))
-    })
+pub fn same_host(stored: &Authority, origin_host: &str, subdomains: bool) -> bool {
+    origin_host == stored.host
+        || (subdomains
+            && origin_host
+                .strip_suffix(stored.host.as_str())
+                .is_some_and(|rest| rest.ends_with('.')))
 }
