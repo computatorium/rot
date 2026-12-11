@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::config::{AudioCodec, Container, Encoder, Quality, VideoCodec};
 
@@ -123,7 +124,14 @@ impl AudioCodec {
 pub struct Volume(pub f64);
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct Clip {
+    pub width: u32,
+    pub length: Duration,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
+    pub clip: Option<Clip>,
     pub container: Container,
     pub video: VideoCodec,
     pub audio: AudioCodec,
@@ -409,23 +417,35 @@ pub fn join_args(plan: &Plan, out: &Path) -> Vec<String> {
         "-i",
         "pipe:0",
     ]);
-    let fps = plan.fps.min(match plan.container {
-        Container::Gif => 30,
-        _ => plan.fps,
-    });
+    let fps = plan.fps;
+    let shrink = plan
+        .clip
+        .as_ref()
+        .map(|c| format!("fps={fps},scale='min(iw,{})':-2:flags=lanczos", c.width))
+        .unwrap_or_else(|| format!("fps={fps}"));
+    if let Some(c) = &plan.clip {
+        a.extend(s(&["-t"]));
+        a.push(format!("{:.3}", c.length.as_secs_f64()));
+    }
     match plan.container {
         Container::Gif => {
             a.extend(s(&["-filter_complex"]));
             a.push(format!(
-                "[0:v]fps={fps},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:diff_mode=rectangle"
+                "[0:v]{shrink},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:diff_mode=rectangle"
             ));
             a.extend(s(&["-loop", "0"]));
         }
         Container::Webp => {
+            a.extend(s(&["-vf"]));
+            a.push(shrink);
             a.extend(s(&["-c:v", "libwebp_anim", "-loop", "0", "-quality"]));
             a.push(pick(plan.quality, 60, 75, 90));
         }
-        Container::Apng => a.extend(s(&["-c:v", "apng", "-plays", "0", "-f", "apng"])),
+        Container::Apng => {
+            a.extend(s(&["-vf"]));
+            a.push(shrink);
+            a.extend(s(&["-c:v", "apng", "-plays", "0", "-f", "apng"]));
+        }
         Container::Mp4 | Container::Mov => {
             a.extend(s(&["-c", "copy", "-movflags", "+faststart"]));
             if plan.video == VideoCodec::Hevc {

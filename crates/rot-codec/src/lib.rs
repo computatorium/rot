@@ -1,4 +1,5 @@
 mod heif;
+mod heif_encode;
 mod jxl;
 mod photo;
 mod pixels;
@@ -113,28 +114,10 @@ pub enum Format {
     Pnm,
     Avif,
     Heic,
+    Jxl,
 }
 
 impl Format {
-    pub const ALL: [Format; 12] = [
-        Format::Png,
-        Format::Jpeg,
-        Format::WebP,
-        Format::Avif,
-        Format::Heic,
-        Format::Qoi,
-        Format::Tiff,
-        Format::Bmp,
-        Format::Tga,
-        Format::Pnm,
-        Format::Gif,
-        Format::Ico,
-    ];
-
-    pub fn lossy(self) -> bool {
-        matches!(self, Format::Jpeg | Format::Avif | Format::Heic)
-    }
-
     pub fn mime(self) -> &'static str {
         match self {
             Format::Png => "image/png",
@@ -149,6 +132,7 @@ impl Format {
             Format::Pnm => "image/x-portable-pixmap",
             Format::Avif => "image/avif",
             Format::Heic => "image/heic",
+            Format::Jxl => "image/jxl",
         }
     }
 
@@ -166,6 +150,7 @@ impl Format {
             Format::Pnm => "ppm",
             Format::Avif => "avif",
             Format::Heic => "heic",
+            Format::Jxl => "jxl",
         }
     }
 
@@ -184,6 +169,7 @@ impl Format {
             "ppm" | "pnm" | "pgm" | "pbm" => Format::Pnm,
             "avif" => Format::Avif,
             "heic" | "heif" => Format::Heic,
+            "jxl" => Format::Jxl,
             _ => return None,
         })
     }
@@ -213,7 +199,8 @@ pub fn encode(
 ) -> Result<Vec<u8>> {
     match format {
         Format::Png => png_io::encode(rgba, w, h, &opts.text),
-        Format::Avif | Format::Heic => heif::encode(format, rgba, w, h, opts.quality),
+        Format::Avif | Format::Heic => heif_encode::encode(format, rgba, w, h, opts.quality),
+        Format::Jxl => jxl::encode(rgba, w, h),
         other => photo::encode(other, rgba, w, h, opts),
     }
 }

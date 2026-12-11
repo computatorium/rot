@@ -1,51 +1,7 @@
 use anyhow::{Context, Result, anyhow, bail};
-use libheif_rs::{
-    Channel, ColorSpace, CompressionFormat, EncoderQuality, HeifContext, Image, LibHeif, RgbChroma,
-};
+use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
 
-use crate::{Decoded, Format, Frame, SOURCE_MAX_PIXELS};
-
-pub(crate) fn encode(format: Format, rgba: &[u8], w: u32, h: u32, quality: u8) -> Result<Vec<u8>> {
-    let row = w as usize * 4;
-    if w == 0 || h == 0 || rgba.len() != row * h as usize {
-        bail!("pixel data does not match {w}x{h}");
-    }
-    let compression = match format {
-        Format::Avif => CompressionFormat::Av1,
-        _ => CompressionFormat::Hevc,
-    };
-    let mut img = Image::new(w, h, ColorSpace::Rgb(RgbChroma::Rgba))
-        .map_err(|e| anyhow!("HEIF image: {e}"))?;
-    img.create_plane(Channel::Interleaved, w, h, 8)
-        .map_err(|e| anyhow!("HEIF plane: {e}"))?;
-    let plane = img
-        .planes_mut()
-        .interleaved
-        .context("HEIF has no interleaved plane")?;
-    for (y, src) in rgba.chunks_exact(row).enumerate() {
-        let at = y * plane.stride;
-        plane
-            .data
-            .get_mut(at..at + row)
-            .context("HEIF row out of range")?
-            .copy_from_slice(src);
-    }
-    let lib = LibHeif::new();
-    let mut enc = lib
-        .encoder_for_format(compression)
-        .map_err(|e| anyhow!("no {} encoder in libheif: {e}", format.extension()))?;
-    enc.set_quality(if quality >= 100 {
-        EncoderQuality::LossLess
-    } else {
-        EncoderQuality::Lossy(quality)
-    })
-    .map_err(|e| anyhow!("encoder quality: {e}"))?;
-    let mut ctx = HeifContext::new().map_err(|e| anyhow!("HEIF context: {e}"))?;
-    ctx.encode_image(&img, &mut enc, None)
-        .map_err(|e| anyhow!("encoding the {}: {e}", format.extension()))?;
-    ctx.write_to_bytes()
-        .map_err(|e| anyhow!("writing the {}: {e}", format.extension()))
-}
+use crate::{Decoded, Frame, SOURCE_MAX_PIXELS};
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<Decoded> {
     let mut ctx =

@@ -12,7 +12,7 @@ use serde::Serialize;
 use crate::config::{Container, Encoder, Recording, VideoCodec};
 use crate::deliver::{self, Saved};
 use crate::desk::{self, Rect};
-use crate::encode::{self, Crop, Hw, Input, PixelFormat, Plan, Volume};
+use crate::encode::{self, Clip, Crop, Hw, Input, PixelFormat, Plan, Volume};
 use crate::grab::{Grabber, Next, Raw, Source, upright};
 use crate::overlay::{Mode, Picked, Purpose};
 use crate::shot::{config, grab_all, select};
@@ -77,7 +77,17 @@ fn plan(o: &RecordOpts, r: &Recording) -> Result<Plan> {
         0 => DEFAULT_FPS,
         n => n.min(120),
     };
+    let clip = container.animated().then(|| Clip {
+        width: r.clip_width.max(2),
+        length: Duration::from_secs(u64::from(r.clip_length.max(1))),
+    });
+    let fps = if clip.is_some() {
+        fps.min(r.clip_frame_rate.max(1))
+    } else {
+        fps
+    };
     let plan = Plan {
+        clip,
         container,
         video,
         audio: o.audio_codec.unwrap_or(r.audio_codec),
@@ -540,6 +550,11 @@ impl Writer {
         }
     }
 
+    fn full(&self) -> bool {
+        let recorded = self.active + self.live.as_ref().map_or(Duration::ZERO, |l| l.since.elapsed());
+        self.plan.clip.as_ref().is_some_and(|c| recorded >= c.length)
+    }
+
     fn close(&mut self) -> Option<String> {
         let live = self.live.take()?;
         self.active += live.since.elapsed();
@@ -589,6 +604,10 @@ impl Writer {
                         .and_then(|ready| if ready { self.write() } else { Ok(()) });
                     if let Err(e) = step {
                         let _ = events.send_blocking(Ev::Failed(format!("{e:#}")));
+                        break;
+                    }
+                    if self.full() {
+                        let _ = events.send_blocking(Ev::Control(Control::Stop));
                         break;
                     }
                 }

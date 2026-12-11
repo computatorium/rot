@@ -4816,9 +4816,12 @@ dependencies = [
  "kamadak-exif",
  "lcms2",
  "libheif-rs",
+ "libheif-sys",
  "png",
  "resvg",
  "rot-sys",
+ "zune-core 0.5.4",
+ "zune-jpegxl",
 ]
 
 [[package]]
@@ -8009,6 +8012,15 @@ name = "zune-jpeg"
 version = "0.5.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+dependencies = [
+ "zune-core 0.5.4",
+]
+
+[[package]]
+name = "zune-jpegxl"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "51dc9fa4bd004eb3cabd2f76ac20deb4c5c48b526cdbd0719e62bd4e97e32449"
 dependencies = [
  "zune-core 0.5.4",
 ]

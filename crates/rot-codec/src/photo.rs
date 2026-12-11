@@ -193,7 +193,7 @@ pub(crate) fn encode(
     let img = image::RgbaImage::from_raw(w, h, rgba.to_vec()).context("pixel data")?;
     let mut out = Cursor::new(Vec::new());
     match format {
-        Format::Png | Format::Avif | Format::Heic => {
+        Format::Png | Format::Avif | Format::Heic | Format::Jxl => {
             bail!("{} is encoded by its own encoder", format.extension())
         }
         Format::Jpeg => {

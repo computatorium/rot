@@ -39,10 +39,10 @@ help = "The name of each screenshot without its extension. %Y, %m, %d, %H, %M an
 path = "screenshot.format"
 group = "screenshot"
 type = "choice"
-choices = [["png", "PNG"], ["jpeg", "JPEG"], ["webp", "WebP (lossless)"], ["avif", "AVIF"], ["heic", "HEIC"], ["qoi", "QOI"], ["tiff", "TIFF"], ["bmp", "BMP"], ["tga", "TGA"], ["ppm", "PPM"]]
+choices = [["png", "PNG"], ["jpeg", "JPEG"], ["webp", "WebP (lossless)"], ["jxl", "JPEG XL (lossless)"], ["avif", "AVIF"], ["heic", "HEIC"], ["qoi", "QOI"], ["tiff", "TIFF"], ["bmp", "BMP"], ["tga", "TGA"], ["ppm", "PPM"]]
 default = "png"
 label = "Image format"
-keywords = ["file type", "png", "jpeg", "webp", "avif", "heic"]
+keywords = ["file type", "png", "jpeg", "webp", "jpeg xl", "jxl", "avif", "heic"]
 help = "The format screenshots are saved and copied in."
 
 [[key]]
@@ -164,6 +164,42 @@ unit = "fps"
 label = "Frame rate"
 keywords = ["fps", "smoothness"]
 help = "Frames per second in the recording."
+
+[[key]]
+path = "recording.clip_width"
+group = "recording"
+type = "int"
+min = 64
+max = 3840
+default = 960
+unit = "px"
+label = "Animation width"
+keywords = ["gif", "webp", "apng", "size", "scale"]
+help = "GIF, WebP and APNG recordings wider than this are scaled down to it."
+
+[[key]]
+path = "recording.clip_frame_rate"
+group = "recording"
+type = "int"
+min = 1
+max = 50
+default = 15
+unit = "fps"
+label = "Animation frame rate"
+keywords = ["gif", "webp", "apng", "fps"]
+help = "The most frames per second a GIF, WebP or APNG recording keeps."
+
+[[key]]
+path = "recording.clip_length"
+group = "recording"
+type = "int"
+min = 1
+max = 600
+default = 30
+unit = "s"
+label = "Animation length"
+keywords = ["gif", "webp", "apng", "duration", "limit"]
+help = "GIF, WebP and APNG recordings stop on their own after this many seconds."
 
 [[key]]
 path = "recording.quality"

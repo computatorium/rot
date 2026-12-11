@@ -70,3 +70,26 @@ pub(crate) fn decode(bytes: &[u8], max_frames: usize) -> Result<Decoded> {
         exif_orientation: 1,
     })
 }
+
+pub(crate) fn encode(rgba: &[u8], w: u32, h: u32) -> Result<Vec<u8>> {
+    use zune_core::bit_depth::BitDepth;
+    use zune_core::colorspace::ColorSpace;
+    use zune_core::options::EncoderOptions;
+    let (w, h) = (w as usize, h as usize);
+    if w == 0 || h == 0 || rgba.len() != w * h * 4 {
+        anyhow::bail!("pixel data does not match {w}x{h}");
+    }
+    let rgb: Vec<u8>;
+    let (data, space) = if crate::pixels::opaque(rgba) {
+        rgb = crate::pixels::drop_alpha(rgba);
+        (rgb.as_slice(), ColorSpace::RGB)
+    } else {
+        (rgba, ColorSpace::RGBA)
+    };
+    let enc =
+        zune_jpegxl::JxlSimpleEncoder::new(data, EncoderOptions::new(w, h, space, BitDepth::Eight));
+    let mut out = Vec::new();
+    enc.encode(&mut out)
+        .map_err(|e| anyhow::anyhow!("encoding the JPEG XL: {e:?}"))?;
+    Ok(out)
+}
