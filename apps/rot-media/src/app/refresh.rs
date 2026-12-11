@@ -4,7 +4,6 @@ use rot_ui::StatusReport;
 use rot_ui::{ToolItem, Ui};
 
 use super::{HideControls, Media, PAGES, Page, SEEK_MAX, VideoFailed};
-use crate::library::album_key;
 use crate::menus;
 use crate::models::file_title;
 use crate::video::Video;
@@ -18,15 +17,15 @@ impl Media {
         for (p, id) in PAGES.iter().zip(self.ids.pages) {
             ui.set_hidden(id, *p != page);
         }
-        ui.set_hidden(self.ids.searchbar, !page.library() || self.fullscreen);
-        ui.update(self.ids.nav, |l| l.set_value(Some(page.index())));
+        match page {
+            Page::Now => ui.update(self.ids.nav, |l| l.set_value(Some(0))),
+            Page::Queue => ui.update(self.ids.nav, |l| l.set_value(Some(1))),
+            Page::Plex => false,
+        };
         let focus: Option<rot_ui::WidgetId> = match page {
             Page::Now => Some(self.ids.video.into()),
             Page::Queue => Some(self.ids.queue.into()),
-            Page::Albums => Some(self.ids.albums.into()),
-            Page::Artists => Some(self.ids.artists.into()),
-            Page::Tracks => Some(self.ids.tracks.into()),
-            Page::Genres => Some(self.ids.genres.into()),
+            Page::Plex => Some(self.ids.plex.grid.into()),
         };
         ui.set_focus(focus);
     }
@@ -169,12 +168,10 @@ impl Media {
     pub(super) fn on_lists(&mut self, ui: &mut Ui, l: Lists) {
         self.lists = l;
         let (entries, current) = (self.lists.playlist.clone(), self.lists.current);
-        let songs = self.song_index();
         if let Some(t) = ui.get_mut(self.ids.queue) {
             t.update(|m| {
                 m.entries = entries;
                 m.current = current;
-                m.songs = songs;
             });
         }
         if let Some(key) = self.reselect.take() {
@@ -228,28 +225,14 @@ impl Media {
         ui.update(self.ids.seek, |s| s.set_marks(marks));
     }
 
-    fn current_song(&self) -> Option<&crate::library::Song> {
-        self.songs.iter().find(|s| s.path == self.props.path)
-    }
-
-    pub(super) fn song_index(&self) -> std::collections::HashMap<String, crate::library::Song> {
-        self.songs
-            .iter()
-            .map(|s| (s.path.clone(), s.clone()))
-            .collect()
-    }
-
     pub(super) fn refresh_now(&mut self, ui: &mut Ui) {
         let p = self.props.clone();
-        let song = self.current_song().cloned();
-        let title = match (&song, p.title.is_empty()) {
-            (Some(s), _) => s.title.clone(),
-            (None, false) => p.title.clone(),
-            (None, true) if p.path.is_empty() => String::new(),
-            (None, true) => file_title(&p.path),
+        let title = match (p.title.is_empty(), p.path.is_empty()) {
+            (false, _) => p.title.clone(),
+            (true, true) => String::new(),
+            (true, false) => file_title(&p.path),
         };
-        let artist = song.as_ref().map_or(p.artist.clone(), |s| s.artist.clone());
-        let album = song.as_ref().map_or(p.album.clone(), |s| s.album.clone());
+        let (artist, album) = (p.artist.clone(), p.album.clone());
         let shown = if title.is_empty() {
             "Nothing playing".to_string()
         } else {
@@ -262,15 +245,6 @@ impl Media {
             "Media".to_string()
         } else {
             format!("{title} - Media")
-        });
-        let cover = self
-            .cover_images
-            .borrow_mut()
-            .get(&album_key(&artist, &album))
-            .cloned();
-        ui.update(self.ids.cover, |i| match cover {
-            Some(img) => i.set_image(img),
-            None => i.set_name("audio-x-generic"),
         });
     }
 
@@ -316,11 +290,6 @@ impl Media {
 
     pub(super) fn publish(&self) {
         let p = &self.props;
-        let song = self.current_song();
-        let art_url = song
-            .and_then(|s| self.cover_paths.get(&album_key(&s.artist, &s.album)))
-            .map(|p| rot_core::uri::file_uri(p))
-            .unwrap_or_default();
         let at = self.lists.current.unwrap_or(0);
         let snap = Snapshot {
             status: if p.idle {
@@ -330,10 +299,10 @@ impl Media {
             } else {
                 "Playing"
             },
-            title: song.map_or_else(|| p.title.clone(), |s| s.title.clone()),
-            artist: song.map_or_else(|| p.artist.clone(), |s| s.artist.clone()),
-            album: song.map_or_else(|| p.album.clone(), |s| s.album.clone()),
-            art_url,
+            title: p.title.clone(),
+            artist: p.artist.clone(),
+            album: p.album.clone(),
+            art_url: String::new(),
             length_us: (p.duration * 1e6) as i64,
             position_us: (p.pos * 1e6) as i64,
             volume: p.volume / 100.0,

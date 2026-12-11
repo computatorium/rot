@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
-use crate::library::AUDIO;
+pub const AUDIO: [&str; 14] = [
+    "mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "wma", "ape", "wv", "mka", "aiff",
+    "aif",
+];
 
 const VIDEO: [&str; 16] = [
     "mkv", "mp4", "webm", "avi", "mov", "wmv", "flv", "m4v", "mpg", "mpeg", "ts", "m2ts", "ogv",

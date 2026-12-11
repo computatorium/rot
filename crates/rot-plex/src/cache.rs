@@ -19,6 +19,14 @@ impl DownloadCache {
         Ok(DownloadCache { dir, limit })
     }
 
+    pub fn artwork(limit: u64) -> Result<DownloadCache> {
+        let dir = fsutil::xdg_cache_home()
+            .map_err(|e| PlexError::Disk(format!("{e:#}")))?
+            .join("rot/plex/artwork");
+        std::fs::create_dir_all(&dir).map_err(|e| PlexError::Disk(e.to_string()))?;
+        Ok(DownloadCache { dir, limit })
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }

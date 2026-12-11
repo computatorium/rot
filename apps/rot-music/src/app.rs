@@ -169,13 +169,7 @@ pub enum Pending {
         corpus: usize,
     },
     RenamePlan(crate::collect::rename::Plan),
-    PlexCode,
-    PlexBrowser,
-}
-
-pub struct SignIn {
-    pub pin: rot_plex::Pin,
-    pub generation: u64,
+    PlexSignIn,
 }
 
 pub struct Music {
@@ -211,7 +205,7 @@ pub struct Music {
     pub preferences: Option<Option<String>>,
     pub client: Option<Client>,
     pub account: Option<Secret>,
-    pub signin: Option<SignIn>,
+    pub signin: rot_plex::signin::SignIn,
     pub cancel: CancelToken,
     pub watch: Option<rot_core::watch::Guard>,
     pub mini: bool,
@@ -509,7 +503,7 @@ impl Music {
             preferences,
             client: None,
             account: None,
-            signin: None,
+            signin: rot_plex::signin::SignIn::default(),
             cancel: CancelToken::new(),
             watch: None,
             mini: false,

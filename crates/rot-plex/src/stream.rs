@@ -20,48 +20,66 @@ pub const AUDIO_QUALITIES: [(Quality, &str); 7] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VideoQuality {
+    pub id: &'static str,
     pub label: &'static str,
     pub kbps: Option<u32>,
     pub height: u32,
 }
 
+const ORIGINAL: VideoQuality = VideoQuality {
+    id: "original",
+    label: "Original (direct play)",
+    kbps: None,
+    height: 0,
+};
+
 pub const VIDEO_QUALITIES: [VideoQuality; 7] = [
+    ORIGINAL,
     VideoQuality {
-        label: "Original (direct play)",
-        kbps: None,
-        height: 0,
-    },
-    VideoQuality {
+        id: "2160p",
         label: "4K, 40 Mbps",
         kbps: Some(40_000),
         height: 2160,
     },
     VideoQuality {
+        id: "1080p20",
         label: "1080p, 20 Mbps",
         kbps: Some(20_000),
         height: 1080,
     },
     VideoQuality {
+        id: "1080p10",
         label: "1080p, 10 Mbps",
         kbps: Some(10_000),
         height: 1080,
     },
     VideoQuality {
+        id: "720p",
         label: "720p, 4 Mbps",
         kbps: Some(4_000),
         height: 720,
     },
     VideoQuality {
+        id: "480p",
         label: "480p, 1.5 Mbps",
         kbps: Some(1_500),
         height: 480,
     },
     VideoQuality {
+        id: "320p",
         label: "320p, 0.7 Mbps",
         kbps: Some(700),
         height: 320,
     },
 ];
+
+pub fn video_quality(id: &str) -> VideoQuality {
+    VIDEO_QUALITIES
+        .iter()
+        .find(|q| q.id == id)
+        .copied()
+        .unwrap_or(ORIGINAL)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {

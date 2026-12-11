@@ -1,15 +1,12 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::Path;
 use std::rc::Rc;
 
-use rot_base::Lru;
+use rot_plex::{MediaKind, Metadata};
+use rot_ui::{Cell, Image, TableModel, Thumbs};
 
-use rot_ui::{Cell, Image, SortDir, TableModel};
-
-use rot_core::fmt::clock;
-
-use crate::library::{Song, album_key};
 use rot_playback::player::Entry;
 
 pub fn file_title(path: &str) -> String {
@@ -24,7 +21,6 @@ pub fn file_title(path: &str) -> String {
 pub struct QueueModel {
     pub entries: Vec<Entry>,
     pub current: Option<usize>,
-    pub songs: HashMap<String, Song>,
 }
 
 impl QueueModel {
@@ -32,9 +28,6 @@ impl QueueModel {
         let Some(e) = self.entries.get(row) else {
             return String::new();
         };
-        if let Some(s) = self.songs.get(&e.path) {
-            return s.title.clone();
-        }
         if e.title.is_empty() {
             file_title(&e.path)
         } else {
@@ -56,135 +49,89 @@ impl TableModel for QueueModel {
         let Some(e) = self.entries.get(row) else {
             return Cell::text("");
         };
-        let song = self.songs.get(&e.path);
         match column {
             0 => Cell::text(if self.current == Some(row) { "▶" } else { "" }),
             1 => Cell::text(self.title(row)).bold(self.current == Some(row)),
-            2 => Cell::text(song.map_or("", |s| s.artist.as_str())).muted(),
-            _ => Cell::text(
-                song.filter(|s| s.secs > 0)
-                    .map(|s| clock(f64::from(s.secs)))
-                    .unwrap_or_default(),
-            )
-            .muted(),
+            _ => Cell::text(Cow::Borrowed(e.path.as_str())).muted(),
         }
     }
 }
 
 #[derive(Default)]
-pub struct SongsModel {
-    pub songs: Vec<Song>,
-    pub marks: std::collections::HashMap<String, Vec<std::ops::Range<usize>>>,
+pub struct PosterModel {
+    pub items: Vec<Metadata>,
+    pub thumbs: Option<Rc<Thumbs>>,
+    pub machine: String,
 }
 
-impl SongsModel {
-    pub fn sort(&mut self, column: usize, dir: SortDir) {
-        let key = |s: &Song| -> (String, u32) {
-            match column {
-                0 => (s.title.to_lowercase(), 0),
-                1 => (s.artist.to_lowercase(), s.track),
-                2 => (s.album.to_lowercase(), s.disc * 1000 + s.track),
-                3 => (s.genre.to_lowercase(), 0),
-                _ => (String::new(), s.secs),
-            }
-        };
-        self.songs.sort_by_key(key);
-        if dir == SortDir::Desc {
-            self.songs.reverse();
+impl PosterModel {
+    fn caption(m: &Metadata) -> String {
+        match m.kind {
+            MediaKind::Episode => format!(
+                "S{}E{}  {}",
+                m.parent_index.unwrap_or(0),
+                m.index.unwrap_or(0),
+                m.title
+            ),
+            MediaKind::Season | MediaKind::Show if m.leaf_count > 0 => format!(
+                "{}\n{}",
+                m.title,
+                rot_core::fmt::count(m.leaf_count as usize, "episode", "episodes")
+            ),
+            _ => match m.year {
+                Some(y) => format!("{}\n{y}", m.title),
+                None => m.title.clone(),
+            },
+        }
+    }
+
+    pub fn art(m: &Metadata) -> &str {
+        match m.kind {
+            MediaKind::Episode if !m.grandparent_thumb.is_empty() => &m.grandparent_thumb,
+            MediaKind::Season if m.thumb.is_empty() => &m.parent_thumb,
+            _ => &m.thumb,
         }
     }
 }
 
-impl TableModel for SongsModel {
+impl TableModel for PosterModel {
     fn len(&self) -> usize {
-        self.songs.len()
+        self.items.len()
     }
 
     fn key(&self, row: usize) -> u64 {
         row as u64
     }
 
-    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
-        let Some(s) = self.songs.get(row) else {
-            return Cell::text("");
-        };
-        match column {
-            0 => Cell::text(s.title.as_str())
-                .marks(self.marks.get(&s.path).cloned().unwrap_or_default()),
-            1 => Cell::text(s.artist.as_str()).muted(),
-            2 => Cell::text(s.album.as_str()).muted(),
-            3 => Cell::text(s.genre.as_str()).muted(),
-            _ => Cell::text(clock(f64::from(s.secs))).muted(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Group {
-    pub name: String,
-    pub artist: String,
-    pub songs: usize,
-    pub secs: u32,
-}
-
-pub struct GroupModel {
-    pub groups: Vec<Group>,
-    pub covers: Rc<RefCell<Lru<u64, Image>>>,
-    pub albums: bool,
-}
-
-impl Default for GroupModel {
-    fn default() -> GroupModel {
-        GroupModel {
-            groups: Vec::new(),
-            covers: Rc::new(RefCell::new(Lru::new(0))),
-            albums: false,
-        }
-    }
-}
-
-impl TableModel for GroupModel {
-    fn len(&self) -> usize {
-        self.groups.len()
-    }
-
-    fn key(&self, row: usize) -> u64 {
-        row as u64
-    }
-
-    fn cell(&self, row: usize, column: usize) -> Cell<'_> {
-        let Some(g) = self.groups.get(row) else {
-            return Cell::text("");
-        };
-        match column {
-            0 if self.albums && !g.artist.is_empty() => {
-                Cell::text(Cow::Owned(format!("{}\n{}", g.name, g.artist)))
+    fn cell(&self, row: usize, _column: usize) -> Cell<'_> {
+        match self.items.get(row) {
+            Some(m) => {
+                let cell = Cell::text(Cow::Owned(PosterModel::caption(m)));
+                if m.watched() { cell.muted() } else { cell }
             }
-            0 => Cell::text(g.name.as_str()),
-            1 => Cell::text(rot_core::fmt::count(g.songs, "track", "tracks")).muted(),
-            _ => Cell::text(clock(f64::from(g.secs))).muted(),
+            None => Cell::text(""),
         }
     }
 
     fn icon(&self, _row: usize) -> Option<Cow<'_, str>> {
-        self.albums.then_some(Cow::Borrowed("media-optical"))
+        Some(Cow::Borrowed("video-x-generic"))
     }
 
     fn thumbnail(&self, row: usize) -> Option<Image> {
-        let g = self.groups.get(row)?;
-        self.covers
-            .borrow_mut()
-            .get(&album_key(&g.artist, &g.name))
-            .cloned()
+        let m = self.items.get(row)?;
+        let art = PosterModel::art(m);
+        if art.is_empty() {
+            return None;
+        }
+        let path = format!("{}{art}", self.machine);
+        self.thumbs
+            .as_ref()?
+            .get(poster_key(m, &self.machine), m.added_at, Path::new(&path))
     }
 }
 
-pub fn group_by(songs: &[Song], field: fn(&Song) -> &str) -> Vec<(String, Vec<usize>)> {
-    let mut map: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
-    for (i, s) in songs.iter().enumerate() {
-        let name = field(s);
-        let name = if name.is_empty() { "Unknown" } else { name };
-        map.entry(name.to_string()).or_default().push(i);
-    }
-    map.into_iter().collect()
+fn poster_key(m: &Metadata, machine: &str) -> u64 {
+    let mut h = DefaultHasher::new();
+    (machine, m.rating_key.as_str(), PosterModel::art(m)).hash(&mut h);
+    h.finish()
 }

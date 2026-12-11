@@ -40,10 +40,17 @@ pub struct Thumbs {
 
 impl Thumbs {
     pub fn new(make: impl Fn(&Path) -> Option<Image> + Send + Sync + 'static) -> Thumbs {
+        Thumbs::bounded(KEPT, make)
+    }
+
+    pub fn bounded(
+        kept: usize,
+        make: impl Fn(&Path) -> Option<Image> + Send + Sync + 'static,
+    ) -> Thumbs {
         Thumbs {
             make: Arc::new(make),
             waker: RefCell::new(None),
-            slots: RefCell::new(Lru::new(KEPT)),
+            slots: RefCell::new(Lru::new(kept)),
             queue: Arc::new(Mutex::new(VecDeque::new())),
             workers: Arc::new(AtomicUsize::new(0)),
         }

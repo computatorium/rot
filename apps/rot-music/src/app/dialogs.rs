@@ -404,7 +404,7 @@ impl Music {
             return;
         };
         let (_, tag) = self.tags_dialogs.swap_remove(at);
-        if self.plex_dialog(ui, &tag, &r) {
+        if self.plex_dialog(&tag) {
             return;
         }
         let ok = r.is(OK) || r.is(rot_ui::FILE_OK);
@@ -493,7 +493,7 @@ impl Music {
                 corpus,
                 changes,
             } => self.run_tags(ui, ids, corpus, changes),
-            Pending::PlexCode | Pending::PlexBrowser => {}
+            Pending::PlexSignIn => {}
         }
     }
 

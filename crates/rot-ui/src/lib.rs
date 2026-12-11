@@ -4,6 +4,7 @@ mod about;
 mod anim;
 pub mod auth;
 mod clipboard;
+mod device_code;
 mod dialog;
 mod dirty_guard;
 mod edit;
@@ -43,6 +44,7 @@ mod zoom;
 pub use about::{About, about_dialog};
 pub use anim::Tween;
 pub use clipboard::{ClipData, TEXT_MIMES, pick_mime};
+pub use device_code::{DEVICE_CANCEL, DeviceCode};
 pub use dialog::{
     BodyBuilder, ButtonRole, DISCARD_CANCEL, DISCARD_DISCARD, DISCARD_SAVE, DialogBody,
     DialogButton, DialogId, DialogOut, DialogResult, DialogSpec, DialogState, DialogWidth,
