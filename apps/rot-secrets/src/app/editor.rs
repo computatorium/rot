@@ -13,7 +13,9 @@ use rot_vault::Uuid;
 use rot_vault::edit::{Edit, EntryDraft};
 use rot_vault::kinds::{Control, Field, Kind};
 use rot_vault::passkey;
-use rot_vault::view::{EXTRA_URL_PREFIX, NOTES, OTP, PASSWORD, STANDARD_FIELDS, URL, USERNAME};
+use rot_vault::view::{
+    EXTRA_URL_PREFIX, NOTES, OTP, PASSWORD, STANDARD_FIELDS, URL, USERNAME, extra_url_name,
+};
 
 use super::autotype::AutotypeForm;
 use super::detail::Pane;
@@ -195,14 +197,6 @@ fn stored(protected: bool, text: String) -> Value {
 
 fn is_extra_url(name: &str) -> bool {
     name.starts_with(EXTRA_URL_PREFIX)
-}
-
-fn extra_url_name(n: usize) -> String {
-    if n == 0 {
-        EXTRA_URL_PREFIX.to_string()
-    } else {
-        format!("{EXTRA_URL_PREFIX}_{n}")
-    }
 }
 
 fn parse_date(text: &str) -> Option<CivilDate> {

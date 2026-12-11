@@ -10,6 +10,7 @@ pub const RELYING_PARTY: &str = "KPEX_PASSKEY_RELYING_PARTY";
 pub const USER_HANDLE: &str = "KPEX_PASSKEY_USER_HANDLE";
 pub const FLAG_BE: &str = "KPEX_PASSKEY_FLAG_BE";
 pub const FLAG_BS: &str = "KPEX_PASSKEY_FLAG_BS";
+pub const TAG: &str = "Passkey";
 pub const ATTRIBUTES: [&str; 7] = [
     USERNAME,
     CREDENTIAL_ID,
@@ -91,7 +92,7 @@ impl Passkey {
             (USERNAME.to_string(), Value::Plain(self.username.clone())),
             (
                 CREDENTIAL_ID.to_string(),
-                Value::Plain(self.credential_id.clone()),
+                Value::Protected(Secret::new(self.credential_id.clone())),
             ),
             (
                 PRIVATE_KEY.to_string(),

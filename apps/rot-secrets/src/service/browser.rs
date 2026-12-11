@@ -225,8 +225,7 @@ impl Shared {
         let Ok(peer) = rot_sys::ipc::peer(&stream) else {
             return;
         };
-        if peer.uid != rot_sys::user::euid() || peer.exe().as_deref() != Some(self.host.as_path())
-        {
+        if peer.uid != rot_sys::user::euid() || peer.exe().as_deref() != Some(self.host.as_path()) {
             return;
         }
         let Some(browser) = browser_of(peer.parent_exe().as_deref()) else {

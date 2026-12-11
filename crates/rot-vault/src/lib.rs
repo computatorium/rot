@@ -1,6 +1,6 @@
 pub mod agent;
-pub mod browser;
 pub mod autotype;
+pub mod browser;
 pub mod edit;
 mod error;
 pub mod fdo;

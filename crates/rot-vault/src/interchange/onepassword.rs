@@ -16,7 +16,7 @@ use crate::edit::EntryDraft;
 use crate::error::{Result, VaultError};
 use crate::kinds::Kind;
 use crate::passkey::{self, Passkey};
-use crate::view::EXTRA_URL_PREFIX;
+use crate::view::extra_url_name;
 
 const DATA: &str = "export.data";
 const FILES: &str = "files/";
@@ -424,6 +424,9 @@ impl Builder<'_> {
         if self.draft.url.is_empty() {
             self.draft.url = key.url();
         }
+        if !self.draft.tags.iter().any(|t| t == passkey::TAG) {
+            self.draft.tags.push(passkey::TAG.to_string());
+        }
         self.draft.custom.extend(key.fields());
     }
 }
@@ -485,9 +488,7 @@ fn record(item: Item, mut folder: Vec<String>, archive: &Archive) -> (Record, Ve
     let mut urls = urls.into_iter();
     draft.url = urls.next().unwrap_or_default();
     for (n, extra) in urls.enumerate() {
-        draft
-            .custom
-            .push((format!("{EXTRA_URL_PREFIX}_{}", n + 1), Value::Plain(extra)));
+        draft.custom.push((extra_url_name(n), Value::Plain(extra)));
     }
     let mut builder = Builder {
         draft,

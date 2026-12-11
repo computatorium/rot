@@ -11,8 +11,10 @@ const DENY: &str = "deny";
 static ASKING: Mutex<()> = Mutex::new(());
 
 pub fn program_name(exe: Option<&Path>) -> String {
-    exe.and_then(|p| p.file_name())
-        .map_or_else(|| "A program".to_string(), |n| n.to_string_lossy().into_owned())
+    exe.and_then(|p| p.file_name()).map_or_else(
+        || "A program".to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 pub fn ask(summary: &str, body: &str) -> bool {

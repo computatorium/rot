@@ -156,6 +156,14 @@ pub(crate) fn expiry_flags(entry: &Entry, now: i64, days: i64) -> HealthFlags {
     }
 }
 
+pub fn extra_url_name(n: usize) -> String {
+    if n == 0 {
+        EXTRA_URL_PREFIX.to_string()
+    } else {
+        format!("{EXTRA_URL_PREFIX}_{n}")
+    }
+}
+
 pub(crate) fn urls(entry: &Entry) -> impl Iterator<Item = &str> {
     entry
         .fields

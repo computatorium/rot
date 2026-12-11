@@ -89,7 +89,9 @@ impl Session {
             .into_iter()
             .find(|(_, login)| login.id == id)?;
         Some(Credential {
-            username: self.reveal(uuid, USERNAME).map(|s| s.expose().to_string())?,
+            username: self
+                .reveal(uuid, USERNAME)
+                .map(|s| s.expose().to_string())?,
             password: self.reveal(uuid, PASSWORD)?,
             totp: self.totp(uuid, rot_core::fmt::now()).map(|c| c.code),
         })
