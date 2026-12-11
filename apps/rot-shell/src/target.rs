@@ -13,6 +13,7 @@ pub enum Target {
     Media,
     Keyboard,
     Bell,
+    Bluetooth,
 }
 
 const KIND_SHIFT: u32 = 32;
@@ -32,6 +33,7 @@ impl Target {
             Target::Media => (8, 0),
             Target::Keyboard => (9, 0),
             Target::Bell => (10, 0),
+            Target::Bluetooth => (11, 0),
         };
         kind << KIND_SHIFT | value
     }
@@ -50,6 +52,7 @@ impl Target {
             8 => Some(Target::Media),
             9 => Some(Target::Keyboard),
             10 => Some(Target::Bell),
+            11 => Some(Target::Bluetooth),
             _ => None,
         }
     }

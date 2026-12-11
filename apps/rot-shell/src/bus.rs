@@ -17,6 +17,7 @@ use crate::{Msg, notifyd, polkit, tray};
 pub struct Uses {
     pub battery: bool,
     pub network: bool,
+    pub bluetooth: bool,
     pub volume: bool,
     pub tray: bool,
 }
@@ -91,6 +92,7 @@ impl<T: Clone> Gate<T> {
 struct Gates {
     battery: Gate<()>,
     network: Gate<()>,
+    bluetooth: Gate<()>,
     tray: Gate<()>,
     volume: Gate<Reader>,
 }
@@ -118,6 +120,9 @@ impl Bus {
         if uses.network != self.uses.network {
             self.gates.network.set(on(uses.network));
         }
+        if uses.bluetooth != self.uses.bluetooth {
+            self.gates.bluetooth.set(on(uses.bluetooth));
+        }
         if uses.tray != self.uses.tray {
             self.gates.tray.set(on(uses.tray));
         }
@@ -136,6 +141,7 @@ pub fn start(waker: Waker, uses: Uses) -> (Bus, Reader) {
     let gates = Gates {
         battery: Gate::new(on(uses.battery)),
         network: Gate::new(on(uses.network)),
+        bluetooth: Gate::new(on(uses.bluetooth)),
         tray: Gate::new(on(uses.tray)),
         volume: Gate::new(volume.clone()),
     };
@@ -185,8 +191,11 @@ async fn system_bus(waker: &Waker, gates: &Gates) {
             async move {
                 future::try_zip(
                     future::try_zip(
-                        gates.battery.run(|()| sys::battery(&conn, &w)),
-                        gates.network.run(|()| sys::network(&conn, &w)),
+                        future::try_zip(
+                            gates.battery.run(|()| sys::battery(&conn, &w)),
+                            gates.network.run(|()| sys::network(&conn, &w)),
+                        ),
+                        gates.bluetooth.run(|()| sys::bluetooth(&conn, &w)),
                     ),
                     polkit::serve(&conn),
                 )

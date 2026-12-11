@@ -21,6 +21,7 @@ pub enum Module {
     Battery,
     Volume,
     Network,
+    Bluetooth,
 
     Tray,
     Taskbar,

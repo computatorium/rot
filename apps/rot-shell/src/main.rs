@@ -27,6 +27,7 @@ use serde_json::json;
 pub enum Msg {
     Battery(Option<sys::Battery>),
     Network(sys::Net),
+    Bluetooth(Option<sys::Bt>),
     Volume(Option<sys::Vol>),
     Notify(Box<notify::Incoming>),
     CloseNotification(u32),

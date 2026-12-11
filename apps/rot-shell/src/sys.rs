@@ -5,7 +5,7 @@ use rot_desktop::audio::{self, DEFAULT_SINK as SINK, Reader};
 pub use rot_desktop::brightness::Backlight;
 pub use rot_desktop::mpris::{Control, Track};
 pub use rot_desktop::upower::{Battery, BatteryState};
-use rot_desktop::{brightness, mpris, nm, upower};
+use rot_desktop::{bluez, brightness, mpris, nm, upower};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_ui::Waker;
@@ -53,6 +53,24 @@ impl From<Option<nm::Status>> for Net {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bt {
+    pub adapter: String,
+    pub powered: bool,
+    pub connected: usize,
+}
+
+impl Bt {
+    fn of(s: bluez::BtState) -> Option<Bt> {
+        let a = s.adapter?;
+        Some(Bt {
+            adapter: a.path,
+            powered: a.powered,
+            connected: s.devices.iter().filter(|d| d.connected).count(),
+        })
+    }
+}
+
 pub const PROGRAM: &str = "rot-shell";
 
 pub async fn battery(conn: &Connection, tx: &Tx) -> Result<(), String> {
@@ -67,6 +85,20 @@ pub async fn network(conn: &Connection, tx: &Tx) -> Result<(), String> {
         tx.send(Msg::Network(p.into()))
     })
     .await
+}
+
+pub async fn bluetooth(conn: &Connection, tx: &Tx) -> Result<(), String> {
+    bluez::watch_state(conn, PROGRAM, "bluetooth module", |s| {
+        tx.send(Msg::Bluetooth(s.and_then(Bt::of)))
+    })
+    .await
+}
+
+pub fn set_bluetooth_power(conn: &Connection, adapter: String, on: bool) {
+    let own = conn.clone();
+    rot_desktop::abus::detach(conn, PROGRAM, "bluetooth power", async move {
+        bluez::set_power(&own, &adapter, on).await
+    });
 }
 
 pub async fn media(conn: &Connection, tx: &Tx) -> Result<(), String> {

@@ -1,4 +1,5 @@
-use crate::backends::bluez::{Adapter, AgentEvent, AskKind, BtDevice, BtState};
+use crate::backends::bluez::{AgentEvent, AskKind};
+use rot_desktop::bluez::{Adapter, BtDevice, BtState};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
 

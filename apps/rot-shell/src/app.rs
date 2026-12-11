@@ -452,6 +452,10 @@ impl Shell {
                 self.model.net = n;
                 self.bars_dirty = true;
             }
+            Msg::Bluetooth(b) => {
+                self.model.bluetooth = b;
+                self.bars_dirty = true;
+            }
             Msg::Volume(v) => {
                 let changed = match (&self.model.volume, &v) {
                     (Some(old), Some(new)) if old != new => Some(new.clone()),
@@ -610,6 +614,9 @@ impl Shell {
             (Target::Bar, PointerEvent::Leave) => self.bar_left(),
             (Target::Media, PointerEvent::Click { button, .. }) => self.media_click(button),
             (Target::Keyboard, PointerEvent::Click { button, .. }) => self.keyboard_click(button),
+            (Target::Bluetooth, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
+                self.bluetooth_toggle();
+            }
             (Target::Bell, PointerEvent::Click { button, .. }) => {
                 self.bell_click(host, surface, button);
             }
@@ -890,6 +897,12 @@ impl Shell {
         }
     }
 
+    fn bluetooth_toggle(&self) {
+        if let (Some(bt), Some(c)) = (&self.model.bluetooth, &self.system) {
+            sys::set_bluetooth_power(c, bt.adapter.clone(), !bt.powered);
+        }
+    }
+
     fn keyboard_click(&self, button: u32) {
         let step = match button {
             BUTTON_LEFT => "next",
@@ -949,6 +962,7 @@ impl Shell {
         bus::Uses {
             battery: self.model.uses(Module::Battery),
             network: self.model.uses(Module::Network),
+            bluetooth: self.model.uses(Module::Bluetooth),
             volume: self.model.uses(Module::Volume),
             tray: self.model.uses(Module::Tray),
         }

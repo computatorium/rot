@@ -25,7 +25,7 @@ pub mod wallpaper;
 
 use crate::backends::alerts::AlertState;
 use crate::backends::audio::AudioState;
-use crate::backends::bluez::BtState;
+use rot_desktop::bluez::BtState;
 use crate::backends::login::LoginState;
 use crate::backends::mime::MimeState;
 use crate::backends::nm::NetState;

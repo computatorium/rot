@@ -1,6 +1,6 @@
 use crate::config::{Config, Module};
 use crate::notify::{Queue, QueueConfig};
-use crate::sys::{Backlight, Battery, Net, Track, Vol};
+use crate::sys::{Backlight, Battery, Bt, Net, Track, Vol};
 use crate::tray::Item;
 use crate::wmlink::Layouts;
 
@@ -10,6 +10,7 @@ pub struct Model {
     pub battery: Option<Battery>,
     pub volume: Option<Vol>,
     pub net: Net,
+    pub bluetooth: Option<Bt>,
     pub clock_text: String,
     pub tray: Vec<Item>,
     pub brightness: Option<Backlight>,
@@ -41,6 +42,7 @@ impl Model {
             battery: None,
             volume: None,
             net: Net::UNAVAILABLE,
+            bluetooth: None,
             clock_text: String::new(),
             tray: Vec::new(),
             brightness: None,
