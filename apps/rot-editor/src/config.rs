@@ -3,12 +3,6 @@ use serde::Deserialize;
 
 pub const SCHEMA: &str = include_str!("../data/editor.schema.toml");
 
-pub const MIGRATIONS: rot_core::config::Migrations<'static> = &[|t| {
-    if let Some(e) = t.get_mut("editor").and_then(|e| e.as_table_mut()) {
-        e.remove("toolbar");
-    }
-}];
-
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {

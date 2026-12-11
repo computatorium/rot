@@ -1,14 +1,7 @@
-use rot_core::config::Migrations;
 use rot_ui::KeyMap;
 use serde::Deserialize;
 
 pub const SCHEMA: &str = include_str!("../data/explorer.schema.toml");
-
-pub const MIGRATIONS: Migrations<'static> = &[|t| {
-    if let Some(e) = t.get_mut("explorer").and_then(|e| e.as_table_mut()) {
-        e.remove("terminal");
-    }
-}];
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
