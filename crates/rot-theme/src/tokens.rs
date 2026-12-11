@@ -192,9 +192,7 @@ pub enum TextRole {
     Mono,
 }
 
-pub const TEXT_CONTRAST: f64 = 4.5;
-
-pub const FOCUS_CONTRAST: f64 = 4.5;
+pub(crate) const TEXT_CONTRAST: f64 = 4.5;
 
 pub(crate) const INDICATOR_CONTRAST: f64 = 3.0;
 
@@ -262,7 +260,7 @@ pub struct NamedAccent {
     pub color: Rgba,
 }
 
-pub const ACCENTS: [NamedAccent; 9] = [
+pub(crate) const ACCENTS: [NamedAccent; 9] = [
     NamedAccent {
         name: "blue",
         color: Rgba::rgb(0x35, 0x84, 0xe4),
@@ -392,12 +390,13 @@ impl Tokens {
             .clone();
 
         if let Some(AccentSetting::Color(c)) = overrides.accent {
-            colors.accent = c;
-            colors.focused = c
-                .ensure_contrast(&colors.background, FOCUS_CONTRAST)
-                .ensure_contrast(&colors.surface, FOCUS_CONTRAST);
+            let ring = c
+                .ensure_contrast(&colors.background, INDICATOR_CONTRAST)
+                .ensure_contrast(&colors.surface, INDICATOR_CONTRAST);
+            colors.accent = ring;
+            colors.focused = ring;
             colors.accent_text =
-                Rgba::text_on(&c, &[colors.background, colors.text], TEXT_CONTRAST);
+                Rgba::text_on(&ring, &[colors.background, colors.text], TEXT_CONTRAST);
         }
         let accent_fg = colors
             .accent

@@ -303,9 +303,10 @@ impl Widget for MenuBar {
                 let cb = t.caret(idx + mc.len_utf8());
                 let x0 = crate::widgets::at_px(tx, ca.x, s);
                 let x1 = crate::widgets::at_px(tx, cb.x, s);
-                let uy = crate::widgets::at_px(ty, t.first_baseline(), s) + 1;
+                let ul = cx.line(cx.theme.metrics.border);
+                let uy = crate::widgets::at_px(ty, t.first_baseline(), s) + ul;
                 cx.painter
-                    .fill(PxRect::new(x0, uy, x1.max(x0 + 1), uy + cx.line(1.0)), fg);
+                    .fill(PxRect::new(x0, uy, x1.max(x0 + 1), uy + ul), fg);
             }
         }
         cx.painter.set_clip(clip);

@@ -347,11 +347,17 @@ impl Widget for List {
             }
             if ring && selected {
                 cx.painter.set_clip(list_clip.intersect(&rp));
-                cx.painter
-                    .frame(rp, cx.line(cx.theme.metrics.border), look.focus);
+                let fw = cx.line(cx.theme.metrics.border);
+                cx.painter.frame(rp.inset(fw), fw, look.selection_text);
             }
         }
         cx.painter.set_clip(clip);
+        if ring {
+            cx.painter.set_clip(list_clip);
+            cx.painter
+                .frame(cx.px, cx.line(cx.theme.metrics.border), look.focus);
+            cx.painter.set_clip(clip);
+        }
         if overflow {
             let w = px(cx.theme.metrics.scrollbar, s);
             let strip = PxRect::new(cx.px.x1 - w, cx.px.y0, cx.px.x1, cx.px.y1);

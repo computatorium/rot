@@ -272,9 +272,10 @@ impl Widget for MenuPanel {
                     crate::widgets::at_px(tx, a.x, s),
                     crate::widgets::at_px(tx, b.x, s),
                 );
-                let uy = crate::widgets::at_px(ty, lt.first_baseline(), s) + 1;
+                let ul = cx.line(cx.theme.metrics.border);
+                let uy = crate::widgets::at_px(ty, lt.first_baseline(), s) + ul;
                 cx.painter
-                    .fill(PxRect::new(x0, uy, x1.max(x0 + 1), uy + cx.line(1.0)), fg);
+                    .fill(PxRect::new(x0, uy, x1.max(x0 + 1), uy + ul), fg);
             }
 
             let right = if matches!(it.kind, ItemKind::Submenu(_)) {

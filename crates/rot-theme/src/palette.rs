@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::color::Rgba;
 use crate::error::ThemeError;
 use crate::scheme::Scheme;
-use crate::tokens::{FOCUS_CONTRAST, INDICATOR_CONTRAST, Mode, TEXT_CONTRAST};
+use crate::tokens::{INDICATOR_CONTRAST, Mode, TEXT_CONTRAST};
 
 pub const PALETTE_SCHEMA: u32 = 1;
 
@@ -159,7 +159,7 @@ impl Palette {
         let both = |fg: Rgba| at(fg, TEXT_CONTRAST);
         let text = both(c("base05")?);
         let muted = both(c("base04")?);
-        let accent = at(c("base0D")?, FOCUS_CONTRAST);
+        let accent = at(c("base0D")?, INDICATOR_CONTRAST);
         let on = |state: Rgba| Rgba::text_on(&state, &[bg, text], TEXT_CONTRAST);
         let (urgent, warning, success, info) = (
             both(c("base08")?),

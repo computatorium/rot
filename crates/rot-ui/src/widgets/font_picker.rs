@@ -1,20 +1,18 @@
-use crate::widget::{Constraint, MeasureCx, Measured};
-use std::time::{Duration, Instant};
+use crate::popup::PopupSpec;
+use crate::widget::{
+    Access, Constraint, Cx, Event, Input, MeasureCx, Measured, PaintCx, Role, Widget,
+};
 
-use crate::popup::{PopupResult, PopupSpec};
-use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
+use super::combo::{ComboList, Dropdown, Step, step_index};
 
-use super::combo::{ComboList, paint_dropdown};
-
-const REOPEN_GUARD: Duration = Duration::from_millis(250);
+const MISSING: &str = "not in the list";
 
 pub struct FontPicker {
     value: String,
     monospace: bool,
-    open: bool,
-    dismissed: Option<Instant>,
-    arrow: super::Glyph,
+    dropdown: Dropdown,
     choices: Vec<String>,
+    installed: Option<bool>,
 }
 
 impl FontPicker {
@@ -22,10 +20,9 @@ impl FontPicker {
         FontPicker {
             value: value.into(),
             monospace: false,
-            open: false,
-            dismissed: None,
-            arrow: super::Glyph::default(),
+            dropdown: Dropdown::default(),
             choices: Vec::new(),
+            installed: None,
         }
     }
 
@@ -43,21 +40,26 @@ impl FontPicker {
             return false;
         }
         self.value = value.to_string();
+        self.installed = None;
         true
     }
 
-    fn open(&mut self, cx: &mut Cx<'_>) {
-        let families = if self.monospace {
-            cx.text.monospace_families()
+    fn families(&self, text: &mut rot_text::TextSystem) -> Vec<String> {
+        let all = if self.monospace {
+            text.monospace_families()
         } else {
-            cx.text.families()
+            text.families()
         };
-        self.choices = families.into_iter().map(|f| f.name).collect();
+        all.into_iter().map(|f| f.name).collect()
+    }
+
+    fn open(&mut self, cx: &mut Cx<'_>) {
+        self.choices = self.families(cx.text);
         if self.choices.is_empty() {
             return;
         }
         let selected = self.choices.iter().position(|f| *f == self.value);
-        self.open = true;
+        self.dropdown.opened();
         let content = ComboList::families(self.choices.clone(), selected);
         let mut spec = PopupSpec::below(cx.bounds, content);
         spec.min_width = cx.bounds.w();
@@ -65,9 +67,9 @@ impl FontPicker {
         cx.repaint();
     }
 
-    fn choose(&mut self, cx: &mut Cx<'_>, i: usize) {
-        if let Some(name) = self.choices.get(i)
-            && self.set_value(&name.clone())
+    fn choose(&mut self, cx: &mut Cx<'_>, name: Option<String>) {
+        if let Some(name) = name
+            && self.set_value(&name)
         {
             cx.emit(Event::Changed(cx.id));
         }
@@ -77,64 +79,54 @@ impl FontPicker {
 
 impl Widget for FontPicker {
     fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
-        let look = cx.look(&cx.theme.button);
-        let h = cx.theme.metrics.control_h;
-        let b = super::control_baseline(cx, &look, h);
-        Measured::from((cx.theme.metrics.form_control_w, h)).with_baseline(b)
+        let w = cx.theme.metrics.form_control_w;
+        Dropdown::measured(cx, |_| w)
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
-        let family = (!self.value.is_empty()).then_some(self.value.as_str());
-        paint_dropdown(cx, &self.value, family, self.open, &mut self.arrow);
+        let installed = match self.installed {
+            Some(known) => known,
+            None => {
+                let known = self.value.is_empty() || self.families(cx.text).contains(&self.value);
+                self.installed = Some(known);
+                known
+            }
+        };
+        if installed {
+            let family = (!self.value.is_empty()).then_some(self.value.as_str());
+            self.dropdown.paint(cx, &self.value, family);
+        } else {
+            let text = format!("{} ({MISSING})", self.value);
+            self.dropdown.paint(cx, &text, None);
+        }
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
-        match ev {
-            Input::PointerEnter | Input::PointerLeave => {
-                cx.repaint();
-                false
-            }
-            Input::Press {
-                button: BUTTON_LEFT,
-                ..
-            } => {
-                let again = self.dismissed.is_some_and(|t| t.elapsed() < REOPEN_GUARD);
-                if !self.open && !again {
-                    self.open(cx);
-                }
+        match self.dropdown.handle(cx, ev) {
+            Step::Open => {
+                self.open(cx);
                 true
             }
-            Input::Release {
-                button: BUTTON_LEFT,
-                ..
-            } => true,
-            Input::Popup(r) => {
-                self.open = false;
-                match r {
-                    PopupResult::Index(i) => self.choose(cx, *i),
-                    _ => {
-                        self.dismissed = Some(Instant::now());
-                        cx.repaint();
-                    }
-                }
+            Step::Choose(i) => {
+                let name = self.choices.get(i).cloned();
+                self.choose(cx, name);
                 true
             }
-            Input::Key(k) if !k.mods.ctrl && !k.mods.shift => {
-                let open_key = matches!(k.key, Key::Enter | Key::Space | Key::F(4))
-                    || (k.key == Key::Down && k.mods.alt);
-                if open_key {
-                    if !self.open {
-                        self.open(cx);
+            Step::Used => true,
+            Step::Ignored => match ev {
+                Input::Key(k) if !k.mods.ctrl && !k.mods.alt => {
+                    let names = self.families(cx.text);
+                    let current = names.iter().position(|f| *f == self.value);
+                    match step_index(k.key, current, names.len()) {
+                        Some(i) => {
+                            self.choose(cx, names.into_iter().nth(i));
+                            true
+                        }
+                        None => false,
                     }
-                    return true;
                 }
-                false
-            }
-            Input::FocusIn | Input::FocusOut => {
-                cx.repaint();
-                false
-            }
-            _ => false,
+                _ => false,
+            },
         }
     }
 
@@ -142,10 +134,13 @@ impl Widget for FontPicker {
         true
     }
 
+    fn invalidate(&mut self) {
+        self.installed = None;
+    }
+
     fn access(&self) -> Access {
         Access {
             role: Role::ComboBox,
-            label: Some("Font".into()),
             value: Some(self.value.clone()),
             ..Access::default()
         }
