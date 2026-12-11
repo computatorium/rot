@@ -1017,14 +1017,13 @@ impl CanvasDelegate for View {
         self.scale = cx.scale;
         self.view = (cx.bounds.w(), cx.bounds.h());
         let colors = cx.theme.tokens.colors.clone();
-        let (current_hit, selected) = if cx.focused && cx.window_focused {
-            (colors.selection, colors.selection)
+        let tokens = &cx.theme.tokens;
+        let selected = if cx.focused && cx.window_focused {
+            tokens.selection_soft
         } else {
-            (
-                cx.theme.tokens.selection_quiet,
-                cx.theme.tokens.selection_quiet,
-            )
+            tokens.selection_quiet
         };
+        let current_hit = colors.selection;
         let back = if self.presenting {
             Rgba::BLACK
         } else {

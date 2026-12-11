@@ -15,15 +15,16 @@ use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Change, ClipData, Column, ColumnWidth, ComboBox,
     Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, FILE_OK,
     FileActions, FileDialog, FileOutcome, FindBar, Fit, IconGrid, Id, Image, JobFailed, KeyPress,
-    Label, Layout, List, ListRow, Menu, MenuBar, MenuItem, MenuSpec, Message, Separator, Space,
-    SpinBox, SplitPane, StatusBar, Table, TableModel, Tabs, Tone, ToolItem, Toolbar, ToolbarView,
-    TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
+    Label, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec, Message,
+    Separator, Space, SpinBox, SplitPane, StatusBar, Table, TableModel, Tabs, Tone, ToolItem,
+    Toolbar, ToolbarView, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
 };
 
 use crate::Start;
 use crate::config::{self, Config};
 use crate::engine::{
-    self, Body, Field, FieldKind, Handle, Info, OutlineItem, PageEdit, Rc4, Reply, Request, Target,
+    self, Body, Field, FieldKind, Handle, Info, OutlineItem, PageEdit, Quarter, Rc4, Reply,
+    Request, Target,
 };
 use crate::print;
 use crate::state::{self, Entry, State};
@@ -105,6 +106,7 @@ enum Tag {
     Password,
     Field { page: usize, field: Field },
     Mark { page: usize, index: usize },
+    DeletePages(Vec<usize>),
     Note { page: usize, at: (f32, f32) },
 }
 
@@ -258,6 +260,20 @@ struct Open {
     pending: Option<Stamp>,
 }
 
+#[derive(Clone)]
+struct PageState {
+    page: usize,
+    bookmarks: Vec<usize>,
+    history: Vec<usize>,
+    forward: Vec<usize>,
+}
+
+enum PageCommand {
+    Earlier,
+    Later,
+    Turn(Quarter),
+}
+
 struct Searching {
     id: u64,
     hits: BTreeMap<usize, Vec<Rc4>>,
@@ -319,6 +335,9 @@ pub struct Reader {
     after_save: Option<Then>,
     ctx: Option<Context>,
     bookmarks: Vec<usize>,
+    page_undo: Vec<PageState>,
+    page_redo: Vec<PageState>,
+    editing: bool,
     can_print: bool,
     files: FileActions,
     db: MimeDb,
@@ -373,6 +392,9 @@ fn menu_bar(state: &State, cfg: &Config, toolbar: bool) -> MenuBar {
         .chain(FileActions::items())
         .collect(),
         edit: vec![
+            MenuItem::new("Undo page change", "undo"),
+            MenuItem::new("Redo page change", "redo"),
+            MenuItem::separator(),
             MenuItem::new("Copy", "copy"),
             MenuItem::new("Select all", "select_all"),
             MenuItem::separator(),
@@ -389,8 +411,9 @@ fn menu_bar(state: &State, cfg: &Config, toolbar: bool) -> MenuBar {
                 Menu::new(vec![
                     MenuItem::new("Move earlier", "page_earlier"),
                     MenuItem::new("Move later", "page_later"),
-                    MenuItem::new("Turn right and keep", "page_turn"),
-                    MenuItem::new("Delete page", "page_delete"),
+                    MenuItem::new("Turn left", "page_turn_left"),
+                    MenuItem::new("Turn right", "page_turn_right"),
+                    MenuItem::new("Delete\u{2026}", "page_delete"),
                 ]),
             ),
         ],
@@ -539,7 +562,7 @@ impl Reader {
         let grid = ui.add(
             side_tabs,
             IconGrid::new(ThumbModel(thumbs.clone()))
-                .multi(false)
+                .multi(true)
                 .icon_size(m.icon_xl2),
             Layout::default().grow(1.0),
         );
@@ -623,6 +646,9 @@ impl Reader {
             after_save: None,
             ctx: None,
             bookmarks: Vec::new(),
+            page_undo: Vec::new(),
+            page_redo: Vec::new(),
+            editing: false,
             can_print: print::available(),
             files: FileActions::new(SELF_IDS),
             db: MimeDb::load_system(),
@@ -716,14 +742,151 @@ impl Reader {
             .is_some_and(|i| i.pdf)
     }
 
-    fn edit_page(&mut self, ui: &mut Ui, edit: PageEdit) {
-        let page = self.current(ui);
-        let target = edit.lands_on(page, self.pages());
-        let Some(d) = &mut self.doc else { return };
-        if d.handle.send(Request::EditPage { page, edit }) {
-            d.dirty = true;
-            self.restore = Some(target);
+    fn page_state(&self, ui: &Ui) -> PageState {
+        PageState {
+            page: self.current(ui),
+            bookmarks: self.bookmarks.clone(),
+            history: self.history.clone(),
+            forward: self.forward.clone(),
         }
+    }
+
+    fn restore_state(&mut self, ui: &mut Ui, state: PageState) {
+        self.restore = Some(state.page);
+        self.bookmarks = state.bookmarks;
+        self.history = state.history;
+        self.forward = state.forward;
+        self.sync_bookmarks(ui);
+    }
+
+    fn selected_pages(&self, ui: &Ui) -> Vec<usize> {
+        let mut pages: Vec<usize> = ui
+            .get(self.grid)
+            .map(|g| g.selected_keys().into_iter().map(|k| k as usize).collect())
+            .unwrap_or_default();
+        if pages.is_empty() {
+            pages.push(self.current(ui));
+        }
+        pages.sort_unstable();
+        pages
+    }
+
+    fn page_command(&mut self, ui: &mut Ui, command: PageCommand) {
+        let selected = self.selected_pages(ui);
+        let edit = match command {
+            PageCommand::Earlier => selected
+                .first()
+                .filter(|p| **p > 0)
+                .map(|p| PageEdit::Move {
+                    from: *p,
+                    to: p - 1,
+                }),
+            PageCommand::Later => {
+                selected
+                    .last()
+                    .filter(|p| **p + 1 < self.pages())
+                    .map(|p| PageEdit::Move {
+                        from: *p,
+                        to: p + 1,
+                    })
+            }
+            PageCommand::Turn(toward) => Some(PageEdit::Turn {
+                pages: selected,
+                toward,
+            }),
+        };
+        if let Some(edit) = edit {
+            self.edit_pages(ui, edit);
+        }
+    }
+
+    fn confirm_delete_pages(&mut self, ui: &mut Ui) {
+        let pages = self.selected_pages(ui);
+        if pages.len() >= self.pages() {
+            self.problem(ui, "A document needs at least one page.");
+            return;
+        }
+        let what = rot_core::fmt::count(pages.len(), "page", "pages");
+        let spec = rot_ui::MessageDialog::confirm(
+            "Delete pages",
+            format!("Delete {what} from this document?"),
+            "Delete",
+        )
+        .destructive()
+        .change("The change can be undone until the document is closed.")
+        .spec();
+        ui.open_dialog_tagged(spec, Tag::DeletePages(pages));
+    }
+
+    fn edit_pages(&mut self, ui: &mut Ui, edit: PageEdit) {
+        let state = self.page_state(ui);
+        let target = edit.lands_on(state.page, self.pages());
+        let Some(d) = &self.doc else { return };
+        if !d.handle.send(Request::EditPage(edit.clone())) {
+            return;
+        }
+        self.page_undo.push(state);
+        self.page_redo.clear();
+        self.remap_pages(ui, &edit);
+        self.restore = Some(target);
+        self.editing = true;
+    }
+
+    fn undo_pages(&mut self, ui: &mut Ui) {
+        let Some(prior) = self.page_undo.pop() else {
+            return;
+        };
+        let now = self.page_state(ui);
+        if self
+            .doc
+            .as_ref()
+            .is_some_and(|d| d.handle.send(Request::UndoPages))
+        {
+            self.page_redo.push(now);
+            self.restore_state(ui, prior);
+            self.editing = true;
+        }
+    }
+
+    fn redo_pages(&mut self, ui: &mut Ui) {
+        let Some(next) = self.page_redo.pop() else {
+            return;
+        };
+        let now = self.page_state(ui);
+        if self
+            .doc
+            .as_ref()
+            .is_some_and(|d| d.handle.send(Request::RedoPages))
+        {
+            self.page_undo.push(now);
+            self.restore_state(ui, next);
+            self.editing = true;
+        }
+    }
+
+    fn remap_pages(&mut self, ui: &mut Ui, edit: &PageEdit) {
+        let map = |v: &mut Vec<usize>| *v = v.iter().filter_map(|p| edit.map(*p)).collect();
+        map(&mut self.bookmarks);
+        self.bookmarks.sort_unstable();
+        self.bookmarks.dedup();
+        map(&mut self.history);
+        map(&mut self.forward);
+        if let Some(s) = self.search.take()
+            && s.done
+        {
+            let hits = s
+                .hits
+                .into_iter()
+                .filter_map(|(p, r)| edit.map(p).map(|n| (n, r)))
+                .collect();
+            let order = s
+                .order
+                .into_iter()
+                .filter_map(|(p, i)| edit.map(p).map(|n| (n, i)))
+                .collect();
+            self.search = Some(Searching { hits, order, ..s });
+        }
+        self.sync_bookmarks(ui);
     }
 
     fn current(&self, ui: &Ui) -> usize {
@@ -761,6 +924,8 @@ impl Reader {
         self.with_view(ui, View::close);
         self.search = None;
         self.history.clear();
+        self.page_undo.clear();
+        self.page_redo.clear();
         self.forward.clear();
         self.restore = page;
         self.resume = None;
@@ -938,6 +1103,13 @@ impl Reader {
                 self.sync_find(ui);
             }
             Body::Edited(result) => self.edited(ui, result),
+            Body::PageEditFailed(e) => {
+                self.editing = false;
+                self.restore = None;
+                self.page_undo.clear();
+                self.page_redo.clear();
+                self.problem(ui, e);
+            }
             Body::Saved(result) => self.saved(ui, result),
         }
     }
@@ -951,6 +1123,10 @@ impl Reader {
         let mut cells = OutlineCells::default();
         let roots = cells.load(&info.outline);
         d.info = Some(info);
+        if self.editing {
+            d.dirty = true;
+            self.editing = false;
+        }
         if !reflow && self.restore.is_none() {
             self.restore = Some(0);
         }
@@ -1340,9 +1516,14 @@ impl Reader {
         self.enable(ui, "highlight", pdf);
         self.enable(ui, "add_note", pdf);
         self.enable(ui, "delete_mark", pdf);
-        for c in ["page_earlier", "page_later", "page_turn", "page_delete"] {
-            self.enable(ui, c, pdf);
-        }
+        let (at, count) = (self.current(ui), self.pages());
+        self.enable(ui, "page_earlier", pdf && at > 0);
+        self.enable(ui, "page_later", pdf && at + 1 < count);
+        self.enable(ui, "page_turn_left", pdf);
+        self.enable(ui, "page_turn_right", pdf);
+        self.enable(ui, "page_delete", pdf && count > 1);
+        self.enable(ui, "undo", pdf && !self.page_undo.is_empty());
+        self.enable(ui, "redo", pdf && !self.page_redo.is_empty());
         self.enable(ui, "back", !self.history.is_empty());
         self.enable(ui, "forward", !self.forward.is_empty());
         self.enable(
@@ -1911,6 +2092,11 @@ impl Reader {
                     });
                 }
             }
+            Tag::DeletePages(pages) => {
+                if result.is(MESSAGE_CONFIRM) {
+                    self.edit_pages(ui, PageEdit::Delete(pages));
+                }
+            }
             Tag::Mark { page, index } => {
                 if result.is(OK)
                     && let Some(d) = &self.doc
@@ -2038,10 +2224,13 @@ impl Reader {
             "highlight" => self.highlight(ui),
             "add_note" => self.add_note(ui),
             "delete_mark" => self.delete_mark(ui),
-            "page_earlier" => self.edit_page(ui, PageEdit::Earlier),
-            "page_later" => self.edit_page(ui, PageEdit::Later),
-            "page_turn" => self.edit_page(ui, PageEdit::TurnRight),
-            "page_delete" => self.edit_page(ui, PageEdit::Delete),
+            "page_earlier" => self.page_command(ui, PageCommand::Earlier),
+            "page_later" => self.page_command(ui, PageCommand::Later),
+            "page_turn_left" => self.page_command(ui, PageCommand::Turn(Quarter::Left)),
+            "page_turn_right" => self.page_command(ui, PageCommand::Turn(Quarter::Right)),
+            "page_delete" => self.confirm_delete_pages(ui),
+            "undo" => self.undo_pages(ui),
+            "redo" => self.redo_pages(ui),
             "preferences" => {
                 if let Some(e) = self.component.open_preferences(ui, None) {
                     self.problem(ui, e);

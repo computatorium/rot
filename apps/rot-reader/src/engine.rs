@@ -17,6 +17,8 @@ pub const NOTE_SIZE: f32 = 20.0;
 const BUCKETS_PER_OCTAVE: f64 = 64.0;
 const SIZE_CHUNK: usize = 64;
 const SEARCH_HITS: u32 = 512;
+const SNAPSHOTS: usize = 8;
+
 const SAVE_SUFFIX: &str = ".rot-reader.tmp";
 
 pub type Rc4 = [f32; 4];
@@ -174,29 +176,62 @@ pub enum Request {
         xref: i32,
         value: String,
     },
-    EditPage {
-        page: usize,
-        edit: PageEdit,
-    },
+    EditPage(PageEdit),
+    UndoPages,
+    RedoPages,
     Save,
     SaveAs(PathBuf),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quarter {
+    Right,
+    Left,
+}
+
+impl Quarter {
+    fn degrees(self) -> i32 {
+        match self {
+            Quarter::Right => 90,
+            Quarter::Left => 270,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageEdit {
-    Delete,
-    Earlier,
-    Later,
-    TurnRight,
+    Delete(Vec<usize>),
+    Move { from: usize, to: usize },
+    Turn { pages: Vec<usize>, toward: Quarter },
 }
 
 impl PageEdit {
-    pub fn lands_on(self, page: usize, pages: usize) -> usize {
+    pub fn map(&self, old: usize) -> Option<usize> {
         match self {
-            PageEdit::Delete => page.min(pages.saturating_sub(2)),
-            PageEdit::Earlier => page.saturating_sub(1),
-            PageEdit::Later => (page + 1).min(pages.saturating_sub(1)),
-            PageEdit::TurnRight => page,
+            PageEdit::Delete(gone) => {
+                (!gone.contains(&old)).then(|| old - gone.iter().filter(|g| **g < old).count())
+            }
+            PageEdit::Move { from, to } => Some(if old == *from {
+                *to
+            } else if from < to && old > *from && old <= *to {
+                old - 1
+            } else if to < from && old >= *to && old < *from {
+                old + 1
+            } else {
+                old
+            }),
+            PageEdit::Turn { .. } => Some(old),
+        }
+    }
+
+    pub fn lands_on(&self, page: usize, pages: usize) -> usize {
+        match self {
+            PageEdit::Delete(gone) => {
+                let first = gone.iter().copied().min().unwrap_or(page);
+                first.min(pages.saturating_sub(gone.len() + 1))
+            }
+            PageEdit::Move { to, .. } => *to,
+            PageEdit::Turn { .. } => page,
         }
     }
 }
@@ -225,6 +260,7 @@ pub enum Body {
     },
     SearchDone(u64),
     Edited(Result<usize, String>),
+    PageEditFailed(String),
     Saved(Result<(), String>),
 }
 
@@ -291,6 +327,8 @@ struct Engine {
     doc: Doc,
     converted: bool,
     waker: Waker,
+    undo: Vec<Vec<u8>>,
+    redo: Vec<Vec<u8>>,
 }
 
 fn open(path: &Path) -> Result<Doc, String> {
@@ -408,6 +446,8 @@ fn run(id: u64, path: &Path, rx: &Receiver<Request>, waker: &Waker, epoch: &Atom
         doc,
         converted,
         waker: waker.clone(),
+        undo: Vec::new(),
+        redo: Vec::new(),
     };
     let mut ready = false;
     let mut sizing: Option<usize> = None;
@@ -617,16 +657,11 @@ impl Engine {
                 let r = self.set_field(page, xref, &value);
                 self.send(Body::Edited(r.map(|()| page)))
             }
-            Request::EditPage { page, edit } => {
-                renders.clear();
-                match self.edit_page(page, edit) {
-                    Ok(()) => {
-                        self.announce(sizing);
-                        true
-                    }
-                    Err(e) => self.send(Body::Edited(Err(e))),
-                }
+            Request::EditPage(edit) => {
+                self.rearrange(renders, search, sizing, |e| e.edit_page(&edit))
             }
+            Request::UndoPages => self.rearrange(renders, search, sizing, Engine::undo_pages),
+            Request::RedoPages => self.rearrange(renders, search, sizing, Engine::redo_pages),
             Request::Save => {
                 let r = self.save();
                 self.send(Body::Saved(r))
@@ -873,35 +908,87 @@ impl Engine {
         Ok(())
     }
 
-    fn edit_page(&mut self, n: usize, edit: PageEdit) -> Result<(), String> {
+    fn rearrange(
+        &mut self,
+        renders: &mut Vec<(TileKey, u64)>,
+        search: &mut Option<Search>,
+        sizing: &mut Option<usize>,
+        op: impl FnOnce(&mut Engine) -> Result<(), String>,
+    ) -> bool {
+        renders.clear();
+        *search = None;
+        match op(self) {
+            Ok(()) => {
+                self.announce(sizing);
+                true
+            }
+            Err(e) => self.send(Body::PageEditFailed(e)),
+        }
+    }
+
+    fn snapshot(&self) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        self.pdf()?
+            .write_to(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        Ok(bytes)
+    }
+
+    fn restore(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let pdf = PdfDocument::from_bytes(bytes).map_err(|e| e.to_string())?;
+        self.doc = Doc::Pdf(pdf);
+        Ok(())
+    }
+
+    fn undo_pages(&mut self) -> Result<(), String> {
+        let before = self
+            .undo
+            .pop()
+            .ok_or_else(|| "There is nothing to undo.".to_string())?;
+        let now = self.snapshot()?;
+        self.restore(&before)?;
+        self.redo.push(now);
+        Ok(())
+    }
+
+    fn redo_pages(&mut self) -> Result<(), String> {
+        let after = self
+            .redo
+            .pop()
+            .ok_or_else(|| "There is nothing to redo.".to_string())?;
+        let now = self.snapshot()?;
+        self.restore(&after)?;
+        self.undo.push(now);
+        Ok(())
+    }
+
+    fn edit_page(&mut self, edit: &PageEdit) -> Result<(), String> {
         let err = |e: mupdf::Error| e.to_string();
+        let before = self.snapshot()?;
         let Doc::Pdf(pdf) = &mut self.doc else {
             return Err("Only PDF documents can be rearranged.".into());
         };
         let count = pdf.page_count().map_err(err)? as usize;
-        let at = n as i32;
         match edit {
-            PageEdit::Delete if count < 2 => Err("A document needs at least one page.".to_string()),
-            PageEdit::Delete => pdf.delete_page(at).map_err(err),
-            PageEdit::Earlier | PageEdit::Later => {
-                let to = if edit == PageEdit::Earlier {
-                    at - 1
-                } else {
-                    at + 1
-                };
-                if to < 0 || to as usize >= count {
-                    return Err("The page is already there.".into());
-                }
-                let page = pdf.find_page(at).map_err(err)?;
-                pdf.delete_page(at).map_err(err)?;
-                pdf.insert_page(to, &page).map_err(err)
+            PageEdit::Delete(gone) if gone.len() >= count => {
+                return Err("A document needs at least one page.".to_string());
             }
-            PageEdit::TurnRight => {
-                let mut page = pdf.load_pdf_page(at).map_err(err)?;
-                let turned = (page.rotation().map_err(err)? + 90).rem_euclid(360);
-                page.set_rotation(turned).map_err(err)
+            PageEdit::Delete(gone) => pdf.delete_pages(gone.clone()).map_err(err)?,
+            PageEdit::Move { from, to } => pdf.move_page(*from, *to).map_err(err)?,
+            PageEdit::Turn { pages, toward } => {
+                for n in pages {
+                    let mut page = pdf.load_pdf_page(*n as i32).map_err(err)?;
+                    let turned = (page.rotation().map_err(err)? + toward.degrees()).rem_euclid(360);
+                    page.set_rotation(turned).map_err(err)?;
+                }
             }
         }
+        self.undo.push(before);
+        if self.undo.len() > SNAPSHOTS {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        Ok(())
     }
 
     fn save_as(&mut self, target: &Path) -> Result<(), String> {
