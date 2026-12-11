@@ -109,7 +109,6 @@ enum Msg {
 }
 
 enum Tag {
-    Unsaved(Then),
     Delete(PathBuf),
     Resize,
     Adjust,
@@ -234,6 +233,7 @@ pub struct Viewer {
     info_on: bool,
 
     session: Option<Session>,
+    unsaved: rot_ui::DirtyGuard<Then>,
     edit_gen: u64,
     edit_busy: bool,
     ratio: usize,
@@ -456,6 +456,7 @@ impl Viewer {
             edit_busy: false,
             ratio: 0,
             cropping: false,
+            unsaved: rot_ui::DirtyGuard::new(),
             file_dialog: None,
             cfg,
             component,
@@ -958,8 +959,7 @@ impl Viewer {
             .as_ref()
             .map(Session::summary)
             .unwrap_or_default();
-        let spec = rot_ui::confirm_discard(&[format!("{name} ({edits})")]);
-        ui.open_dialog_tagged(spec, Tag::Unsaved(then));
+        self.unsaved.ask(ui, &[format!("{name} ({edits})")], then);
         false
     }
 
@@ -2127,6 +2127,30 @@ impl Viewer {
     }
 
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, result: DialogResult) {
+        if let Some((verdict, then)) = self.unsaved.answer(id, &result) {
+            match verdict {
+                Some(rot_ui::Verdict::Discard) => {
+                    self.session = None;
+                    if let Some(first) = self
+                        .shown
+                        .as_ref()
+                        .and_then(|s| s.loaded.images.first().cloned())
+                    {
+                        ui.update(self.view, |v| v.set_image(Some(first)));
+                    }
+                    self.sync_all(ui);
+                    self.run_then(ui, then);
+                }
+                Some(rot_ui::Verdict::Save) => {
+                    if let Some(s) = &self.session {
+                        let path = s.path.clone();
+                        self.write(ui, path, then);
+                    }
+                }
+                None => {}
+            }
+            return;
+        }
         if let Some((fid, kind)) = self.file_dialog
             && fid == id
         {
@@ -2142,25 +2166,6 @@ impl Viewer {
             return;
         };
         match tag {
-            Tag::Unsaved(then) => {
-                if result.is(rot_ui::DISCARD_DISCARD) {
-                    self.session = None;
-                    if let Some(first) = self
-                        .shown
-                        .as_ref()
-                        .and_then(|s| s.loaded.images.first().cloned())
-                    {
-                        ui.update(self.view, |v| v.set_image(Some(first)));
-                    }
-                    self.sync_all(ui);
-                    self.run_then(ui, then);
-                } else if result.is(rot_ui::DISCARD_SAVE)
-                    && let Some(s) = &self.session
-                {
-                    let path = s.path.clone();
-                    self.write(ui, path, then);
-                }
-            }
             Tag::Delete(path) => {
                 if result.is(MESSAGE_CONFIRM) {
                     self.do_delete(ui, &path);

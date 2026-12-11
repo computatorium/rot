@@ -67,7 +67,6 @@ pub struct Chain {
 }
 
 pub enum Pending {
-    Unsaved { dirty: Vec<u64>, then: After },
     SaveAs { id: u64, encoding: bool },
     Overwrite(u64),
     Lossy(u64),
@@ -119,6 +118,7 @@ pub struct Editor {
     pub watch_tx: Option<Sender<PathBuf>>,
     pub watched: HashSet<PathBuf>,
     pub dialogs: Vec<(DialogId, Pending)>,
+    pub unsaved: rot_ui::DirtyGuard<(Vec<u64>, After)>,
     pub chain: Option<Chain>,
     pub folder: PathBuf,
     pub view: View,
@@ -258,6 +258,7 @@ impl Editor {
             watch_tx: None,
             watched: HashSet::new(),
             dialogs: Vec::new(),
+            unsaved: rot_ui::DirtyGuard::new(),
             chain: None,
             folder,
             view,
@@ -361,6 +362,14 @@ impl Editor {
     }
 
     pub fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, r: DialogResult) {
+        if let Some((verdict, (dirty, then))) = self.unsaved.answer(id, &r) {
+            match verdict {
+                Some(rot_ui::Verdict::Save) => self.start_chain(ui, dirty, then),
+                Some(rot_ui::Verdict::Discard) => self.run_after(ui, then),
+                None => {}
+            }
+            return;
+        }
         let Some(p) = self.find_pending(id) else {
             return;
         };

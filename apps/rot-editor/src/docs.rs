@@ -760,11 +760,7 @@ impl Editor {
             .filter_map(|id| self.index_of(*id).and_then(|i| self.pages.get(i)))
             .map(|p| p.name())
             .collect();
-        self.dialog(
-            ui,
-            rot_ui::confirm_discard(&names),
-            Pending::Unsaved { dirty, then },
-        );
+        self.unsaved.ask(ui, &names, (dirty, then));
     }
 
     pub fn run_after(&mut self, ui: &mut Ui, then: After) {

@@ -97,7 +97,6 @@ enum Then {
 }
 
 enum Tag {
-    Unsaved(Then),
     Goto,
     Print,
     Password,
@@ -325,6 +324,7 @@ pub struct Reader {
     last_page: usize,
     last_level: f32,
     last_link: Option<Target>,
+    unsaved: rot_ui::DirtyGuard<Then>,
     file_dialog: Option<DialogId>,
     save_dialog: Option<DialogId>,
     toolbar_view: ToolbarView,
@@ -636,6 +636,7 @@ impl Reader {
             last_page: 0,
             last_level: 0.0,
             last_link: None,
+            unsaved: rot_ui::DirtyGuard::new(),
             file_dialog: None,
             save_dialog: None,
             toolbar_view,
@@ -1656,8 +1657,7 @@ impl Reader {
             .as_ref()
             .map(|d| d.name.clone())
             .unwrap_or_default();
-        let spec = rot_ui::confirm_discard(&[name]);
-        ui.open_dialog_tagged(spec, Tag::Unsaved(then));
+        self.unsaved.ask(ui, &[name], then);
         false
     }
 
@@ -1981,6 +1981,19 @@ impl Reader {
     }
 
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, mut result: DialogResult) {
+        if let Some((verdict, then)) = self.unsaved.answer(id, &result) {
+            match verdict {
+                Some(rot_ui::Verdict::Discard) => {
+                    if let Some(d) = &mut self.doc {
+                        d.dirty = false;
+                    }
+                    self.run_then(ui, then);
+                }
+                Some(rot_ui::Verdict::Save) => self.save(ui, then),
+                None => {}
+            }
+            return;
+        }
         if self.file_dialog == Some(id) {
             self.file_dialog = None;
             if result.is(FILE_OK)
@@ -2011,16 +2024,6 @@ impl Reader {
             return;
         };
         match tag {
-            Tag::Unsaved(then) => {
-                if result.is(rot_ui::DISCARD_DISCARD) {
-                    if let Some(d) = &mut self.doc {
-                        d.dirty = false;
-                    }
-                    self.run_then(ui, then);
-                } else if result.is(rot_ui::DISCARD_SAVE) {
-                    self.save(ui, then);
-                }
-            }
             Tag::Goto => {
                 if result.is(OK)
                     && let Some(n) = result.number(KEY_PAGE)

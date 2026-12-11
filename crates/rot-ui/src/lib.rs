@@ -4,6 +4,7 @@ mod about;
 mod anim;
 mod clipboard;
 mod dialog;
+mod dirty_guard;
 mod edit;
 pub mod env;
 pub mod fields;
@@ -46,6 +47,7 @@ pub use dialog::{
     DialogButton, DialogId, DialogOut, DialogResult, DialogSpec, DialogState, DialogWidth,
     MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog, Value, confirm_discard,
 };
+pub use dirty_guard::{DirtyGuard, Verdict};
 pub use edit::{EditKind, History, Step, TextEdit, wipe};
 pub use env::Env;
 pub use file_actions::{

@@ -1203,13 +1203,6 @@ impl Editor {
 
     pub fn dialog_result(&mut self, ui: &mut Ui, p: Pending, r: rot_ui::DialogResult) {
         match p {
-            Pending::Unsaved { dirty, then } => {
-                if r.is(rot_ui::DISCARD_SAVE) {
-                    self.start_chain(ui, dirty, then);
-                } else if r.is(rot_ui::DISCARD_DISCARD) {
-                    self.run_after(ui, then);
-                }
-            }
             Pending::SaveAs { id, encoding } => {
                 let path = r
                     .is(rot_ui::FILE_OK)
