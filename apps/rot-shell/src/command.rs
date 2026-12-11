@@ -21,4 +21,5 @@ pub enum Command {
     Media(Control),
     History(History),
     Session,
+    Bindings,
 }

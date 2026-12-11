@@ -2,6 +2,7 @@
 mod app;
 mod bar;
 mod bus;
+mod cheatsheet;
 mod command;
 mod config;
 mod dbusmenu;
@@ -35,6 +36,7 @@ pub enum Msg {
     Profiles(Option<rot_desktop::power::Profiles>),
     Audio(Result<rot_desktop::audio::AudioState, String>),
     QuickProblem(String),
+    Bindings(Result<Vec<cheatsheet::Shortcut>, String>),
     Volume(Option<sys::Vol>),
     Notify(Box<notify::Incoming>),
     CloseNotification(u32),
@@ -87,6 +89,7 @@ The Rot bar, notifications, tray and on-screen displays.
   msg notifications toggle|clear
   msg osk on|off|toggle
   msg session     Open the session menu (lock, sleep, log out, restart, shut down).
+  msg bindings    Show the compositor's key bindings.
   --version       Show the version.
   -h, --help      Show this help.
 
@@ -130,6 +133,7 @@ fn main() -> ExitCode {
             send(json!({"v":1,"request":"notifications","action":action}))
         }
         ["msg", "session"] => send(json!({"v":1,"request":"session"})),
+        ["msg", "bindings"] => send(json!({"v":1,"request":"bindings"})),
         ["msg", "osk", mode @ ("on" | "off" | "toggle")] => {
             match rot_desktop::wm::action(&format!("osk {mode}")) {
                 Ok(_) => ExitCode::SUCCESS,

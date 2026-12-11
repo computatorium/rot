@@ -690,6 +690,11 @@ impl KeyCombo {
         })
     }
 
+    pub fn shown(&self) -> String {
+        self.to_chord()
+            .map_or_else(|| self.to_string(), |c| c.to_string())
+    }
+
     pub fn to_chord(&self) -> Option<Chord> {
         let name = xkb::keysym_get_name(self.sym);
         let key = NAMED_KEYS
@@ -768,5 +773,77 @@ impl FromStr for KeyCombo {
             mods: m,
             sym: normalize(sym),
         })
+    }
+}
+
+const ABOUT: &[(&str, &str)] = &[
+    ("spawn", "Run {}"),
+    ("window_menu", "Window menu"),
+    ("switcher", "Switch windows ({})"),
+    ("grab", "Grab the window to {}"),
+    ("pip", "Picture in picture ({})"),
+    ("keyboard_layout", "Keyboard layout: {}"),
+    ("osk", "On-screen keyboard ({})"),
+    ("close", "Close the window"),
+    ("view", "Show workspace {}"),
+    (
+        "toggle_view",
+        "Show or hide workspace {} beside the current one",
+    ),
+    ("view_previous", "Back to the previous workspace"),
+    ("view_relative", "Workspace {}"),
+    ("dpms", "Screens power ({})"),
+    ("lock", "Lock the screen"),
+    ("capture", "Screenshot: {}"),
+    ("magnify", "Magnifier: {}"),
+    ("move_to_tag", "Move the window to workspace {}"),
+    ("toggle_tag", "Also show the window on workspace {}"),
+    ("focus", "Focus {}"),
+    ("move", "Move the window {}"),
+    ("swap_master", "Swap with the main window"),
+    ("master_ratio", "Main area size {}"),
+    ("inc_master", "Main windows {}"),
+    ("cycle_layout", "Next layout"),
+    ("layout", "Layout: {}"),
+    ("split", "Split {}"),
+    ("container", "Container: {}"),
+    ("toggle_floating", "Float or tile the window"),
+    ("toggle_fullscreen", "Fullscreen"),
+    ("toggle_sticky", "Show the window on every workspace"),
+    ("maximize", "Maximize or restore"),
+    ("toggle_above", "Keep the window on top"),
+    ("minimize", "Minimize"),
+    ("restore", "Restore minimized windows"),
+    ("show_desktop", "Show the desktop"),
+    ("snap", "Snap the window: {}"),
+    ("move_by", "Move the window by {}"),
+    ("resize_by", "Resize the window by {}"),
+    ("opacity", "Window opacity {}"),
+    ("focus_recent", "Focus the previous window"),
+    ("focus_window", "Focus window {}"),
+    (
+        "move_workspace_to_output",
+        "Move the workspace to the {} screen",
+    ),
+    ("scratchpad_toggle", "Show or hide scratchpad {}"),
+    ("scratchpad_move", "Move the window to scratchpad {}"),
+    ("mark", "Mark the window {}"),
+    ("focus_mark", "Focus the window marked {}"),
+    ("focus_output", "Focus the {} screen"),
+    ("move_to_output", "Move the window to the {} screen"),
+    ("reload", "Reload the configuration"),
+    ("exit", "Leave the session"),
+];
+
+pub fn describe(text: &str) -> String {
+    let text = text.trim();
+    let (verb, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let rest = rest.trim();
+    if verb == "spawn" && rest.starts_with("rot-shell msg ") {
+        return format!("Panel: {}", rest.trim_start_matches("rot-shell msg "));
+    }
+    match ABOUT.iter().find(|(v, _)| *v == verb) {
+        Some((_, about)) => about.replace("{}", rest),
+        None => text.to_string(),
     }
 }

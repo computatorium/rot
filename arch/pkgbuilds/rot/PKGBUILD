@@ -405,6 +405,7 @@ package_rot-shell() {
               'libpulse: live volume updates (pactl subscribe, via pipewire-pulse)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-shell Shell
+  install -Dm644 apps/rot-shell/data/org.rot.Shortcuts.desktop -t "$pkgdir/usr/share/applications"
   _session_unit rot-shell.service apps/rot-shell/data
 }
 

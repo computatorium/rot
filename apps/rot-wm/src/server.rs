@@ -122,6 +122,20 @@ fn handle(rot: &mut Rot, id: u64, line: &str) -> String {
         Request::Tags {} => ipc::reply_ok(rot.c.tags_json()),
         Request::Keyboard {} => ipc::reply_ok(rot.keyboard_json()),
         Request::Capturing {} => ipc::reply_ok(rot.capture_json()),
+        Request::Bindings {} => ipc::reply_ok(Value::Array(
+            rot.c
+                .config
+                .bindings
+                .iter()
+                .map(|b| {
+                    json!({
+                        "keys": b.combo.shown(),
+                        "action": b.text,
+                        "about": crate::action::describe(&b.text),
+                    })
+                })
+                .collect(),
+        )),
         Request::Action { action } => match action.parse::<Action>() {
             Ok(a) => match rot.run(a) {
                 Ok(()) => ipc::reply_ok(Value::Null),

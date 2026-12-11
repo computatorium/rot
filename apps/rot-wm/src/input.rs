@@ -32,7 +32,7 @@ use tracing::warn;
 
 use crate::action::{Action, Mods, normalize};
 use crate::config::FocusPolicy;
-use crate::state::Rot;
+use crate::state::{Rot, SuperTap};
 
 pub const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
@@ -253,6 +253,7 @@ impl Rot {
     }
 
     fn on_swipe_begin<I: InputBackend>(&mut self, event: I::GestureSwipeBeginEvent) {
+        self.c.super_tap = SuperTap::Idle;
         let g = &self.c.config.raw.input.gestures;
         let fingers = GestureBeginEvent::fingers(&event);
         let logo = self
@@ -530,6 +531,14 @@ impl Rot {
             serial,
             time,
             |rot, mods, handle| {
+                let logo_key = matches!(handle.modified_sym(), Keysym::Super_L | Keysym::Super_R);
+                rot.c.super_tap = match (state, logo_key, rot.c.super_tap) {
+                    (KeyState::Pressed, true, _) if !(mods.ctrl || mods.alt || mods.shift) => {
+                        SuperTap::Armed
+                    }
+                    (KeyState::Released, true, SuperTap::Armed) => SuperTap::Fire,
+                    _ => SuperTap::Idle,
+                };
                 if state == KeyState::Released {
                     rot.c.shell.note_modifiers(mods);
                     if rot.c_suppressed_remove(code.raw()) {
@@ -614,6 +623,15 @@ impl Rot {
                 }
             }
             None => {}
+        }
+        if self.c.super_tap == SuperTap::Fire {
+            self.c.super_tap = SuperTap::Idle;
+            let open = !self.c.lock.is_locked() && !inhibited;
+            if let Some(a) = self.c.config.super_tap.clone().filter(|_| open)
+                && let Err(e) = self.run(a)
+            {
+                warn!("super tap action failed: {e}");
+            }
         }
         if self.c.shell.take_release() {
             self.switcher_commit();
@@ -791,6 +809,7 @@ impl Rot {
     }
 
     fn on_button<I: InputBackend>(&mut self, event: I::PointerButtonEvent) {
+        self.c.super_tap = SuperTap::Idle;
         let pointer = self.c.pointer.clone();
         let serial = SERIAL_COUNTER.next_serial();
         let button = event.button_code();
@@ -905,6 +924,7 @@ impl Rot {
     }
 
     fn on_axis<I: InputBackend>(&mut self, event: I::PointerAxisEvent) {
+        self.c.super_tap = SuperTap::Idle;
         let source = event.source();
         let input = &self.c.config.raw.input;
         let speed = match source {

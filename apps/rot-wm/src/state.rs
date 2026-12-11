@@ -297,6 +297,7 @@ pub struct Core {
     pub dnd_icon: Option<WlSurface>,
 
     pub suppressed: Vec<u32>,
+    pub super_tap: SuperTap,
     pub access: crate::access::Access,
 
     pub ipc: ipc::Clients,
@@ -304,6 +305,14 @@ pub struct Core {
     pub child_env: Vec<(String, String)>,
     last_focus: Option<Option<WindowId>>,
     last_tags: Value,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SuperTap {
+    #[default]
+    Idle,
+    Armed,
+    Fire,
 }
 
 pub struct Rot {
@@ -839,6 +848,7 @@ impl Rot {
                 wallpaper,
                 dnd_icon: None,
                 suppressed: Vec::new(),
+                super_tap: SuperTap::default(),
                 access: crate::access::Access::default(),
                 ipc: ipc::Clients::default(),
                 ipc_path: None,

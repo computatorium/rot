@@ -13,6 +13,7 @@ use rot_ui::{
 };
 
 use crate::bar::{self, Bar, BarData};
+use crate::cheatsheet::{self, Sheet};
 use crate::command::{Command, Dim, History};
 use crate::config::{Config, Module, Position};
 use crate::modules::{clock_text, format_has_seconds, next_wake, scroll_target};
@@ -95,6 +96,7 @@ struct Shell {
     system: Option<zbus::Connection>,
     menu: Option<MenuSurface>,
     popover: Option<Popover>,
+    sheet: Option<Sheet>,
     fed: Option<Pane>,
     quick_problem: Option<String>,
     mixer: Option<quick::Mixer>,
@@ -158,6 +160,7 @@ pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
                 system: None,
                 menu: None,
                 popover: None,
+                sheet: None,
                 fed: None,
                 quick_problem: None,
                 mixer: None,
@@ -520,6 +523,8 @@ impl Shell {
                 self.quick_problem = Some(e);
             }
             Msg::QuickProblem(e) => self.quick_problem = Some(e),
+            Msg::Bindings(Ok(list)) => self.open_sheet(host, list),
+            Msg::Bindings(Err(e)) => eprintln!("rot-shell: key bindings: {e}"),
             Msg::Volume(v) => {
                 let changed = match (&self.model.volume, &v) {
                     (Some(old), Some(new)) if old != new => Some(new.clone()),
@@ -912,6 +917,7 @@ impl Shell {
             Command::History(History::Toggle) => self.toggle_history(host, None),
             Command::History(History::Clear) => self.clear_history(),
             Command::Session => self.toggle_pane(host, None, Pane::Session),
+            Command::Bindings => self.toggle_sheet(host),
         }
     }
 
@@ -1076,6 +1082,30 @@ impl Shell {
                 self.model.capturing = c;
                 self.bars_dirty = true;
             }
+        }
+    }
+
+    fn toggle_sheet(&mut self, host: &mut Host<'_>) {
+        let open = self.sheet.is_some();
+        self.close_popups(host);
+        if open {
+            return;
+        }
+        let Some(w) = self.waker.clone() else { return };
+        crate::wmlink::background("key bindings", move || {
+            w.send(Msg::Bindings(cheatsheet::fetch()));
+            Ok::<(), String>(())
+        });
+    }
+
+    fn open_sheet(&mut self, host: &mut Host<'_>, list: Vec<cheatsheet::Shortcut>) {
+        self.close_popups(host);
+        let mut ui = Ui::new(&self.tokens);
+        let parts = Sheet::build(&mut ui, list);
+        let spec = WindowSpec::layer("Rot keyboard shortcuts", cheatsheet::layer(&self.metrics()));
+        match host.open(spec, None, ui) {
+            Ok(surface) => self.sheet = Some(Sheet::new(surface, parts)),
+            Err(e) => eprintln!("rot-shell: cannot show the key bindings: {e:#}"),
         }
     }
 
@@ -1307,6 +1337,9 @@ impl Shell {
         }
         if let Some(p) = self.popover.take() {
             host.close(p.surface);
+        }
+        if let Some(s) = self.sheet.take() {
+            host.close(s.surface);
         }
         self.feeds();
         if let Some(h) = self.history.take() {
@@ -1589,6 +1622,14 @@ impl MultiApp for Shell {
             self.settle(host);
             return;
         }
+        if let Some(s) = self.sheet.as_ref().filter(|s| s.surface == surface) {
+            if matches!(e, Event::Cancel) {
+                self.close_popups(host);
+            } else if let Some(ui) = host.ui(surface) {
+                s.event(ui, &e);
+            }
+            return;
+        }
         match e {
             Event::Clicked(w) => self.clicked(host, surface, w),
             Event::Pointer(_, tag, ev) => self.pointer(host, surface, tag, ev),
@@ -1657,6 +1698,9 @@ impl MultiApp for Shell {
         if self.popover.as_ref().is_some_and(|p| p.surface == surface) {
             self.popover = None;
             self.feeds();
+        }
+        if self.sheet.as_ref().is_some_and(|s| s.surface == surface) {
+            self.sheet = None;
         }
         if self.history.as_ref().is_some_and(|h| h.surface == surface) {
             self.history = None;

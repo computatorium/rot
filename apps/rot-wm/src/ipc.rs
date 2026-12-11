@@ -22,6 +22,7 @@ pub enum Request {
     Tags {},
     Keyboard {},
     Capturing {},
+    Bindings {},
     Action { action: String },
     Subscribe { events: Vec<EventKind> },
 }
