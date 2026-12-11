@@ -127,13 +127,15 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
         ThemeCmd::Set { palette } => {
             appearance::find_palette(&palette)?;
             let env = crate::store::env()?;
-            crate::store::write(
+            let key = "appearance.palette";
+            let saved = crate::store::write(
                 &env,
                 Scope::User,
                 Target::ROT,
-                "appearance.palette",
+                key,
                 &toml::Value::String(palette),
             )?;
+            crate::store::report(&env, Scope::User, Target::ROT, key, &saved);
             Ok(())
         }
         ThemeCmd::Render {

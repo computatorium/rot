@@ -16,11 +16,12 @@ use crate::arrange::Arrange;
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
 use crate::backends::bus::{self, Svc};
 use crate::backends::outputs::Cmd as OutCmd;
-use crate::backends::{alerts, audio, fingerprint, login, mime, outputs, users};
+use crate::backends::{alerts, audio, fingerprint, outputs, users};
 use crate::bindings;
 use crate::config::Config;
 use crate::debounce::{self, Debounce};
 use crate::dialogs;
+use crate::host::Host;
 use crate::live::{Feed, Op, Update};
 use crate::model::{self, Action, Control, Finder, Found, Item, Kind, Page, State, Toggle};
 use crate::pages::about::About;
@@ -30,14 +31,16 @@ use crate::pages::{
     printers, privacy, region, sound, updates, users as users_page, wallpaper,
 };
 use crate::programs::{self, ProgramsCtl};
-use crate::store::{self, Env, Layers, Target};
 use crate::sys;
 use rot_core::config::{LayerTexts, Loaded};
 use rot_core::firewall;
+use rot_core::login;
 use rot_core::pacman::Recorded;
 use rot_core::schema::{Applies, PathKind, Source, Ty};
 use rot_core::service::UnitState;
 use rot_desktop::datetime as clock;
+use rot_desktop::defaults as roles;
+use rot_desktop::store::{self, Env, Layers, Target};
 use rot_ui::fields::Field;
 use rot_ui::standard::{Component, problem_line};
 
@@ -196,9 +199,13 @@ type Act = fn(&Op) -> Result<(), String>;
 fn act(op: &Op) -> Result<(), String> {
     match op {
         Op::AudioDefault { .. } | Op::AudioVolume { .. } | Op::AudioMute { .. } => audio::act(op),
-        Op::MimeDefault { .. } => mime::act(op),
+        Op::MimeDefault { role, id } => crate::env()
+            .map_err(|e| format!("{e:#}"))
+            .and_then(|env| roles::set(&env, *role, id)),
         Op::UserPassword => users::change_password(),
-        Op::LoginSession { .. } | Op::LoginFlag { .. } | Op::LoginKind { .. } => login::act(op),
+        Op::LoginSession { command } => login::set(&login::Change::Session(command.clone())),
+        Op::LoginFlag { flag, on } => login::set(&login::Change::Flag(*flag, *on)),
+        Op::LoginKind { kind } => login::set(&login::Change::Kind(*kind)),
         Op::VpnImport { path } => rot_desktop::nm::vpn_import(path),
         Op::RegionLanguage { value } => rot_desktop::region::set_language(value),
         Op::RegionLayout { value } => rot_desktop::region::set_layout(value),
@@ -385,6 +392,7 @@ fn job_of(kind: &Kind) -> Option<Job> {
 
 pub struct Settings {
     env: Env,
+    host: Host,
     data: Data,
     pages: Vec<Page>,
     current: usize,
@@ -435,6 +443,7 @@ impl Settings {
         loaded: Loaded<Config>,
         component: Component,
         env: Env,
+        host: Host,
         open: Option<String>,
         preferences: Option<Option<String>>,
     ) -> Settings {
@@ -518,6 +527,7 @@ impl Settings {
             component,
             preferences,
             env,
+            host,
             data,
             pages,
             current,
@@ -723,7 +733,9 @@ impl Settings {
     }
 
     fn reload_users(&self) {
-        self.work("users-read", || Update::Users(users::read_state()));
+        self.work("users-read", || {
+            Update::Users(rot_desktop::users::read_state())
+        });
     }
 
     fn reload_printers(&self) {
@@ -740,13 +752,14 @@ impl Settings {
     }
 
     fn reload_mime(&self) {
-        self.work("mime-read", || Update::Mime(mime::read_state()));
+        let env = self.env.clone();
+        self.work("mime-read", move || Update::Mime(roles::read_state(&env)));
     }
 
     fn reload_login(&self) {
         let (path, dirs) = (
-            self.env.greetd_config.clone(),
-            self.env.session_dirs.clone(),
+            self.host.greetd_config.clone(),
+            self.host.session_dirs.clone(),
         );
         self.work("login-read", move || {
             Update::Login(login::read_state(&path, &dirs))
@@ -787,7 +800,7 @@ impl Settings {
     }
 
     fn start_updates(&mut self, ui: &mut Ui) {
-        let path = self.env.updates_json.clone();
+        let path = self.host.updates_json.clone();
         self.start(ui, Job::Updates, move || Msg::Updates {
             pending: updates::load_pending(&path),
             timer: sys::timer_state(),
@@ -1710,15 +1723,8 @@ impl Settings {
             }
         };
         let env = self.env.clone();
-        let clears = crate::schemas::find(s.target.component())
-            .and_then(|sc| sc.key(&s.key))
-            .is_some_and(|k| k.clears(&value));
         self.spawn(ui, move || {
-            let result = if clears {
-                store::reset(&env, &[(s.target, s.key.clone())])
-            } else {
-                store::write(&env, s.target, &s.key, &value)
-            };
+            let result = store::write(&env, s.target, &s.key, &value);
             Msg::Written {
                 target: s.target,
                 label,
@@ -1901,7 +1907,7 @@ impl Settings {
                 &format!("{label} saved, but applying it failed: {e}"),
                 true,
             ),
-            Ok(()) if target == Target::WM && self.env.wm_sock.is_none() => self.say(
+            Ok(()) if target == Target::WM && self.host.wm_sock.is_none() => self.say(
                 ui,
                 &format!("{label} saved. rot-wm is not running here; it reads the file at start."),
                 false,
@@ -2349,7 +2355,7 @@ impl Settings {
                     return;
                 }
                 let full = text("full");
-                match users::valid_full_name(&full) {
+                match rot_desktop::users::valid_full_name(&full) {
                     Ok(()) => Op::UserFullName { user, full },
                     Err(e) => return self.say(ui, &e, true),
                 }
@@ -2359,7 +2365,9 @@ impl Settings {
                     return;
                 }
                 let (user, full) = (text("user"), text("full"));
-                if let Err(e) = users::valid_login(&user).and(users::valid_full_name(&full)) {
+                if let Err(e) = rot_desktop::users::valid_login(&user)
+                    .and(rot_desktop::users::valid_full_name(&full))
+                {
                     return self.say(ui, &e, true);
                 }
                 Op::UserAdd { user, full }

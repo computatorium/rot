@@ -31,10 +31,16 @@ pub fn parse_failed(out: &str) -> Vec<String> {
         .collect()
 }
 
+pub fn try_failed(m: Manager) -> Result<Vec<String>, String> {
+    match systemctl(m, &["--failed", "--plain", "--no-legend"]) {
+        Some((true, out)) => Ok(parse_failed(&out)),
+        Some((false, _)) => Err("systemctl could not list the failed units".to_string()),
+        None => Err("systemctl is not available".to_string()),
+    }
+}
+
 pub fn failed(m: Manager) -> Vec<String> {
-    systemctl(m, &["--failed", "--plain", "--no-legend"])
-        .map(|(_, out)| parse_failed(&out))
-        .unwrap_or_default()
+    try_failed(m).unwrap_or_default()
 }
 
 pub fn active_state(m: Manager, unit: &str) -> Option<String> {

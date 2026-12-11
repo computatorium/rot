@@ -4,7 +4,7 @@ use rot_ui::prefs::controls::NumberSpec;
 use toml::Value;
 
 use crate::live::Op;
-use crate::store::Target;
+use rot_desktop::store::Target;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {

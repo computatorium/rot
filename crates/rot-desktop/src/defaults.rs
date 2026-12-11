@@ -1,8 +1,6 @@
-use rot_desktop::Entry;
-use rot_desktop::mime::{self, Associations, MimeDb};
-
-use crate::live::Op;
-use crate::store::{self, Target};
+use crate::Entry;
+use crate::mime::{self, Associations, MimeDb};
+use crate::store::{self, Env, Target};
 
 pub struct Role {
     pub id: &'static str,
@@ -118,11 +116,11 @@ fn terminal_view(role: usize, apps: &[Entry], setting: Result<Option<String>, St
     let (current, error) = match setting {
         Ok(Some(s)) => (Some(s), None),
         Ok(None) => {
-            let id = format!("{}.desktop", rot_desktop::launch::DEFAULT_TERMINAL);
+            let id = format!("{}.desktop", crate::launch::DEFAULT_TERMINAL);
             let cur = if candidates.iter().any(|(i, _)| *i == id) {
                 id
             } else {
-                rot_desktop::launch::DEFAULT_TERMINAL.to_string()
+                crate::launch::DEFAULT_TERMINAL.to_string()
             };
             (Some(cur), None)
         }
@@ -159,36 +157,28 @@ fn state_with(
     MimeState { roles }
 }
 
-pub fn read_state() -> Result<MimeState, String> {
-    let terminal = store::env()
-        .map_err(|e| format!("{e:#}"))
-        .and_then(|env| store::Layers::load(&env, Target::ROT))
-        .map(|l| {
-            l.effective(TERMINAL_KEY)
-                .and_then(|v| v.as_str().map(String::from))
-        });
+pub fn read_state(env: &Env) -> Result<MimeState, String> {
+    let terminal = store::Layers::load(env, Target::ROT).map(|l| {
+        l.effective(TERMINAL_KEY)
+            .and_then(|v| v.as_str().map(String::from))
+    });
     Ok(state_with(
         &MimeDb::load_system(),
         &Associations::load(),
-        &rot_desktop::load_apps(),
+        &crate::load_apps(),
         terminal,
     ))
 }
 
-pub fn act(op: &Op) -> Result<(), String> {
-    let Op::MimeDefault { role, id } = op else {
-        return Ok(());
-    };
-    let r = ROLES.get(*role).ok_or("no such role")?;
+pub fn set(env: &Env, role: usize, id: &str) -> Result<(), String> {
+    let r = ROLES.get(role).ok_or("no such role")?;
     if r.id == TERMINAL {
-        let env = store::env().map_err(|e| format!("{e:#}"))?;
-        return store::write(
-            &env,
-            Target::ROT,
-            TERMINAL_KEY,
-            &toml::Value::from(id.as_str()),
-        )
-        .and_then(store::Saved::into_result);
+        return store::write(env, Target::ROT, TERMINAL_KEY, &toml::Value::from(id))
+            .and_then(store::Saved::into_result);
     }
     mime::set_default(id, r.mimes).map_err(|e| format!("{e:#}"))
+}
+
+pub fn role_index(id: &str) -> Option<usize> {
+    ROLES.iter().position(|r| r.id == id)
 }

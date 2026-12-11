@@ -33,12 +33,23 @@ fn overview() -> Result<Overview> {
     power::overview().map_err(|e| anyhow!("{e}"))
 }
 
+fn profiles() -> Result<power::Profiles> {
+    let o = overview()?;
+    o.profiles.ok_or_else(|| {
+        anyhow!(
+            "{}; install and start power-profiles-daemon",
+            o.profiles_error
+                .unwrap_or_else(|| "no power profiles".into())
+        )
+    })
+}
+
 pub fn run(json: bool, cmd: PowerCmd) -> Result<()> {
     match cmd {
         PowerCmd::Status => emit(json, &overview()?, |o| {
             let mut facts: Vec<(&str, String)> = Vec::new();
-            match &o.profiles {
-                Ok(p) => {
+            match (&o.profiles, &o.profiles_error) {
+                (Some(p), _) => {
                     facts.push(("Profile", profile_label(&p.active)));
                     if let Some(why) = &p.degraded {
                         facts.push(("Performance limited", why.clone()));
@@ -46,7 +57,10 @@ pub fn run(json: bool, cmd: PowerCmd) -> Result<()> {
                     let all: Vec<String> = p.available.iter().map(|n| profile_label(n)).collect();
                     facts.push(("Available", all.join(", ")));
                 }
-                Err(e) => facts.push(("Profile", e.clone())),
+                (None, e) => facts.push((
+                    "Profile",
+                    e.clone().unwrap_or_else(|| "not available".to_string()),
+                )),
             }
             facts.push((
                 "Battery",
@@ -57,12 +71,11 @@ pub fn run(json: bool, cmd: PowerCmd) -> Result<()> {
             print!("{}", fmt::kv(&facts));
         }),
         PowerCmd::Profile { name: None } => {
-            let o = overview()?;
-            let p = o.profiles.map_err(|e| anyhow!(e))?;
+            let p = profiles()?;
             emit(json, &p, |p| println!("{}", p.active))
         }
         PowerCmd::Profile { name: Some(name) } => {
-            let p = overview()?.profiles.map_err(|e| anyhow!(e))?;
+            let p = profiles()?;
             if !p.available.contains(&name) {
                 usage!(
                     "no power profile {name:?}; this computer offers {}",

@@ -208,8 +208,14 @@ pub fn read_state() -> Result<AudioState, String> {
     }))
 }
 
+pub const MAX_PERCENT: u16 = 150;
+
+fn limit() -> f64 {
+    f64::from(MAX_PERCENT) / 100.0
+}
+
 pub fn volume_arg(percent: f64) -> String {
-    format!("{:.2}", (percent / 100.0).clamp(0.0, 1.5))
+    format!("{:.2}", (percent / 100.0).clamp(0.0, limit()))
 }
 
 pub fn set_default(id: u32) -> Result<(), String> {
@@ -222,7 +228,7 @@ pub fn set_volume(id: u32, percent: f64) -> Result<(), String> {
         &[
             "set-volume",
             "-l",
-            "1.5",
+            &format!("{:.2}", limit()),
             &id.to_string(),
             &volume_arg(percent),
         ],

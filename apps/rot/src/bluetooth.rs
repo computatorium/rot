@@ -1,16 +1,11 @@
+use crate::ui::Switch;
 use anyhow::{Result, anyhow};
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use rot_core::cli::emit;
 use rot_core::{fmt, usage};
 use rot_desktop::abus::block_on_bus;
 use rot_desktop::bluez::{self, BtDevice, BtState};
 use serde::Serialize;
-
-#[derive(Clone, Copy, ValueEnum)]
-pub enum Switch {
-    On,
-    Off,
-}
 
 #[derive(Subcommand)]
 pub enum BluetoothCmd {
@@ -20,10 +15,22 @@ pub enum BluetoothCmd {
     )]
     Status,
 
-    #[command(about = "Turn Bluetooth on or off")]
+    #[command(
+        about = "Show or change whether Bluetooth is on",
+        long_about = "Without an argument, show whether the adapter is on. With on or off, switch it."
+    )]
     Power {
-        #[arg(value_enum)]
-        state: Switch,
+        #[arg(value_enum, help = "on or off; omit to show the current state")]
+        state: Option<Switch>,
+    },
+
+    #[command(
+        about = "Show or change whether other devices can find this computer",
+        long_about = "Without an argument, show whether the adapter is visible to other devices. With on or off, change it."
+    )]
+    Discoverable {
+        #[arg(value_enum, help = "on or off; omit to show the current state")]
+        state: Option<Switch>,
     },
 
     #[command(
@@ -45,8 +52,12 @@ pub enum BluetoothCmd {
     Trust {
         #[arg(help = "Device name or address")]
         device: String,
-        #[arg(long, help = "Stop trusting it")]
-        revoke: bool,
+    },
+
+    #[command(about = "Stop trusting a device")]
+    Untrust {
+        #[arg(help = "Device name or address")]
+        device: String,
     },
 
     #[command(about = "Forget a device")]
@@ -58,7 +69,11 @@ pub enum BluetoothCmd {
 
 impl BluetoothCmd {
     pub fn reports(&self) -> bool {
-        matches!(self, BluetoothCmd::Status)
+        match self {
+            BluetoothCmd::Status => true,
+            BluetoothCmd::Power { state } | BluetoothCmd::Discoverable { state } => state.is_none(),
+            _ => false,
+        }
     }
 }
 
@@ -153,10 +168,30 @@ pub fn run(json: bool, cmd: BluetoothCmd) -> Result<()> {
                 crate::ui::print_table(&t);
             })
         }
-        BluetoothCmd::Power { state } => {
+        BluetoothCmd::Power { state: None } => {
+            let on = s.adapter.as_ref().is_some_and(|a| a.powered);
+            need()?;
+            emit(json, &on, |on| {
+                println!("{}", if *on { "on" } else { "off" })
+            })
+        }
+        BluetoothCmd::Power { state: Some(state) } => {
             let path = need()?;
             done(block_on_bus(true, async |c| {
-                bluez::set_power(c, &path, matches!(state, Switch::On)).await
+                bluez::set_power(c, &path, state.on()).await
+            }))
+        }
+        BluetoothCmd::Discoverable { state: None } => {
+            let on = s.adapter.as_ref().is_some_and(|a| a.discoverable);
+            need()?;
+            emit(json, &on, |on| {
+                println!("{}", if *on { "on" } else { "off" })
+            })
+        }
+        BluetoothCmd::Discoverable { state: Some(state) } => {
+            let path = need()?;
+            done(block_on_bus(true, async |c| {
+                bluez::set_discoverable(c, &path, state.on()).await
             }))
         }
         BluetoothCmd::Connect { device } => {
@@ -169,10 +204,16 @@ pub fn run(json: bool, cmd: BluetoothCmd) -> Result<()> {
                 bluez::disconnect(c, &path).await
             }))
         }
-        BluetoothCmd::Trust { device, revoke } => {
+        BluetoothCmd::Trust { device } => {
             let path = find(&s, &device)?.path.clone();
             done(block_on_bus(true, async |c| {
-                bluez::set_trusted(c, &path, !revoke).await
+                bluez::set_trusted(c, &path, true).await
+            }))
+        }
+        BluetoothCmd::Untrust { device } => {
+            let path = find(&s, &device)?.path.clone();
+            done(block_on_bus(true, async |c| {
+                bluez::set_trusted(c, &path, false).await
             }))
         }
         BluetoothCmd::Forget { device } => {

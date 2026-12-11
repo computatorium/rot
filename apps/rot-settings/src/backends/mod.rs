@@ -3,8 +3,6 @@ pub mod audio;
 pub mod bluez;
 pub mod bus;
 pub mod fingerprint;
-pub mod login;
-pub mod mime;
 pub mod nm;
 pub mod outputs;
 pub mod power;

@@ -21,6 +21,7 @@ pub struct Config {
 
     pub backup: crate::backup::BackupConfig,
     pub privacy: PrivacyConfig,
+    pub network: NetworkConfig,
     pub care: crate::care::CareConfig,
     pub updates: crate::extras::UpdatesConfig,
 }
@@ -31,6 +32,20 @@ pub struct PrivacyConfig {
     pub recent_days: u32,
     pub trash_days: u32,
     pub temp_days: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct NetworkConfig {
+    pub dns_over_tls: String,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        NetworkConfig {
+            dns_over_tls: crate::dns::Mode::default().name().to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]

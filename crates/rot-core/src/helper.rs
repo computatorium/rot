@@ -8,6 +8,14 @@ pub const UPDATE_TIMER: &str = "rot-update-check.timer";
 pub const MAX_INPUT: u64 = 64 << 10;
 pub const REFUSED: &str = "Authorization was cancelled or refused; nothing was changed.";
 
+pub fn update_timer(on: bool) -> Result<(), String> {
+    run(
+        &["update-timer", if on { "enable" } else { "disable" }],
+        None,
+    )
+    .map(|_| ())
+}
+
 pub fn argv(args: &[&str]) -> Result<Vec<String>, String> {
     if rot_sys::tools::find("pkexec").is_none() {
         return Err("pkexec (polkit) is not installed; nothing was changed.".into());

@@ -91,7 +91,8 @@ pub fn rule(sender: &'static str) -> Result<zbus::MatchRule<'static>, String> {
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct Overview {
-    pub profiles: Result<Profiles, String>,
+    pub profiles: Option<Profiles>,
+    pub profiles_error: Option<String>,
     pub battery: Option<BatteryView>,
 }
 
@@ -123,8 +124,13 @@ pub fn overview() -> Result<Overview, String> {
                 seconds: b.seconds,
                 text: battery_text(&b),
             });
+        let (profiles, profiles_error) = match read_profiles(conn).await {
+            Ok(p) => (Some(p), None),
+            Err(e) => (None, Some(e)),
+        };
         Ok(Overview {
-            profiles: read_profiles(conn).await,
+            profiles,
+            profiles_error,
             battery,
         })
     })

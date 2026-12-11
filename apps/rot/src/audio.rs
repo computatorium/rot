@@ -14,11 +14,11 @@ pub enum AudioCmd {
 
     #[command(
         about = "Set a volume",
-        long_about = "Set the volume of the default output, or of the device with --id (numbers from `rot audio status`). Values above 100 amplify, up to 150.",
+        long_about = "Set the volume of the default output, or of the device with --id (numbers from `rot audio status`). Values above 100 amplify, up to 150 (the Sound page of Settings allows the same).",
         after_help = "Examples:\n  rot audio volume 40\n  rot audio volume 80 --id 52"
     )]
     Volume {
-        #[arg(value_parser = clap::value_parser!(u16).range(0..=150), help = "Percent, 0 to 150")]
+        #[arg(value_parser = clap::value_parser!(u16).range(0..=i64::from(audio::MAX_PERCENT)), help = "Percent, 0 to 150")]
         percent: u16,
         #[arg(
             long,

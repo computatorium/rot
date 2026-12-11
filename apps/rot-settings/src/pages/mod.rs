@@ -24,15 +24,16 @@ pub mod users;
 pub mod wallpaper;
 
 use crate::backends::alerts::AlertState;
-use crate::backends::audio::AudioState;
-use crate::backends::login::LoginState;
-use crate::backends::mime::MimeState;
-use crate::backends::nm::NetState;
-use crate::backends::power::{Battery, Profiles};
-use crate::backends::users::UsersState;
 use crate::live::Feed;
 use crate::model::Page;
+use rot_core::login::LoginState;
+use rot_desktop::audio::AudioState;
 use rot_desktop::bluez::BtState;
+use rot_desktop::defaults::MimeState;
+use rot_desktop::nm::NetState;
+use rot_desktop::power::Profiles;
+use rot_desktop::upower::Battery;
+use rot_desktop::users::UsersState;
 
 #[derive(Default)]
 pub struct Data {

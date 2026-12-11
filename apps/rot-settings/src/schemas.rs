@@ -5,7 +5,7 @@ use rot_core::schema::{Key, PathKind, Schema, Ty};
 use rot_ui::prefs::controls::NumberSpec;
 
 use crate::model::{Choice, Control, Group, Item, Kind, Link, Page, Setting};
-use crate::store::Target;
+use rot_desktop::store::Target;
 
 const OWN_APP: &str = "rot-settings";
 const SHORTCUTS: &str = "Shortcuts";

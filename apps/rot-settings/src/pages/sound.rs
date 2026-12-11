@@ -1,11 +1,11 @@
-use crate::backends::audio::{AudioState, Device};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
+use rot_desktop::audio::{AudioState, Device};
 use rot_ui::prefs::controls::NumberSpec;
 
 pub const ID: &str = "sound";
 
-pub const MAX_PERCENT: f64 = 150.0;
+use rot_desktop::audio::MAX_PERCENT;
 const DEFAULT_PERCENT: u16 = 100;
 const LEVEL_STEP: f64 = 5.0;
 
@@ -14,7 +14,7 @@ fn level(id: String, label: &str, percent: u16, op: Op) -> Item {
         id,
         label,
         Kind::Level {
-            spec: NumberSpec::level(0.0, MAX_PERCENT, LEVEL_STEP, 0, " %", true),
+            spec: NumberSpec::level(0.0, f64::from(MAX_PERCENT), LEVEL_STEP, 0, " %", true),
             value: f64::from(percent),
             op,
         },

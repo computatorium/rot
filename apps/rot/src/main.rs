@@ -3,11 +3,13 @@ mod backup;
 mod bluetooth;
 mod boot;
 mod care;
+mod defaults;
 mod display;
 mod doctor;
 mod encryption;
 mod firewall;
 mod hardware;
+mod login;
 mod network;
 mod pkg;
 mod power;
@@ -283,7 +285,7 @@ enum Cmd {
 
     #[command(
         about = "Upgrade the system",
-        long_about = "Upgrade every package. Unread Arch news is shown first and needs confirmation, because some upgrades need manual steps. After the upgrade run `rot doctor` to look for .pacnew files and a pending reboot.\n\nWith --check nothing is installed: the pending upgrades are listed instead.\n\nThe daily check runs from rot-update-check.timer; turn it on or off with `sudo rot service enable rot-update-check.timer` (or `disable`).",
+        long_about = "Upgrade every package. Unread Arch news is shown first and needs confirmation, because some upgrades need manual steps. After the upgrade run `rot doctor` to look for .pacnew files and a pending reboot.\n\nWith --check nothing is installed: the pending upgrades are listed instead.\n\nThe daily check runs from rot-update-check.timer; show or change it with `rot update-timer [on|off]`.",
         after_help = "Examples:\n  rot update\n  rot update --check\n  rot update --check --json"
     )]
     Update {
@@ -306,6 +308,17 @@ enum Cmd {
             help = "Only update Flatpak apps and, when enabled, AUR packages"
         )]
         extras: bool,
+    },
+
+    #[command(
+        name = "update-timer",
+        about = "Show or change the daily update check",
+        long_about = "Without an argument, show whether the daily update check (rot-update-check.timer) is on. With on or off, switch it; that asks for administrator authorization through rot-helper, the same way Settings does.",
+        after_help = "Examples:\n  rot update-timer\n  rot update-timer on"
+    )]
+    UpdateTimer {
+        #[arg(value_enum, help = "on or off; omit to show the current state")]
+        state: Option<ui::Switch>,
     },
 
     #[command(
@@ -459,6 +472,24 @@ enum Cmd {
     },
 
     #[command(
+        about = "Default applications",
+        long_about = "Show which application handles the web, mail, files, text, images, video, music, PDF and terminal roles, and choose another. Without a subcommand this is `rot defaults status`."
+    )]
+    Defaults {
+        #[command(subcommand)]
+        cmd: Option<defaults::DefaultsCmd>,
+    },
+
+    #[command(
+        about = "Login screen",
+        long_about = "Show and change the greetd login screen: the greeter program, the session it starts and the text greeter's options. Changes ask for administrator authorization. Without a subcommand this is `rot login status`."
+    )]
+    Login {
+        #[command(subcommand)]
+        cmd: Option<login::LoginCmd>,
+    },
+
+    #[command(
         about = "Power profile and battery",
         long_about = "Show or change the power profile and show the battery. `rot battery` sets the charge limit. Without a subcommand this is `rot power status`."
     )]
@@ -487,7 +518,7 @@ enum Cmd {
 
     #[command(
         about = "Date, time and time zone",
-        long_about = "Show the time and synchronisation, choose the time zone and turn automatic time on or off. Without a subcommand this is `rot time show`."
+        long_about = "Show the time and synchronisation, choose the time zone and turn automatic time on or off. Without a subcommand this is `rot time status`."
     )]
     Time {
         #[command(subcommand)]
@@ -610,7 +641,10 @@ fn reports(cmd: &Cmd) -> bool {
         Cmd::Display { cmd } => cmd.reports(),
         Cmd::Battery { cmd } => cmd.reports(),
         Cmd::Fingerprint { cmd } => cmd.reports(),
+        Cmd::UpdateTimer { state } => state.is_none(),
         Cmd::Audio { cmd } => cmd.as_ref().is_none_or(audio::AudioCmd::reports),
+        Cmd::Defaults { cmd } => cmd.as_ref().is_none_or(defaults::DefaultsCmd::reports),
+        Cmd::Login { cmd } => cmd.as_ref().is_none_or(login::LoginCmd::reports),
         Cmd::Power { cmd } => cmd.as_ref().is_none_or(power::PowerCmd::reports),
         Cmd::Network { cmd } => cmd.as_ref().is_none_or(network::NetworkCmd::reports),
         Cmd::Bluetooth { cmd } => cmd.as_ref().is_none_or(bluetooth::BluetoothCmd::reports),
@@ -681,6 +715,7 @@ fn run(cli: Cli) -> Result<()> {
             no_news,
             extras,
         } => pkg::update(json, yes, check, record, no_news, extras),
+        Cmd::UpdateTimer { state } => service::update_timer(json, state),
         Cmd::News { all } => pkg::news(json, all),
         Cmd::Clean { keep } => pkg::clean(keep, yes),
         Cmd::Orphans { cmd } => pkg::orphans(json, yes, cmd),
@@ -699,16 +734,21 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Battery { cmd } => hardware::battery(json, cmd),
         Cmd::Fingerprint { cmd } => hardware::fingerprint(json, cmd),
         Cmd::Audio { cmd } => audio::run(json, cmd.unwrap_or(audio::AudioCmd::Status)),
+        Cmd::Defaults { cmd } => defaults::run(json, cmd.unwrap_or(defaults::DefaultsCmd::Status)),
+        Cmd::Login { cmd } => login::run(json, cmd.unwrap_or(login::LoginCmd::Status)),
         Cmd::Power { cmd } => power::run(json, cmd.unwrap_or(power::PowerCmd::Status)),
         Cmd::Network { cmd } => network::run(json, cmd.unwrap_or(network::NetworkCmd::Status)),
         Cmd::Bluetooth { cmd } => {
             bluetooth::run(json, cmd.unwrap_or(bluetooth::BluetoothCmd::Status))
         }
-        Cmd::Time { cmd } => time::run(json, cmd.unwrap_or(time::TimeCmd::Show)),
-        Cmd::User { cmd } => user::run(json, yes, cmd.unwrap_or(user::UserCmd::List)),
+        Cmd::Time { cmd } => time::run(json, cmd.unwrap_or(time::TimeCmd::Status)),
+        Cmd::User { cmd } => user::run(json, yes, cmd.unwrap_or(user::UserCmd::Status)),
         Cmd::Service { cmd } => service::run(
             json,
-            cmd.unwrap_or(service::ServiceCmd::Failed { user: false }),
+            cmd.unwrap_or(service::ServiceCmd::Status {
+                unit: None,
+                user: false,
+            }),
         ),
         Cmd::Theme { cmd } => theme::run(json, cmd),
         Cmd::Uninstall { dry_run } => pkg::uninstall(yes, dry_run),

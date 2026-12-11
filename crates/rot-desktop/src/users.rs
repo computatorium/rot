@@ -174,7 +174,10 @@ where
                      Run this in a terminal: {cmd}"
                 )
             } else {
-                format!("AccountsService: {e}")
+                format!(
+                    "AccountsService: {e}. Changing accounts needs a polkit authorization prompt, \
+                     which a text terminal or SSH session cannot show. Run this instead: {cmd}"
+                )
             }
         })
 }
@@ -219,7 +222,34 @@ pub async fn create(conn: &Connection, login: &str, full: &str) -> Result<(), St
     Ok(())
 }
 
+pub fn guard_removal(state: &UsersState, login: &str) -> Result<(), String> {
+    if login == state.current {
+        return Err("You cannot remove the account you are signed in with.".into());
+    }
+    guard_last_admin(state, login, "remove")
+}
+
+pub fn guard_demotion(state: &UsersState, login: &str) -> Result<(), String> {
+    if login == state.current {
+        return Err("You cannot take administrator rights from your own account.".into());
+    }
+    guard_last_admin(state, login, "demote")
+}
+
+fn guard_last_admin(state: &UsersState, login: &str, verb: &str) -> Result<(), String> {
+    let admins = state.accounts.iter().filter(|a| a.admin).count();
+    let is_admin = state.accounts.iter().any(|a| a.login == login && a.admin);
+    if is_admin && admins <= 1 {
+        Err(format!(
+            "{login} is the last administrator; make another user an administrator before you {verb} this one."
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 pub async fn delete(conn: &Connection, login: &str, uid: u32) -> Result<(), String> {
+    guard_removal(&read_state()?, login)?;
     let cmd = remove_command(login);
     call(
         conn,
@@ -242,6 +272,9 @@ pub async fn set_full_name(conn: &Connection, login: &str, full: &str) -> Result
 }
 
 pub async fn set_admin(conn: &Connection, login: &str, on: bool) -> Result<(), String> {
+    if !on {
+        guard_demotion(&read_state()?, login)?;
+    }
     let cmd = admin_command(login, on);
     let path = find(conn, login, &cmd).await?;
     call(

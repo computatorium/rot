@@ -1,20 +1,15 @@
+use crate::ui::Switch;
 use anyhow::{Result, anyhow};
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use rot_core::cli::{confirm_word, emit};
 use rot_core::{fmt, usage};
 use rot_desktop::abus::block_on_bus;
 use rot_desktop::users::{self, Account, UsersState};
 
-#[derive(Clone, Copy, ValueEnum)]
-pub enum Switch {
-    On,
-    Off,
-}
-
 #[derive(Subcommand)]
 pub enum UserCmd {
-    #[command(about = "List the people who can sign in")]
-    List,
+    #[command(visible_alias = "list", about = "List the people who can sign in")]
+    Status,
 
     #[command(
         about = "Add a user",
@@ -56,7 +51,7 @@ pub enum UserCmd {
 
 impl UserCmd {
     pub fn reports(&self) -> bool {
-        matches!(self, UserCmd::List)
+        matches!(self, UserCmd::Status)
     }
 }
 
@@ -77,7 +72,7 @@ fn account(state: &UsersState, login: &str) -> Result<Account> {
 pub fn run(json: bool, yes: bool, cmd: UserCmd) -> Result<()> {
     let done = |r: Result<(), String>| r.map_err(|e| anyhow!(e));
     match cmd {
-        UserCmd::List => emit(json, &state()?, |s| {
+        UserCmd::Status => emit(json, &state()?, |s| {
             let mut t = fmt::Table::new(&["Login", "Name", "Uid", "Administrator"]);
             for a in &s.accounts {
                 t.row([
@@ -101,7 +96,7 @@ pub fn run(json: bool, yes: bool, cmd: UserCmd) -> Result<()> {
         UserCmd::Admin { login, state: on } => {
             account(&state()?, &login)?;
             done(block_on_bus(true, async |c| {
-                users::set_admin(c, &login, matches!(on, Switch::On)).await
+                users::set_admin(c, &login, on.on()).await
             }))
         }
         UserCmd::Remove { login } => {

@@ -5,8 +5,6 @@ use rot_ui::Waker;
 
 use crate::live::Update;
 
-pub use rot_desktop::audio::{AudioState, Device};
-
 pub fn act(op: &crate::live::Op) -> Result<(), String> {
     use crate::live::Op;
     match op {

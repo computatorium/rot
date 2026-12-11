@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use rot_core::config::{Diagnostic, Invalid};
-use rot_core::schema::{Key, Schema, same};
+use rot_core::schema::{Applies, Key, Schema, same};
 use rot_search::{Field, Index};
 use toml::{Table, Value};
 
@@ -28,10 +28,6 @@ pub fn catalog(extra: &[&str]) -> Vec<Schema> {
 pub struct Env {
     pub config_home: PathBuf,
     pub etc: PathBuf,
-    pub updates_json: PathBuf,
-    pub wm_sock: Option<PathBuf>,
-    pub greetd_config: PathBuf,
-    pub session_dirs: Vec<PathBuf>,
     pub catalog: &'static [Schema],
     pub wm_check: WmCheck,
 }
@@ -41,10 +37,6 @@ impl Env {
         Ok(Env {
             config_home: rot_sys::fsutil::xdg_config_home()?,
             etc: PathBuf::from("/etc/rot"),
-            updates_json: PathBuf::from("/var/lib/rot/updates.json"),
-            wm_sock: crate::wm::socket(),
-            greetd_config: PathBuf::from(rot_core::greeter::CONFIG),
-            session_dirs: rot_core::greeter::session_dirs(),
             catalog,
             wm_check,
         })
@@ -207,6 +199,8 @@ static FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[derive(Debug)]
 pub struct Saved {
     pub changed: bool,
+    pub removed: bool,
+    pub applies: Applies,
     pub applied: Result<(), String>,
 }
 
@@ -214,6 +208,8 @@ impl Saved {
     pub fn unchanged() -> Saved {
         Saved {
             changed: false,
+            removed: false,
+            applies: Applies::Live,
             applied: Ok(()),
         }
     }
@@ -223,20 +219,49 @@ impl Saved {
     }
 }
 
+const DNS_KEY: &str = "network.dns_over_tls";
+
 fn affects_theme(target: Target, key: &str) -> bool {
     target == Target::ROT && (key == "appearance" || key.starts_with("appearance."))
 }
 
-fn settle(changed: bool, theme: bool) -> Saved {
+fn apply(env: &Env, target: Target, key: &str) -> Result<(), String> {
+    if affects_theme(target, key) {
+        crate::appearance::apply_user()
+            .map(|_| ())
+            .map_err(|e| format!("theme not applied: {e:#}"))
+    } else if target == Target::ROT && key == DNS_KEY {
+        let layers = Layers::load(env, target)?;
+        let mode = layers
+            .effective(key)
+            .and_then(|v| v.as_str().and_then(rot_core::dns::Mode::parse))
+            .unwrap_or_default();
+        rot_core::dns::request(mode)
+    } else {
+        Ok(())
+    }
+}
+
+fn settle(env: &Env, scope: Scope, target: Target, keys: &[&str], removed: bool) -> Saved {
+    let applies = keys
+        .iter()
+        .filter_map(|k| env.schema(target.component()).and_then(|s| s.key(k)))
+        .map(|k| k.applies)
+        .find(|a| *a != Applies::Live)
+        .unwrap_or(Applies::Live);
+    let applied = match scope {
+        Scope::User => keys
+            .iter()
+            .map(|k| apply(env, target, k))
+            .find(Result::is_err)
+            .unwrap_or(Ok(())),
+        Scope::Machine => Ok(()),
+    };
     Saved {
-        changed,
-        applied: if changed && theme {
-            crate::appearance::apply_user()
-                .map(|_| ())
-                .map_err(|e| format!("theme not applied: {e:#}"))
-        } else {
-            Ok(())
-        },
+        changed: true,
+        removed,
+        applies,
+        applied,
     }
 }
 
@@ -266,27 +291,36 @@ pub fn write_in(
     key: &str,
     value: &Value,
 ) -> Result<Saved, String> {
+    let schema = env.schema(target.component());
+    if schema
+        .and_then(|s| s.key(key))
+        .is_some_and(|k| k.clears(value))
+    {
+        return reset_in(env, scope, &[(target, key.to_string())]);
+    }
     let _files = FILES.lock();
     let layers = Layers::load(env, target)?;
     let file = scope.path(env, target);
     let check = validator(env, target);
+    let version = schema.map_or(rot_core::config::SCHEMA, Schema::version);
     let set = || {
-        rot_core::config::set_key(&file, key, value.clone(), rot_core::config::SCHEMA, &check)
-            .map(|()| true)
+        rot_core::config::set_key(&file, key, value.clone(), version, &check)
+            .map(|()| (true, false))
     };
-    let changed = match scope {
+    let (changed, removed) = match scope {
         Scope::Machine => set(),
-        Scope::User if layers.effective(key).is_some_and(|c| same(&c, value)) => Ok(false),
+        Scope::User if layers.effective(key).is_some_and(|c| same(&c, value)) => Ok((false, false)),
         Scope::User if layers.base(key).is_some_and(|b| same(&b, value)) => {
-            rot_core::config::unset_key(&file, key, &check)
+            rot_core::config::unset_key(&file, key, &check).map(|r| (r, r))
         }
         Scope::User => set(),
     }
     .map_err(|e| format!("{e:#}"))?;
-    Ok(settle(
-        changed,
-        scope == Scope::User && affects_theme(target, key),
-    ))
+    if !changed {
+        return Ok(Saved::unchanged());
+    }
+    drop(_files);
+    Ok(settle(env, scope, target, &[key], removed))
 }
 
 pub fn reset(env: &Env, keys: &[(Target, String)]) -> Result<Saved, String> {
@@ -294,17 +328,34 @@ pub fn reset(env: &Env, keys: &[(Target, String)]) -> Result<Saved, String> {
 }
 
 pub fn reset_in(env: &Env, scope: Scope, keys: &[(Target, String)]) -> Result<Saved, String> {
-    let _files = FILES.lock();
-    let mut changed = false;
-    let mut theme = false;
-    for (target, key) in keys {
-        let removed =
-            rot_core::config::unset_key(&scope.path(env, *target), key, &validator(env, *target))
-                .map_err(|e| format!("{e:#}"))?;
-        changed |= removed;
-        theme |= removed && affects_theme(*target, key);
+    let files = FILES.lock();
+    let mut removed: Vec<&(Target, String)> = Vec::new();
+    for entry in keys {
+        let (target, key) = entry;
+        let gone = rot_core::config::unset_key(
+            &scope.path(env, *target),
+            key,
+            &rot_core::config::parses_as_toml,
+        )
+        .map_err(|e| format!("{e:#}"))?;
+        if gone {
+            removed.push(entry);
+        }
     }
-    Ok(settle(changed, scope == Scope::User && theme))
+    drop(files);
+    let mut saved = Saved::unchanged();
+    for (target, key) in removed {
+        let one = settle(env, scope, *target, &[key.as_str()], true);
+        saved.changed = true;
+        saved.removed = true;
+        if one.applies != Applies::Live {
+            saved.applies = one.applies;
+        }
+        if saved.applied.is_ok() {
+            saved.applied = one.applied;
+        }
+    }
+    Ok(saved)
 }
 
 pub fn words(text: &str) -> impl Iterator<Item = String> + '_ {

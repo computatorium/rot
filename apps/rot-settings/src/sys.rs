@@ -11,8 +11,7 @@ pub fn restart_unit(unit: &str) -> Result<(), String> {
 }
 
 pub fn set_timer(enable: bool) -> Result<(), String> {
-    let verb = if enable { "enable" } else { "disable" };
-    rot_core::helper::run(&["update-timer", verb], None).map(|_| ())
+    rot_core::helper::update_timer(enable)
 }
 
 const USER_UNIT_DIRS: [&str; 2] = ["/etc/systemd/user", "/usr/lib/systemd/user"];

@@ -4,11 +4,6 @@ use zbus::Connection;
 
 use crate::live::{Op, Update};
 
-pub use rot_desktop::users::{
-    Account, UsersState, add_command, admin_command, name_command, read_state, remove_command,
-    valid_full_name, valid_login,
-};
-
 pub async fn act(conn: &Connection, op: &Op) -> Result<(), String> {
     match op {
         Op::UserAdd { user, full } => users::create(conn, user, full).await,

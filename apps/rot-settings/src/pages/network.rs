@@ -1,6 +1,6 @@
-use crate::backends::nm::{Ap, DevKind, DevState, Device, NetState};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
+use rot_desktop::nm::{Ap, DevKind, DevState, Device, NetState};
 use rot_desktop::nm::{Vpn, VpnState};
 
 pub const ID: &str = "network";
@@ -90,7 +90,7 @@ fn ap_item(a: &Ap) -> Item {
 }
 
 pub fn page(feed: &Feed<NetState>) -> Page {
-    let groups = match feed {
+    let mut groups = match feed {
         Feed::Loading => vec![Group::new(
             "Network",
             vec![Item::new(
@@ -109,11 +109,17 @@ pub fn page(feed: &Feed<NetState>) -> Page {
         )],
         Feed::Up(n) => up(n),
     };
+    if let Some(rot) = crate::schemas::find("rot") {
+        groups.push(Group::new(
+            "Privacy",
+            crate::schemas::group_items(rot, "network"),
+        ));
+    }
     Page {
         id: ID,
         title: "Network",
         keywords: &[
-            "wifi", "wi-fi", "ethernet", "internet", "airplane", "wireless",
+            "wifi", "wi-fi", "ethernet", "internet", "airplane", "wireless", "dns",
         ],
         groups,
     }

@@ -1,15 +1,9 @@
+use crate::ui::Switch;
 use anyhow::{Result, anyhow};
-use clap::{Subcommand, ValueEnum};
+use clap::Subcommand;
 use rot_core::cli::emit;
 use rot_core::{charge, fingerprint, helper};
 use serde::Serialize;
-
-#[derive(Clone, Copy, ValueEnum)]
-pub enum Switch {
-    On,
-    Off,
-    Status,
-}
 
 #[derive(Subcommand)]
 pub enum BatteryCmd {
@@ -26,11 +20,11 @@ pub enum FingerprintCmd {
     #[command(
         about = "Unlock the lock screen with a fingerprint",
         long_about = "Let the lock screen (swaylock) accept an enrolled finger after you press Enter on an empty password. Needs fprintd and administrator authorization. Enroll fingers with `fprintd-enroll`.",
-        after_help = "Examples:\n  rot fingerprint lock on\n  rot fingerprint lock status"
+        after_help = "Examples:\n  rot fingerprint lock on\n  rot fingerprint lock"
     )]
     Lock {
-        #[arg(value_enum)]
-        state: Switch,
+        #[arg(value_enum, help = "on or off; omit to show the current state")]
+        state: Option<Switch>,
     },
 }
 
@@ -47,12 +41,7 @@ impl BatteryCmd {
 
 impl FingerprintCmd {
     pub fn reports(&self) -> bool {
-        matches!(
-            self,
-            FingerprintCmd::Lock {
-                state: Switch::Status
-            }
-        )
+        matches!(self, FingerprintCmd::Lock { state: None })
     }
 }
 
@@ -85,7 +74,7 @@ struct Lock {
 pub fn fingerprint(json: bool, cmd: FingerprintCmd) -> Result<()> {
     let FingerprintCmd::Lock { state } = cmd;
     match state {
-        Switch::Status => emit(
+        None => emit(
             json,
             &Lock {
                 enabled: fingerprint::lock_enabled(),
@@ -97,12 +86,8 @@ pub fn fingerprint(json: bool, cmd: FingerprintCmd) -> Result<()> {
                 )
             },
         )?,
-        Switch::On | Switch::Off => {
-            let verb = if matches!(state, Switch::On) {
-                "enable"
-            } else {
-                "disable"
-            };
+        Some(state) => {
+            let verb = if state.on() { "enable" } else { "disable" };
             helper::run(&["fingerprint-lock", verb], None).map_err(|e| anyhow!(e))?;
         }
     }

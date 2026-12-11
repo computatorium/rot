@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::Subcommand;
 use rot_core::config;
 use rot_core::fmt;
 use rot_core::schema;
 use rot_core::sysinfo;
-use rot_desktop::store::{self, Scope, Target};
+use rot_desktop::store::{self, Layers, Scope, Target};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use serde::Serialize;
@@ -462,6 +462,12 @@ fn find_keys(json: bool, query: &str) -> Result<()> {
             if !h.help.is_empty() {
                 println!("    {}", h.help);
             }
+            let component = if h.component == DEFAULT_COMPONENT {
+                String::new()
+            } else {
+                format!("--component {} ", h.component)
+            };
+            println!("    rot config {component}set {} VALUE", h.key);
         }
     })
 }
@@ -478,24 +484,22 @@ fn with_schema(json: bool, s: &'static schema::Schema, cmd: ConfigCmd) -> Result
     let target = Target::of(s);
     match cmd {
         ConfigCmd::Path => {
-            let paths = [
-                config::user_file(name)?.display().to_string(),
-                config::machine_file(name).display().to_string(),
-            ];
+            let env = crate::store::env()?;
+            let paths = [Scope::User, Scope::Machine]
+                .map(|scope| scope.path(&env, target).display().to_string());
             emit(json, &paths, |p| p.iter().for_each(|x| println!("{x}")))
         }
         ConfigCmd::Get { key } => {
-            let loaded = config::load_component::<toml::Table>(s, &[]);
-            for d in &loaded.problems {
-                eprintln!("{d}");
-            }
+            let env = crate::store::env()?;
+            let layers = Layers::load(&env, target).map_err(|e| anyhow!(e))?;
             match key {
                 Some(k) => {
-                    let v = config::lookup(&loaded.value, &k)
+                    let v = layers
+                        .effective(&k)
                         .with_context(|| format!("{k} is not set and has no default"))?;
-                    print_value(json, v)
+                    print_value(json, &v)
                 }
-                None => print_value(json, &toml::Value::Table(loaded.value)),
+                None => print_value(json, &toml::Value::Table(layers.merged())),
             }
         }
         ConfigCmd::Set { key, value, system } => {
@@ -505,25 +509,21 @@ fn with_schema(json: bool, s: &'static schema::Schema, cmd: ConfigCmd) -> Result
                     .is_some_and(|c| s.command(c).is_some())
             {
                 usage!(
-                    "{name} has no setting {key:?}; `rot config --component {name} defaults` lists them"
+                    "{name} has no setting {key:?}; `rot config --component {name} defaults` lists them, `rot config find WORDS` searches them"
                 );
             }
             let v = s.value_from_text(&key, &value);
             let scope = scope(system);
             let env = crate::store::env()?;
-            crate::store::write(&env, scope, target, &key, &v)?;
-            eprintln!("{key} set in {}", scope.path(&env, target).display());
+            let saved = crate::store::write(&env, scope, target, &key, &v)?;
+            crate::store::report(&env, scope, target, &key, &saved);
             Ok(())
         }
         ConfigCmd::Reset { key, system } => {
             let scope = scope(system);
             let env = crate::store::env()?;
-            let file = scope.path(&env, target);
-            if crate::store::reset(&env, scope, target, &key)? {
-                eprintln!("{key} reset in {}", file.display());
-            } else {
-                eprintln!("{key} was not set in {}", file.display());
-            }
+            let saved = crate::store::reset(&env, scope, target, &key)?;
+            crate::store::report(&env, scope, target, &key, &saved);
             Ok(())
         }
         ConfigCmd::Check { .. }

@@ -6,9 +6,6 @@ use rot_desktop::upower;
 use rot_ui::Waker;
 use zbus::Connection;
 
-pub use rot_desktop::power::{Profiles, battery_text, profile_label};
-pub use rot_desktop::upower::Battery;
-
 use crate::live::{Op, Update};
 
 pub async fn service(conn: &Connection, waker: &Waker) -> Result<(), String> {

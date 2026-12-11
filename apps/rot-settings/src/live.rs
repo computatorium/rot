@@ -1,16 +1,17 @@
 use crate::backends::alerts::AlertState;
-use crate::backends::audio::AudioState;
 use crate::backends::bluez::AgentEvent;
-use crate::backends::login::LoginState;
-use crate::backends::mime::MimeState;
-use crate::backends::nm::{NetState, Security};
 use crate::backends::outputs::Head;
-use crate::backends::power::{Battery, Profiles};
-use crate::backends::users::UsersState;
 use rot_core::greeter::{Flag, Kind};
+use rot_core::login::LoginState;
+use rot_desktop::audio::AudioState;
 use rot_desktop::bluez::BtState;
+use rot_desktop::defaults::MimeState;
+use rot_desktop::nm::{NetState, Security};
+use rot_desktop::power::Profiles;
 use rot_desktop::printers::{Found, Overview};
 use rot_desktop::region::Region;
+use rot_desktop::upower::Battery;
+use rot_desktop::users::UsersState;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {

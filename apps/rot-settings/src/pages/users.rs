@@ -1,7 +1,7 @@
-use crate::backends::login::LoginState;
-use crate::backends::users::{self, Account, UsersState};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
+use rot_core::login::LoginState;
+use rot_desktop::users::{self, Account, UsersState};
 
 pub const ID: &str = "users";
 
