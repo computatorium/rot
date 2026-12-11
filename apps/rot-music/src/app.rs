@@ -580,6 +580,8 @@ impl rot_ui::StatusReport for Music {
 }
 
 impl rot_ui::standard::Configured for Music {
+    type Command = crate::cmd::Command;
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,

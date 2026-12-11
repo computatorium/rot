@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -489,10 +490,10 @@ impl Settings {
             root,
             rot_ui::standard_menu_bar(MenuSpec {
                 view: vec![
-                    MenuItem::new("&Search settings", "find"),
+                    MenuItem::new("&Search settings", Command::Find),
                     MenuItem::separator(),
-                    MenuItem::new("&Previous category", "prev-category"),
-                    MenuItem::new("&Next category", "next-category"),
+                    MenuItem::new("&Previous category", Command::PrevCategory),
+                    MenuItem::new("&Next category", Command::NextCategory),
                 ],
                 ..MenuSpec::default()
             }),
@@ -587,7 +588,9 @@ impl Settings {
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.config.keys)) {
+        let mut problems = self.component.unhandled::<Command>();
+        problems.extend(self.component.bind(ui, &self.config.keys));
+        if let Some(msg) = problem_line(&problems) {
             self.say(ui, &msg, true);
         }
     }
@@ -2975,14 +2978,18 @@ impl Settings {
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
-        match c {
-            "quit" | "close" => self.request_quit(ui),
-            "find" => ui.set_focus(Some(self.search.id())),
-            "prev-category" => self.step_category(ui, -1),
-            "next-category" => self.step_category(ui, 1),
-            "preferences" => self.preferences(ui, None),
-            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
-            _ => {}
+        if self.component.handle_help(ui, self.menu, &ABOUT, c) {
+            return;
+        }
+        let Some(cmd) = Command::parse(c) else {
+            return;
+        };
+        match cmd {
+            Command::Quit | Command::Close => self.request_quit(ui),
+            Command::Find => ui.set_focus(Some(self.search.id())),
+            Command::PrevCategory => self.step_category(ui, -1),
+            Command::NextCategory => self.step_category(ui, 1),
+            Command::Preferences => self.preferences(ui, None),
         }
     }
 

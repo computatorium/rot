@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 
+use rot_base::Named;
 use rot_core::config::{self, Diagnostic, LayerTexts, Loaded, Migrations};
 use rot_core::schema::{self, Schema};
 use serde::Deserialize;
@@ -43,7 +44,28 @@ pub(crate) fn scope_of(s: schema::Scope) -> Scope {
     }
 }
 
-pub fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnostic> {
+fn unhandled<C: Named>(schema: &Schema) -> Vec<Diagnostic> {
+    let standard = schema::builtin("standard");
+    schema
+        .commands()
+        .iter()
+        .filter(|c| {
+            C::parse(&c.name).is_none()
+                && crate::FileAction::parse(&c.name).is_none()
+                && crate::FormatCommand::parse(&c.name).is_none()
+                && !standard
+                    .as_ref()
+                    .is_some_and(|s| s.command(&c.name).is_some())
+        })
+        .map(|c| Diagnostic {
+            file: None,
+            key: format!("command {}", c.name),
+            message: "the application has no handler for it".into(),
+        })
+        .collect()
+}
+
+fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
     for name in keys.0.keys() {
         if schema.command(name).is_none() {
@@ -185,6 +207,10 @@ impl Component {
         bind_commands(ui, &self.schema, keys)
     }
 
+    pub fn unhandled<C: Named>(&self) -> Vec<Diagnostic> {
+        unhandled::<C>(&self.schema)
+    }
+
     pub fn set(&self, path: &str, text: &str) -> anyhow::Result<()> {
         self.set_value(path, self.schema.value_from_text(path, text))
     }
@@ -254,13 +280,17 @@ pub struct Standard<'a> {
 }
 
 pub trait Configured: crate::StatusReport {
+    type Command: Named;
+
     fn standard(&self) -> Standard<'_>;
 
     fn apply_config(&mut self, ui: &mut Ui, texts: &LayerTexts);
 
     fn bind_keys(&mut self, ui: &mut Ui) {
         let std = self.standard();
-        if let Some(msg) = problem_line(&std.component.bind(ui, std.keys)) {
+        let mut problems = std.component.unhandled::<Self::Command>();
+        problems.extend(std.component.bind(ui, std.keys));
+        if let Some(msg) = problem_line(&problems) {
             self.problem(ui, msg);
         }
     }

@@ -1,0 +1,25 @@
+rot_ui::named! {
+    pub enum Command {
+        Close = "close",
+        Copy = "copy",
+        Find = "find",
+        ProcCont = "proc.cont",
+        ProcDetails = "proc.details",
+        ProcKill = "proc.kill",
+        ProcStop = "proc.stop",
+        ProcTerm = "proc.term",
+        Quit = "quit",
+        Refresh = "refresh",
+        SelectAll = "select_all",
+        TabLogs = "tab.logs",
+        TabProcesses = "tab.processes",
+        TabResources = "tab.resources",
+        TabServices = "tab.services",
+        Tree = "tree",
+        UnitDisable = "unit.disable",
+        UnitEnable = "unit.enable",
+        UnitRestart = "unit.restart",
+        UnitStart = "unit.start",
+        UnitStop = "unit.stop",
+    }
+}

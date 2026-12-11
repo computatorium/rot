@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -374,76 +375,76 @@ fn menu_bar(state: &State, cfg: &Config, toolbar: bool) -> MenuBar {
         zoom: true,
         fullscreen: true,
         file: vec![
-            MenuItem::new("Open\u{2026}", "open"),
+            MenuItem::new("Open\u{2026}", Command::Open),
             rot_ui::recent_item(state.docs.iter().map(|e| e.path.as_str())),
             MenuItem::separator(),
-            MenuItem::new("Save changes", "save"),
-            MenuItem::new("Save as\u{2026}", "save_as"),
-            MenuItem::new("Refresh", "refresh"),
-            MenuItem::new("Print\u{2026}", "print"),
-            MenuItem::new("Properties", "properties"),
+            MenuItem::new("Save changes", Command::Save),
+            MenuItem::new("Save as\u{2026}", Command::SaveAs),
+            MenuItem::new("Refresh", Command::Refresh),
+            MenuItem::new("Print\u{2026}", Command::Print),
+            MenuItem::new("Properties", Command::Properties),
         ]
         .into_iter()
         .chain([MenuItem::separator()])
         .chain(FileActions::items())
         .collect(),
         edit: vec![
-            MenuItem::new("Undo page change", "undo"),
-            MenuItem::new("Redo page change", "redo"),
+            MenuItem::new("Undo page change", Command::Undo),
+            MenuItem::new("Redo page change", Command::Redo),
             MenuItem::separator(),
-            MenuItem::new("Copy", "copy"),
-            MenuItem::new("Select all", "select_all"),
+            MenuItem::new("Copy", Command::Copy),
+            MenuItem::new("Select all", Command::SelectAll),
             MenuItem::separator(),
-            MenuItem::new("Find\u{2026}", "find"),
-            MenuItem::new("Find next", "find_next"),
-            MenuItem::new("Find previous", "find_previous"),
+            MenuItem::new("Find\u{2026}", Command::Find),
+            MenuItem::new("Find next", Command::FindNext),
+            MenuItem::new("Find previous", Command::FindPrevious),
             MenuItem::separator(),
-            MenuItem::new("Highlight selection", "highlight"),
-            MenuItem::new("Add note\u{2026}", "add_note"),
-            MenuItem::new("Delete annotation", "delete_mark"),
+            MenuItem::new("Highlight selection", Command::Highlight),
+            MenuItem::new("Add note\u{2026}", Command::AddNote),
+            MenuItem::new("Delete annotation", Command::DeleteMark),
             MenuItem::separator(),
             MenuItem::submenu(
                 "Page",
                 Menu::new(vec![
-                    MenuItem::new("Move earlier", "page_earlier"),
-                    MenuItem::new("Move later", "page_later"),
-                    MenuItem::new("Turn left", "page_turn_left"),
-                    MenuItem::new("Turn right", "page_turn_right"),
-                    MenuItem::new("Delete\u{2026}", "page_delete"),
+                    MenuItem::new("Move earlier", Command::PageEarlier),
+                    MenuItem::new("Move later", Command::PageLater),
+                    MenuItem::new("Turn left", Command::PageTurnLeft),
+                    MenuItem::new("Turn right", Command::PageTurnRight),
+                    MenuItem::new("Delete\u{2026}", Command::PageDelete),
                 ]),
             ),
         ],
         view: vec![
-            MenuItem::new("Fit width", "fit_width").radio(1, fit == Some(Fit::Width)),
-            MenuItem::new("Fit page", "fit_page").radio(1, fit == Some(Fit::Fill)),
+            MenuItem::new("Fit width", Command::FitWidth).radio(1, fit == Some(Fit::Width)),
+            MenuItem::new("Fit page", Command::FitPage).radio(1, fit == Some(Fit::Fill)),
             MenuItem::separator(),
-            MenuItem::new("Rotate left", "rotate_left"),
-            MenuItem::new("Rotate right", "rotate_right"),
+            MenuItem::new("Rotate left", Command::RotateLeft),
+            MenuItem::new("Rotate right", Command::RotateRight),
             MenuItem::separator(),
-            MenuItem::new("Continuous", "layout.continuous").radio(2, !cfg.paged()),
-            MenuItem::new("Single page", "layout.single").radio(2, cfg.paged()),
-            MenuItem::new("Two pages", "dual").checkable(cfg.reader.dual),
+            MenuItem::new("Continuous", Command::LayoutContinuous).radio(2, !cfg.paged()),
+            MenuItem::new("Single page", Command::LayoutSingle).radio(2, cfg.paged()),
+            MenuItem::new("Two pages", Command::Dual).checkable(cfg.reader.dual),
             MenuItem::separator(),
-            MenuItem::new("Night mode", "night").checkable(cfg.reader.night),
-            MenuItem::new("Sidebar", "sidebar").checkable(cfg.reader.sidebar),
-            MenuItem::new("Presentation", "presentation"),
+            MenuItem::new("Night mode", Command::Night).checkable(cfg.reader.night),
+            MenuItem::new("Sidebar", Command::Sidebar).checkable(cfg.reader.sidebar),
+            MenuItem::new("Presentation", Command::Presentation),
             MenuItem::separator(),
-            MenuItem::new("Larger text", "text_larger"),
-            MenuItem::new("Smaller text", "text_smaller"),
+            MenuItem::new("Larger text", Command::TextLarger),
+            MenuItem::new("Smaller text", Command::TextSmaller),
         ],
         menus: vec![(
             "Go".into(),
             vec![
-                MenuItem::new("Next page", "next_page"),
-                MenuItem::new("Previous page", "previous_page"),
-                MenuItem::new("First page", "first_page"),
-                MenuItem::new("Last page", "last_page"),
-                MenuItem::new("Go to page\u{2026}", "goto_page"),
+                MenuItem::new("Next page", Command::NextPage),
+                MenuItem::new("Previous page", Command::PreviousPage),
+                MenuItem::new("First page", Command::FirstPage),
+                MenuItem::new("Last page", Command::LastPage),
+                MenuItem::new("Go to page\u{2026}", Command::GotoPage),
                 MenuItem::separator(),
-                MenuItem::new("Back", "back"),
-                MenuItem::new("Forward", "forward"),
+                MenuItem::new("Back", Command::Back),
+                MenuItem::new("Forward", Command::Forward),
                 MenuItem::separator(),
-                MenuItem::new("Add bookmark", "bookmark"),
+                MenuItem::new("Add bookmark", Command::Bookmark),
             ],
         )],
         ..MenuSpec::default()
@@ -453,47 +454,47 @@ fn menu_bar(state: &State, cfg: &Config, toolbar: bool) -> MenuBar {
 fn toolbar(cfg: &Config) -> Toolbar {
     let fit = cfg.fit();
     Toolbar::new(vec![
-        ToolItem::new("open", "Open")
+        ToolItem::new(Command::Open, "Open")
             .icon("document-open")
             .tooltip("Open a document"),
-        ToolItem::new("sidebar", "Sidebar")
+        ToolItem::new(Command::Sidebar, "Sidebar")
             .icon("sidebar-show-symbolic")
             .tooltip("Show or hide the sidebar")
             .toggle(cfg.reader.sidebar),
         ToolItem::separator(),
-        ToolItem::new("previous_page", "Previous")
+        ToolItem::new(Command::PreviousPage, "Previous")
             .icon("go-previous")
             .tooltip("Previous page"),
-        ToolItem::new("next_page", "Next")
+        ToolItem::new(Command::NextPage, "Next")
             .icon("go-next")
             .tooltip("Next page"),
         ToolItem::separator(),
-        ToolItem::new("zoom_out", "Zoom out")
+        ToolItem::new(Command::ZoomOut, "Zoom out")
             .icon("zoom-out")
             .tooltip("Zoom out"),
-        ToolItem::new("zoom_in", "Zoom in")
+        ToolItem::new(Command::ZoomIn, "Zoom in")
             .icon("zoom-in")
             .tooltip("Zoom in"),
-        ToolItem::new("fit_width", "Fit width")
+        ToolItem::new(Command::FitWidth, "Fit width")
             .icon("format-justify-fill-symbolic")
             .tooltip("Fit the page width")
             .toggle(fit == Some(Fit::Width)),
-        ToolItem::new("fit_page", "Fit page")
+        ToolItem::new(Command::FitPage, "Fit page")
             .icon("zoom-fit-best")
             .tooltip("Fit the whole page")
             .toggle(fit == Some(Fit::Fill)),
-        ToolItem::new("rotate_right", "Rotate")
+        ToolItem::new(Command::RotateRight, "Rotate")
             .icon("object-rotate-right")
             .tooltip("Rotate clockwise"),
         ToolItem::separator(),
-        ToolItem::new("find", "Find")
+        ToolItem::new(Command::Find, "Find")
             .icon("edit-find")
             .tooltip("Find in the document"),
-        ToolItem::new("night", "Night")
+        ToolItem::new(Command::Night, "Night")
             .icon("weather-clear-night")
             .tooltip("Night mode")
             .toggle(cfg.reader.night),
-        ToolItem::new("presentation", "Present")
+        ToolItem::new(Command::Presentation, "Present")
             .icon("x-office-presentation-symbolic")
             .tooltip("Presentation"),
     ])
@@ -1434,8 +1435,10 @@ impl Reader {
     }
 
     fn file_command(&mut self, ui: &mut Ui, cmd: &str) -> bool {
-        if matches!(cmd, rot_ui::RENAME | rot_ui::TRASH)
-            && self.doc.as_ref().is_some_and(|d| d.dirty)
+        if matches!(
+            rot_ui::FileAction::parse(cmd),
+            Some(rot_ui::FileAction::Rename | rot_ui::FileAction::Trash)
+        ) && self.doc.as_ref().is_some_and(|d| d.dirty)
         {
             self.problem(
                 ui,
@@ -1910,12 +1913,12 @@ impl Reader {
         let pdf = self.is_pdf();
         let mark = self.ctx.as_ref().is_some_and(|c| c.mark.is_some());
         let mut items = vec![
-            MenuItem::new("Copy", "copy"),
-            MenuItem::new("Select all", "select_all"),
+            MenuItem::new("Copy", Command::Copy),
+            MenuItem::new("Select all", Command::SelectAll),
             MenuItem::separator(),
-            MenuItem::new("Highlight selection", "highlight"),
-            MenuItem::new("Add note here\u{2026}", "add_note"),
-            MenuItem::new("Delete annotation", "delete_mark"),
+            MenuItem::new("Highlight selection", Command::Highlight),
+            MenuItem::new("Add note here\u{2026}", Command::AddNote),
+            MenuItem::new("Delete annotation", Command::DeleteMark),
         ];
         let enabled = [has_sel, true, true, has_sel && pdf, pdf, mark];
         for (item, on) in items.iter_mut().zip(enabled) {
@@ -2123,17 +2126,23 @@ impl Reader {
             }
             None => {}
         }
-        if self.file_command(ui, cmd) {
+        if self.file_command(ui, cmd) || self.handle_standard(ui, cmd) {
             return;
         }
+        if let Some(cmd) = Command::parse(cmd) {
+            self.run(ui, cmd);
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
         match cmd {
-            "quit" => {
+            Command::Quit => {
                 if self.guard(ui, Then::Quit) {
                     self.remember(ui);
                     ui.quit();
                 }
             }
-            "close" => {
+            Command::Close => {
                 if self.has_doc() {
                     if self.guard(ui, Then::Nothing) {
                         self.close_doc(ui);
@@ -2142,80 +2151,80 @@ impl Reader {
                     ui.quit();
                 }
             }
-            "open" => self.open_dialog(ui),
-            "save" => self.save(ui, Then::Nothing),
-            "save_as" => self.save_as_dialog(ui),
-            "toolbar" => self.toolbar_view.toggle(ui, self.tools, self.menu),
-            "refresh" => {
+            Command::Open => self.open_dialog(ui),
+            Command::Save => self.save(ui, Then::Nothing),
+            Command::SaveAs => self.save_as_dialog(ui),
+            Command::Toolbar => self.toolbar_view.toggle(ui, self.tools, self.menu),
+            Command::Refresh => {
                 if self.guard(ui, Then::Reload) {
                     self.run_then(ui, Then::Reload);
                 }
             }
-            "print" => {
+            Command::Print => {
                 if self.guard(ui, Then::Print) {
                     self.print_dialog(ui);
                 }
             }
-            "properties" => self.properties(ui),
-            "next_page" => self.step(ui, 1),
-            "previous_page" => self.step(ui, -1),
-            "first_page" => self.goto(ui, 0),
-            "last_page" => {
+            Command::Properties => self.properties(ui),
+            Command::NextPage => self.step(ui, 1),
+            Command::PreviousPage => self.step(ui, -1),
+            Command::FirstPage => self.goto(ui, 0),
+            Command::LastPage => {
                 let n = self.pages();
                 self.goto(ui, n.saturating_sub(1));
             }
-            "goto_page" => self.goto_dialog(ui),
-            "back" => self.back(ui),
-            "forward" => self.forward(ui),
-            "zoom_in" => self.zoom_step(ui, 1),
-            "zoom_out" => self.zoom_step(ui, -1),
-            "zoom_reset" => self.set_fit(ui, Fit::Zoom(1.0)),
-            "fit_width" => self.set_fit(ui, Fit::Width),
-            "fit_page" => self.set_fit(ui, Fit::Fill),
-            "rotate_left" => self.rotate(ui, -1),
-            "rotate_right" => self.rotate(ui, 1),
-            "dual" => {
+            Command::GotoPage => self.goto_dialog(ui),
+            Command::Back => self.back(ui),
+            Command::Forward => self.forward(ui),
+            Command::ZoomIn => self.zoom_step(ui, 1),
+            Command::ZoomOut => self.zoom_step(ui, -1),
+            Command::ZoomReset => self.set_fit(ui, Fit::Zoom(1.0)),
+            Command::FitWidth => self.set_fit(ui, Fit::Width),
+            Command::FitPage => self.set_fit(ui, Fit::Fill),
+            Command::RotateLeft => self.rotate(ui, -1),
+            Command::RotateRight => self.rotate(ui, 1),
+            Command::Dual => {
                 let d = !self.read_view(ui, View::dual).unwrap_or(false);
                 self.set_layout(ui, None, Some(d));
             }
-            "continuous" | "layout.continuous" => self.set_layout(ui, Some(Mode::Continuous), None),
-            "layout.single" => self.set_layout(ui, Some(Mode::Single), None),
-            "night" => self.set_night(ui),
-            "sidebar" => {
+            Command::Continuous | Command::LayoutContinuous => {
+                self.set_layout(ui, Some(Mode::Continuous), None)
+            }
+            Command::LayoutSingle => self.set_layout(ui, Some(Mode::Single), None),
+            Command::Night => self.set_night(ui),
+            Command::Sidebar => {
                 let on = !self.side_on;
                 self.set_sidebar(ui, on);
             }
-            "presentation" => {
+            Command::Presentation => {
                 let on = !self.presenting;
                 self.set_presenting(ui, on);
             }
-            "fullscreen" => {
+            Command::Fullscreen => {
                 let on = !self.fullscreen;
                 self.set_fullscreen(ui, on);
             }
-            "text_larger" => self.resize_text(ui, 1.0),
-            "text_smaller" => self.resize_text(ui, -1.0),
-            "bookmark" => self.toggle_bookmark(ui),
-            "find" => self.show_find(ui),
-            "find_next" => self.step_find(ui, 1),
-            "find_previous" => self.step_find(ui, -1),
-            "find_close" => self.hide_find(ui),
-            "copy" => self.copy(ui),
-            "select_all" => {
+            Command::TextLarger => self.resize_text(ui, 1.0),
+            Command::TextSmaller => self.resize_text(ui, -1.0),
+            Command::Bookmark => self.toggle_bookmark(ui),
+            Command::Find => self.show_find(ui),
+            Command::FindNext => self.step_find(ui, 1),
+            Command::FindPrevious => self.step_find(ui, -1),
+            Command::FindClose => self.hide_find(ui),
+            Command::Copy => self.copy(ui),
+            Command::SelectAll => {
                 self.with_view(ui, View::select_all_page);
             }
-            "highlight" => self.highlight(ui),
-            "add_note" => self.add_note(ui),
-            "delete_mark" => self.delete_mark(ui),
-            "page_earlier" => self.page_command(ui, PageCommand::Earlier),
-            "page_later" => self.page_command(ui, PageCommand::Later),
-            "page_turn_left" => self.page_command(ui, PageCommand::Turn(Quarter::Left)),
-            "page_turn_right" => self.page_command(ui, PageCommand::Turn(Quarter::Right)),
-            "page_delete" => self.confirm_delete_pages(ui),
-            "undo" => self.undo_pages(ui),
-            "redo" => self.redo_pages(ui),
-            c if self.handle_standard(ui, c) => {}
-            _ => {}
+            Command::Highlight => self.highlight(ui),
+            Command::AddNote => self.add_note(ui),
+            Command::DeleteMark => self.delete_mark(ui),
+            Command::PageEarlier => self.page_command(ui, PageCommand::Earlier),
+            Command::PageLater => self.page_command(ui, PageCommand::Later),
+            Command::PageTurnLeft => self.page_command(ui, PageCommand::Turn(Quarter::Left)),
+            Command::PageTurnRight => self.page_command(ui, PageCommand::Turn(Quarter::Right)),
+            Command::PageDelete => self.confirm_delete_pages(ui),
+            Command::Undo => self.undo_pages(ui),
+            Command::Redo => self.redo_pages(ui),
         }
     }
 
@@ -2398,6 +2407,8 @@ impl StatusReport for Reader {
 }
 
 impl rot_ui::standard::Configured for Reader {
+    type Command = Command;
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,

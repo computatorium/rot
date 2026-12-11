@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod app;
+mod cmd;
 mod config;
 mod firmware;
 mod flatpak;
@@ -41,7 +42,7 @@ fn main() {
                 println!("{USAGE}");
                 return;
             }
-            v if app::VIEWS.contains(&v) && view.is_none() => view = Some(v.to_string()),
+            v if app::View::parse(v).is_some() && view.is_none() => view = Some(v.to_string()),
             v if v.starts_with("appstream:") => {
                 query = Some(
                     v.trim_start_matches("appstream:")

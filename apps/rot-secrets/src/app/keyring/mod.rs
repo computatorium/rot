@@ -1,6 +1,7 @@
 pub mod model;
 pub mod service;
 
+use crate::cmd::Command;
 use rot_ui::StatusReport;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -141,10 +142,10 @@ impl Keyring {
             Layout::default(),
         );
         let menu = rot_ui::Menu::new(vec![
-            MenuItem::new("Copy &secret", "copy_secret"),
-            MenuItem::new("Copy &username", "copy_username"),
+            MenuItem::new("Copy &secret", Command::CopySecret),
+            MenuItem::new("Copy &username", Command::CopyUsername),
             MenuItem::separator(),
-            MenuItem::new("&Delete", "delete"),
+            MenuItem::new("&Delete", Command::Delete),
         ]);
         let items = ui.add(
             inner,
@@ -553,11 +554,11 @@ impl Secrets {
             .get(self.kr.pw.items)
             .map_or(0, |t| t.selected_keys().len());
         ui.update(self.kr.pw.toolbar, |t| {
-            t.set_enabled("keyring.new_item", any_unlocked);
-            t.set_enabled("copy_secret", readable);
-            t.set_enabled("copy_username", have);
-            t.set_enabled("delete", selected > 0);
-            t.set_enabled("lock_all", any_unlocked)
+            t.set_enabled(Command::KeyringNewItem.name(), any_unlocked);
+            t.set_enabled(Command::CopySecret.name(), readable);
+            t.set_enabled(Command::CopyUsername.name(), have);
+            t.set_enabled(Command::Delete.name(), selected > 0);
+            t.set_enabled(Command::LockAll.name(), any_unlocked)
         });
     }
 

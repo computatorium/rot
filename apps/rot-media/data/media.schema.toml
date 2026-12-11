@@ -323,34 +323,6 @@ label = "Queue"
 menu = "View"
 
 [[command]]
-name = "page.albums"
-chord = "Ctrl+3"
-scope = "global"
-label = "Albums"
-menu = "View"
-
-[[command]]
-name = "page.artists"
-chord = "Ctrl+4"
-scope = "global"
-label = "Artists"
-menu = "View"
-
-[[command]]
-name = "page.tracks"
-chord = "Ctrl+5"
-scope = "global"
-label = "Tracks"
-menu = "View"
-
-[[command]]
-name = "page.genres"
-chord = "Ctrl+6"
-scope = "global"
-label = "Genres"
-menu = "View"
-
-[[command]]
 name = "remove"
 chord = "Delete"
 scope = "focused"

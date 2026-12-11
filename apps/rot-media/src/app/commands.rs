@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use rot_ui::standard::Configured;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -119,9 +120,9 @@ impl Media {
         self.tags.push((id, tag));
     }
 
-    fn open_dialogs(&mut self, ui: &mut Ui, c: &str) -> bool {
+    fn open_dialogs(&mut self, ui: &mut Ui, c: Command) {
         match c {
-            "open" => {
+            Command::Open => {
                 let patterns = open::media_patterns();
                 let refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
                 let d = FileDialog::open()
@@ -132,11 +133,11 @@ impl Media {
                 let id = ui.open_file_dialog(d);
                 self.tag(ui, id, Pending::Open);
             }
-            "open_folder" => {
+            Command::OpenFolder => {
                 let id = ui.open_file_dialog(FileDialog::folder().title("Open folder"));
                 self.tag(ui, id, Pending::Folder);
             }
-            "open_url" => {
+            Command::OpenUrl => {
                 let spec = DialogSpec::new(
                     "Open URL",
                     DialogBody::Text("Address of a stream, video page or playlist.".into()),
@@ -146,23 +147,22 @@ impl Media {
                 .button(DialogButton::new(URL_OK, "Open", ButtonRole::Primary));
                 self.pending(ui, spec, Pending::Url);
             }
-            "add_subtitle" => {
+            Command::AddSubtitle => {
                 let d = FileDialog::open()
                     .title("Load subtitles")
                     .filter("Subtitles", &["*.srt", "*.ass", "*.ssa", "*.vtt", "*.sub"]);
                 let id = ui.open_file_dialog(d);
                 self.tag(ui, id, Pending::Subtitle);
             }
-            "save_queue" => {
+            Command::SaveQueue => {
                 let id = ui.open_file_dialog(FileDialog::save("queue.m3u8").title("Save queue"));
                 self.tag(ui, id, Pending::SaveQueue);
             }
-            "equalizer" => self.equalizer(ui),
-            "plex_sign_in" => self.plex_sign_in(ui),
-            "plex_sign_out" => self.plex_sign_out(ui),
-            _ => return false,
+            Command::Equalizer => self.equalizer(ui),
+            Command::PlexSignIn => self.plex_sign_in(ui),
+            Command::PlexSignOut => self.plex_sign_out(ui),
+            _ => {}
         }
-        true
     }
 
     fn tag(&mut self, _ui: &mut Ui, id: DialogId, tag: Pending) {
@@ -292,10 +292,7 @@ impl Media {
             FileOutcome::Idle => {}
             FileOutcome::Said(t) => self.say(ui, t),
             FileOutcome::Problem(t) => self.problem(ui, t),
-            FileOutcome::Renamed { .. } | FileOutcome::Trashed(_) => {
-                self.command(ui, "refresh");
-                self.sync_files(ui);
-            }
+            FileOutcome::Renamed { .. } | FileOutcome::Trashed(_) => self.sync_files(ui),
         }
     }
 
@@ -331,7 +328,7 @@ impl Media {
             target.as_deref(),
         );
         ui.update(self.ids.bar, |b| {
-            b.set_enabled("properties", target.is_some())
+            b.set_enabled(Command::Properties.name(), target.is_some())
         });
     }
 
@@ -443,10 +440,10 @@ impl Media {
         match c {
             Control::Play => self.act(ui, |p| p.set_pause(false)),
             Control::Pause => self.act(ui, |p| p.set_pause(true)),
-            Control::PlayPause => self.command(ui, "play_pause"),
+            Control::PlayPause => self.run(ui, Command::PlayPause),
             Control::Stop => self.act(ui, Player::stop),
             Control::Next => self.act(ui, Player::next),
-            Control::Previous => self.command(ui, "previous"),
+            Control::Previous => self.run(ui, Command::Previous),
             Control::SeekBy(us) => self.act(ui, |p| p.seek_by(us as f64 / 1e6)),
             Control::SeekTo(us) => self.act(ui, |p| p.seek_to((us as f64 / 1e6).min(dur), true)),
             Control::Volume(v) => self.act(ui, |p| p.set_volume(v * 100.0)),
@@ -552,28 +549,11 @@ impl Media {
     }
 
     pub(super) fn command(&mut self, ui: &mut Ui, c: &str) {
-        let step = f64::from(self.cfg.player.seek_step);
-        let large = f64::from(self.cfg.player.seek_step_large);
-        let (props, volume) = (self.props.clone(), self.props.volume);
-        if self.open_dialogs(ui, c) {
-            return;
-        }
         if let Some(out) = self
             .files
             .command(ui, c, self.file_target(ui).as_deref(), true)
         {
             return self.file_outcome(ui, out);
-        }
-        if let Some(n) = c.strip_prefix("page.") {
-            let page = match n {
-                "now" => Some(Page::Now),
-                "queue" => Some(Page::Queue),
-                _ => None,
-            };
-            if let Some(p) = page {
-                self.show_page(ui, p);
-            }
-            return;
         }
         if let Some(choice) = rot_ui::recent_choice(c) {
             match choice {
@@ -622,12 +602,33 @@ impl Media {
             }
             return;
         }
-        match c {
-            "quit" | "close" => self.shutdown(ui),
-            c if self.handle_standard(ui, c) => {}
-            "properties" => self.properties(ui),
-            "select_all" => self.select_all(ui),
-            "copy" => {
+        if self.handle_standard(ui, c) {
+            return;
+        }
+        if let Some(cmd) = Command::parse(c) {
+            self.run(ui, cmd);
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
+        let step = f64::from(self.cfg.player.seek_step);
+        let large = f64::from(self.cfg.player.seek_step_large);
+        let (props, volume) = (self.props.clone(), self.props.volume);
+        match cmd {
+            Command::Quit | Command::Close => self.shutdown(ui),
+            Command::Open
+            | Command::OpenFolder
+            | Command::OpenUrl
+            | Command::AddSubtitle
+            | Command::SaveQueue
+            | Command::Equalizer
+            | Command::PlexSignIn
+            | Command::PlexSignOut => self.open_dialogs(ui, cmd),
+            Command::PageNow => self.show_page(ui, Page::Now),
+            Command::PageQueue => self.show_page(ui, Page::Queue),
+            Command::Properties => self.properties(ui),
+            Command::SelectAll => self.select_all(ui),
+            Command::Copy => {
                 let paths = self.selection(ui);
                 if paths.is_empty() {
                     self.say(ui, "Select something to copy its location.");
@@ -636,55 +637,55 @@ impl Media {
                     self.say(ui, "Copied the location.");
                 }
             }
-            "play_pause" => {
+            Command::PlayPause => {
                 if props.idle && !self.lists.playlist.is_empty() {
                     self.act(ui, |p| p.play_index(0));
                 } else {
                     self.act(ui, |p| p.set_pause(!props.pause));
                 }
             }
-            "stop" => self.act(ui, Player::stop),
-            "next" => self.act(ui, Player::next),
-            "previous" => {
+            Command::Stop => self.act(ui, Player::stop),
+            Command::Next => self.act(ui, Player::next),
+            Command::Previous => {
                 if props.pos > FIRST_SECONDS {
                     self.act(ui, |p| p.seek_to(0.0, true));
                 } else {
                     self.act(ui, Player::previous);
                 }
             }
-            "seek_forward" => self.act(ui, |p| p.seek_by(step)),
-            "seek_back" => self.act(ui, |p| p.seek_by(-step)),
-            "seek_forward_large" => self.act(ui, |p| p.seek_by(large)),
-            "seek_back_large" => self.act(ui, |p| p.seek_by(-large)),
-            "fullscreen" => ui.set_fullscreen(!self.fullscreen),
-            "pip" => {
+            Command::SeekForward => self.act(ui, |p| p.seek_by(step)),
+            Command::SeekBack => self.act(ui, |p| p.seek_by(-step)),
+            Command::SeekForwardLarge => self.act(ui, |p| p.seek_by(large)),
+            Command::SeekBackLarge => self.act(ui, |p| p.seek_by(-large)),
+            Command::Fullscreen => ui.set_fullscreen(!self.fullscreen),
+            Command::Pip => {
                 std::thread::spawn(|| {
                     if let Err(e) = rot_desktop::wm::action("pip toggle") {
                         eprintln!("rot-media: picture in picture: {e}");
                     }
                 });
             }
-            "mute" => self.act(ui, |p| p.set_mute(!props.mute)),
-            "volume_up" => self.act(ui, |p| p.set_volume(volume + VOLUME_STEP)),
-            "volume_down" => self.act(ui, |p| p.set_volume(volume - VOLUME_STEP)),
-            "frame_step" => self.act(ui, |p| p.frame_step(true)),
-            "frame_back" => self.act(ui, |p| p.frame_step(false)),
-            "speed_up" => self.step_speed(ui, true),
-            "speed_down" => self.step_speed(ui, false),
-            "speed_reset" => self.act(ui, |p| p.set_speed(1.0)),
-            "subtitle_next" => self.act(ui, |p| p.cycle("sub")),
-            "audio_next" => self.act(ui, |p| p.cycle("audio")),
-            "ab_loop" => self.ab_loop(ui),
-            "screenshot" => self.screenshot(ui, false),
-            "screenshot_subs" => self.screenshot(ui, true),
-            "shuffle" => {
+            Command::Mute => self.act(ui, |p| p.set_mute(!props.mute)),
+            Command::VolumeUp => self.act(ui, |p| p.set_volume(volume + VOLUME_STEP)),
+            Command::VolumeDown => self.act(ui, |p| p.set_volume(volume - VOLUME_STEP)),
+            Command::FrameStep => self.act(ui, |p| p.frame_step(true)),
+            Command::FrameBack => self.act(ui, |p| p.frame_step(false)),
+            Command::SpeedUp => self.step_speed(ui, true),
+            Command::SpeedDown => self.step_speed(ui, false),
+            Command::SpeedReset => self.act(ui, |p| p.set_speed(1.0)),
+            Command::SubtitleNext => self.act(ui, |p| p.cycle("sub")),
+            Command::AudioNext => self.act(ui, |p| p.cycle("audio")),
+            Command::AbLoop => self.ab_loop(ui),
+            Command::Screenshot => self.screenshot(ui, false),
+            Command::ScreenshotSubs => self.screenshot(ui, true),
+            Command::Shuffle => {
                 self.shuffle = !self.shuffle;
                 let on = self.shuffle;
                 self.act(ui, |p| p.shuffle(on));
                 self.transport(ui);
                 self.publish();
             }
-            "repeat" => {
+            Command::Repeat => {
                 let (file, list) = match (props.loop_file, props.loop_playlist) {
                     (false, false) => (false, true),
                     (false, true) => (true, false),
@@ -695,25 +696,25 @@ impl Media {
                     p.set_loop_playlist(list)
                 });
             }
-            "repeat_one" => self.act(ui, |p| p.set_loop_file(!props.loop_file)),
-            "repeat_all" => self.act(ui, |p| p.set_loop_playlist(!props.loop_playlist)),
-            "clear_queue" => self.act(ui, Player::clear),
-            "remove" => self.remove_selected(ui),
-            "move_up" => self.move_selected(ui, false),
-            "move_down" => self.move_selected(ui, true),
-            "queue.play" => {
+            Command::RepeatOne => self.act(ui, |p| p.set_loop_file(!props.loop_file)),
+            Command::RepeatAll => self.act(ui, |p| p.set_loop_playlist(!props.loop_playlist)),
+            Command::ClearQueue => self.act(ui, Player::clear),
+            Command::Remove => self.remove_selected(ui),
+            Command::MoveUp => self.move_selected(ui, false),
+            Command::MoveDown => self.move_selected(ui, true),
+            Command::QueuePlay => {
                 if let Some(r) = self.selected_rows(ui).first().copied() {
                     self.act(ui, |p| p.play_index(r));
                 }
             }
-            "audio_delay_up" => self.act(ui, |p| p.nudge("audio-delay", FINE)),
-            "audio_delay_down" => self.act(ui, |p| p.nudge("audio-delay", -FINE)),
-            "sub_delay_up" => self.act(ui, |p| p.nudge("sub-delay", FINE)),
-            "sub_delay_down" => self.act(ui, |p| p.nudge("sub-delay", -FINE)),
-            "sub_larger" => self.act(ui, |p| p.nudge("sub-scale", FINE)),
-            "sub_smaller" => self.act(ui, |p| p.nudge("sub-scale", -FINE)),
-            "sub_visible" => self.act(ui, |p| p.set_sub_visible(!props.sub_visible)),
-            "deinterlace" => {
+            Command::AudioDelayUp => self.act(ui, |p| p.nudge("audio-delay", FINE)),
+            Command::AudioDelayDown => self.act(ui, |p| p.nudge("audio-delay", -FINE)),
+            Command::SubDelayUp => self.act(ui, |p| p.nudge("sub-delay", FINE)),
+            Command::SubDelayDown => self.act(ui, |p| p.nudge("sub-delay", -FINE)),
+            Command::SubLarger => self.act(ui, |p| p.nudge("sub-scale", FINE)),
+            Command::SubSmaller => self.act(ui, |p| p.nudge("sub-scale", -FINE)),
+            Command::SubVisible => self.act(ui, |p| p.set_sub_visible(!props.sub_visible)),
+            Command::Deinterlace => {
                 self.deinterlace = !self.deinterlace;
                 let on = self.deinterlace;
                 self.act(ui, |p| {
@@ -721,10 +722,10 @@ impl Media {
                 });
                 self.refresh_menus(ui);
             }
-            "rotate" => self.act(ui, |p| {
+            Command::Rotate => self.act(ui, |p| {
                 p.cycle_values("video-rotate", &["90", "180", "270", "0"])
             }),
-            "hwdec" => {
+            Command::Hwdec => {
                 self.hwdec = !self.hwdec;
                 let value = if self.hwdec {
                     self.cfg.player.hwdec.clone()
@@ -734,9 +735,8 @@ impl Media {
                 self.act(ui, |p| p.set_option_text("hwdec", &value));
                 self.refresh_menus(ui);
             }
-            "chapter_next" => self.act(ui, |p| p.nudge("chapter", 1.0)),
-            "chapter_prev" => self.act(ui, |p| p.nudge("chapter", -1.0)),
-            _ => {}
+            Command::ChapterNext => self.act(ui, |p| p.nudge("chapter", 1.0)),
+            Command::ChapterPrev => self.act(ui, |p| p.nudge("chapter", -1.0)),
         }
     }
 

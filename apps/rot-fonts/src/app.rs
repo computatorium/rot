@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
@@ -159,30 +160,30 @@ fn pangram(language: &str) -> &'static str {
 }
 
 fn menu_bar() -> MenuBar {
-    let item = |label: &str, command: &str| MenuItem::new(label, command);
+    let item = |label: &str, command: Command| MenuItem::new(label, command);
     standard_menu_bar(MenuSpec {
         file: vec![
-            item("Install fonts\u{2026}", "install"),
-            item("Remove font", "remove"),
-            item("Show package in Software", "show_in_software"),
-            item("Disable or enable family", "toggle_enabled"),
+            item("Install fonts\u{2026}", Command::Install),
+            item("Remove font", Command::Remove),
+            item("Show package in Software", Command::ShowInSoftware),
+            item("Disable or enable family", Command::ToggleEnabled),
         ],
-        edit: vec![item("Copy character", "copy_glyph")],
+        edit: vec![item("Copy character", Command::CopyGlyph)],
         view: vec![
-            item("Preview", "tab_preview"),
-            item("Details", "tab_details"),
-            item("Characters", "tab_characters"),
-            item("Comparison", "tab_compare"),
+            item("Preview", Command::TabPreview),
+            item("Details", Command::TabDetails),
+            item("Characters", Command::TabCharacters),
+            item("Comparison", Command::TabCompare),
             MenuItem::separator(),
-            item("Add to comparison", "compare"),
-            item("Clear comparison", "clear_compare"),
+            item("Add to comparison", Command::Compare),
+            item("Clear comparison", Command::ClearCompare),
         ],
         menus: vec![(
             "Use".to_string(),
             vec![
-                item("As the interface font", "use_ui"),
-                item("As the document font", "use_document"),
-                item("As the monospace font", "use_mono"),
+                item("As the interface font", Command::UseUi),
+                item("As the document font", Command::UseDocument),
+                item("As the monospace font", Command::UseMono),
             ],
         )],
         ..MenuSpec::default()
@@ -1362,33 +1363,40 @@ impl Fonts {
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
-        match c {
-            "quit" | "close" => ui.quit(),
-            c if self.handle_standard(ui, c) => {}
-            "refresh" => self.refresh_families(ui),
-            "install" => self.install_command(ui),
-            "remove" => self.remove_command(ui),
-            "show_in_software" => self.show_in_software(ui),
-            "toggle_enabled" => self.toggle_enabled(ui),
-            "compare" => self.pin(ui),
-            "clear_compare" => {
+        if self.handle_standard(ui, c) {
+            return;
+        }
+        if let Some(cmd) = Command::parse(c) {
+            self.run(ui, cmd);
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
+        match cmd {
+            Command::Quit | Command::Close => ui.quit(),
+            Command::Refresh => self.refresh_families(ui),
+            Command::Install => self.install_command(ui),
+            Command::Remove => self.remove_command(ui),
+            Command::ShowInSoftware => self.show_in_software(ui),
+            Command::ToggleEnabled => self.toggle_enabled(ui),
+            Command::Compare => self.pin(ui),
+            Command::ClearCompare => {
                 self.pins.clear();
                 self.refresh_compare(ui);
             }
-            "tab_preview" => self.set_tab(ui, 0),
-            "tab_details" => self.set_tab(ui, 1),
-            "tab_characters" => self.set_tab(ui, 2),
-            "tab_compare" => {
+            Command::TabPreview => self.set_tab(ui, 0),
+            Command::TabDetails => self.set_tab(ui, 1),
+            Command::TabCharacters => self.set_tab(ui, 2),
+            Command::TabCompare => {
                 self.refresh_compare(ui);
                 self.set_tab(ui, 3);
             }
-            "use_ui" => self.use_font(ui, "font"),
-            "use_document" => self.use_font(ui, "document_font"),
-            "use_mono" => self.use_font(ui, "mono_font"),
-            "copy_glyph" | "copy" => self.copy_glyph(ui),
-            "paste" => ui.paste_as(self.goto.id(), &TEXT_MIMES),
-            "find" => ui.set_focus(Some(self.search.id())),
-            _ => {}
+            Command::UseUi => self.use_font(ui, "font"),
+            Command::UseDocument => self.use_font(ui, "document_font"),
+            Command::UseMono => self.use_font(ui, "mono_font"),
+            Command::CopyGlyph | Command::Copy => self.copy_glyph(ui),
+            Command::Paste => ui.paste_as(self.goto.id(), &TEXT_MIMES),
+            Command::Find => ui.set_focus(Some(self.search.id())),
         }
     }
 
@@ -1474,7 +1482,7 @@ impl App for Fonts {
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
         match e {
-            Event::CloseRequested => self.command(ui, "quit"),
+            Event::CloseRequested => self.run(ui, Command::Quit),
             Event::Command(c) => self.command(ui, &c),
             Event::RowSelected(w, Some(key)) if w == self.table.id() => {
                 self.select(ui, usize::try_from(key).ok());
@@ -1545,6 +1553,8 @@ impl StatusReport for Fonts {
 }
 
 impl rot_ui::standard::Configured for Fonts {
+    type Command = Command;
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,

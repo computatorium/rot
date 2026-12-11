@@ -1,163 +1,109 @@
 use crate::field::Field;
 
+rot_ui::named! {
+    pub enum Command {
+        PlayPause = "play_pause",
+        Undo = "undo",
+        Stop = "stop",
+        Next = "next",
+        Previous = "previous",
+        SeekForward = "seek_forward",
+        SeekBack = "seek_back",
+        SeekForwardLarge = "seek_forward_large",
+        SeekBackLarge = "seek_back_large",
+        VolumeUp = "volume_up",
+        VolumeDown = "volume_down",
+        Mute = "mute",
+        Shuffle = "shuffle",
+        Repeat = "repeat",
+        PlayNow = "play_now",
+        Enqueue = "enqueue",
+        PlayNext = "play_next",
+        ClearQueue = "clear_queue",
+        Remove = "remove",
+        MoveUp = "move_up",
+        MoveDown = "move_down",
+        EditTags = "edit_tags",
+        RenameFiles = "rename_files",
+        Properties = "properties",
+        Open = "open",
+        OpenFolder = "open_folder",
+        SaveQueue = "save_queue",
+        SaveSmart = "save_smart",
+        ExportM3u = "export_m3u",
+        ExportCsv = "export_csv",
+        ExportJson = "export_json",
+        ShowLibrary = "show_library",
+        ShowQueue = "show_queue",
+        ToggleSidebar = "toggle_sidebar",
+        ToggleFacets = "toggle_facets",
+        ToggleMini = "toggle_mini",
+        Statistics = "statistics",
+        Duplicates = "duplicates",
+        MissingArt = "missing_art",
+        MissingTags = "missing_tags",
+        PlexSignIn = "plex_sign_in",
+        PlexSignOut = "plex_sign_out",
+        PlexRadio = "plex_radio",
+        PlexSimilar = "plex_similar",
+        PlexDownload = "plex_download",
+        PlexRefresh = "plex_refresh",
+        Find = "find",
+        Refresh = "refresh",
+        SelectAll = "select_all",
+        Copy = "copy",
+        Preferences = "preferences",
+        Quit = "quit",
+        DeleteList = "delete_list",
+        Palette = "command_palette",
+        JumpTo = "jump_to",
+        OutputDevice = "output_device",
+        ToggleArtwork = "toggle_artwork",
+        Close = "close",
+        Rate0 = "rate_0",
+        Rate1 = "rate_1",
+        Rate2 = "rate_2",
+        Rate3 = "rate_3",
+        Rate4 = "rate_4",
+        Rate5 = "rate_5",
+    }
+}
+
+impl Command {
+    pub const RATINGS: [Command; 6] = [
+        Command::Rate0,
+        Command::Rate1,
+        Command::Rate2,
+        Command::Rate3,
+        Command::Rate4,
+        Command::Rate5,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Command {
-    PlayPause,
-    Stop,
-    Next,
-    Previous,
-    SeekForward,
-    SeekBack,
-    SeekForwardLarge,
-    SeekBackLarge,
-    VolumeUp,
-    VolumeDown,
-    Mute,
-    Shuffle,
-    Repeat,
-    PlayNow,
-    Enqueue,
-    PlayNext,
-    ClearQueue,
-    Remove,
-    MoveUp,
-    MoveDown,
-    Rate(u8),
-    EditTags,
-    RenameFiles,
-    Properties,
-    Open,
-    OpenFolder,
-    SaveQueue,
-    SaveSmart,
-    ExportM3u,
-    ExportCsv,
-    ExportJson,
-    ShowLibrary,
-    ShowQueue,
-    ToggleSidebar,
-    ToggleFacets,
-    ToggleMini,
-    Statistics,
-    Duplicates,
-    MissingArt,
-    MissingTags,
-    PlexSignIn,
-    PlexSignOut,
-    PlexRadio,
-    PlexSimilar,
-    PlexDownload,
-    PlexRefresh,
+pub enum Param {
     Quality(usize),
     Column(Field),
     AddTo(usize),
-    Find,
-    Refresh,
-    SelectAll,
-    Copy,
-    Preferences,
-    Quit,
-    DeleteList,
-    Undo,
-    Palette,
-    JumpTo,
-    OutputDevice,
-    ToggleArtwork,
 }
 
-const NAMED: [(Command, &str); 57] = [
-    (Command::PlayPause, "play_pause"),
-    (Command::Undo, "undo"),
-    (Command::Stop, "stop"),
-    (Command::Next, "next"),
-    (Command::Previous, "previous"),
-    (Command::SeekForward, "seek_forward"),
-    (Command::SeekBack, "seek_back"),
-    (Command::SeekForwardLarge, "seek_forward_large"),
-    (Command::SeekBackLarge, "seek_back_large"),
-    (Command::VolumeUp, "volume_up"),
-    (Command::VolumeDown, "volume_down"),
-    (Command::Mute, "mute"),
-    (Command::Shuffle, "shuffle"),
-    (Command::Repeat, "repeat"),
-    (Command::PlayNow, "play_now"),
-    (Command::Enqueue, "enqueue"),
-    (Command::PlayNext, "play_next"),
-    (Command::ClearQueue, "clear_queue"),
-    (Command::Remove, "remove"),
-    (Command::MoveUp, "move_up"),
-    (Command::MoveDown, "move_down"),
-    (Command::EditTags, "edit_tags"),
-    (Command::RenameFiles, "rename_files"),
-    (Command::Properties, "properties"),
-    (Command::Open, "open"),
-    (Command::OpenFolder, "open_folder"),
-    (Command::SaveQueue, "save_queue"),
-    (Command::SaveSmart, "save_smart"),
-    (Command::ExportM3u, "export_m3u"),
-    (Command::ExportCsv, "export_csv"),
-    (Command::ExportJson, "export_json"),
-    (Command::ShowLibrary, "show_library"),
-    (Command::ShowQueue, "show_queue"),
-    (Command::ToggleSidebar, "toggle_sidebar"),
-    (Command::ToggleFacets, "toggle_facets"),
-    (Command::ToggleMini, "toggle_mini"),
-    (Command::Statistics, "statistics"),
-    (Command::Duplicates, "duplicates"),
-    (Command::MissingArt, "missing_art"),
-    (Command::MissingTags, "missing_tags"),
-    (Command::PlexSignIn, "plex_sign_in"),
-    (Command::PlexSignOut, "plex_sign_out"),
-    (Command::PlexRadio, "plex_radio"),
-    (Command::PlexSimilar, "plex_similar"),
-    (Command::PlexDownload, "plex_download"),
-    (Command::PlexRefresh, "plex_refresh"),
-    (Command::Find, "find"),
-    (Command::Refresh, "refresh"),
-    (Command::SelectAll, "select_all"),
-    (Command::Copy, "copy"),
-    (Command::Preferences, "preferences"),
-    (Command::Quit, "quit"),
-    (Command::DeleteList, "delete_list"),
-    (Command::Palette, "command_palette"),
-    (Command::JumpTo, "jump_to"),
-    (Command::OutputDevice, "output_device"),
-    (Command::ToggleArtwork, "toggle_artwork"),
-];
-
-impl Command {
-    pub fn parse(name: &str) -> Option<Command> {
-        if let Some(c) = NAMED.iter().find(|(_, n)| *n == name) {
-            return Some(c.0);
-        }
-        if name == "close" {
-            return Some(Command::Quit);
-        }
-        if let Some(n) = name.strip_prefix("rate_") {
-            return n.parse().ok().filter(|n| *n <= 5).map(Command::Rate);
-        }
+impl Param {
+    pub fn parse(name: &str) -> Option<Param> {
         if let Some(n) = name.strip_prefix("quality.") {
-            return n.parse().ok().map(Command::Quality);
+            return n.parse().ok().map(Param::Quality);
         }
         if let Some(n) = name.strip_prefix("addpl.") {
-            return n.parse().ok().map(Command::AddTo);
+            return n.parse().ok().map(Param::AddTo);
         }
-        if let Some(n) = name.strip_prefix("col.") {
-            return n.parse().ok().and_then(Field::at).map(Command::Column);
-        }
-        None
+        let n = name.strip_prefix("col.")?;
+        n.parse().ok().and_then(Field::at).map(Param::Column)
     }
 
     pub fn name(self) -> String {
         match self {
-            Command::Rate(n) => format!("rate_{n}"),
-            Command::Quality(n) => format!("quality.{n}"),
-            Command::Column(f) => format!("col.{}", f.index()),
-            Command::AddTo(n) => format!("addpl.{n}"),
-            other => NAMED
-                .iter()
-                .find(|(c, _)| *c == other)
-                .map_or_else(String::new, |(_, n)| (*n).to_owned()),
+            Param::Quality(n) => format!("quality.{n}"),
+            Param::Column(f) => format!("col.{}", f.index()),
+            Param::AddTo(n) => format!("addpl.{n}"),
         }
     }
 }

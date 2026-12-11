@@ -8,7 +8,7 @@ use rot_ui::{ListRow, Menu, MenuItem, SortDir, Ui};
 use super::{
     BUILTINS, Browse, Builtin, Entry, FACET_SLOTS, HIGH_RATING, Music, Page, RECENT_LIMIT, Scope,
 };
-use crate::cmd::Command;
+use crate::cmd::{Command, Param};
 use crate::collect::dupes;
 use crate::field::{FIELDS, Field};
 use crate::library::{Library, TrackId};
@@ -217,10 +217,10 @@ impl Music {
                 m.items = crate::menus::playback(repeat, shuffle);
             }
             b.set_submenu("playlists", &targets);
-            b.set_checked(&Command::ToggleFacets.name(), facets);
-            b.set_checked(&Command::ToggleArtwork.name(), artwork);
-            b.set_checked(&Command::ToggleSidebar.name(), sidebar);
-            b.set_checked(&Command::ToggleMini.name(), mini);
+            b.set_checked(Command::ToggleFacets.name(), facets);
+            b.set_checked(Command::ToggleArtwork.name(), artwork);
+            b.set_checked(Command::ToggleSidebar.name(), sidebar);
+            b.set_checked(Command::ToggleMini.name(), mini);
             b.set_submenu("quality", &crate::menus::qualities(quality));
             true
         });
@@ -237,7 +237,7 @@ impl Music {
                     Entry::PlexPlaylist { title, .. } => format!("{title} (Plex)"),
                     _ => String::new(),
                 };
-                MenuItem::new(name.replace('&', "&&"), Command::AddTo(i).name())
+                MenuItem::new(name.replace('&', "&&"), Param::AddTo(i).name())
             })
             .collect();
         if items.is_empty() {

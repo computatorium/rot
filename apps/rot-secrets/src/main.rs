@@ -3,6 +3,7 @@ mod app;
 mod askpass;
 mod cli;
 mod clip;
+mod cmd;
 mod config;
 mod dialogs;
 mod gen_dialog;

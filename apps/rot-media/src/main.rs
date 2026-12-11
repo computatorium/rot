@@ -1,4 +1,5 @@
 mod app;
+mod cmd;
 mod config;
 mod menus;
 mod models;

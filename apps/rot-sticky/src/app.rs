@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::time::Duration;
 
 use rot_core::config::{LayerTexts, Loaded};
@@ -86,11 +87,6 @@ pub struct Sticky {
     owner: Lock,
 }
 
-fn paper_command(c: &str) -> Option<Paper> {
-    let name = c.strip_prefix("paper_")?;
-    Paper::ALL.into_iter().find(|p| p.as_str() == name)
-}
-
 fn note_menu(note: &Note, bar: bool) -> Menu {
     let papers = Paper::ALL
         .into_iter()
@@ -99,21 +95,21 @@ fn note_menu(note: &Note, bar: bool) -> Menu {
         })
         .collect();
     Menu::new(vec![
-        MenuItem::new("New note", "new_note"),
-        MenuItem::new("Show all notes", "notes_list"),
+        MenuItem::new("New note", Command::NewNote),
+        MenuItem::new("Show all notes", Command::NotesList),
         MenuItem::separator(),
         MenuItem::submenu("Paper", Menu::new(papers)),
-        MenuItem::new("Translucent", "translucent_note").checkable(note.translucent),
-        MenuItem::new("Formatting bar", "format_bar").checkable(bar),
+        MenuItem::new("Translucent", Command::TranslucentNote).checkable(note.translucent),
+        MenuItem::new("Formatting bar", Command::FormatBar).checkable(bar),
         MenuItem::separator(),
-        MenuItem::new("Export as text\u{2026}", "export_text"),
-        MenuItem::new("Export as rich text\u{2026}", "export_rich"),
+        MenuItem::new("Export as text\u{2026}", Command::ExportText),
+        MenuItem::new("Export as rich text\u{2026}", Command::ExportRich),
         MenuItem::separator(),
-        MenuItem::new("Delete note", "delete_note"),
-        MenuItem::new("Undo delete", "undo_delete"),
+        MenuItem::new("Delete note", Command::DeleteNote),
+        MenuItem::new("Undo delete", Command::UndoDelete),
         MenuItem::separator(),
-        MenuItem::new("Preferences", "preferences"),
-        MenuItem::new("Quit", "quit"),
+        MenuItem::new("Preferences", Command::Preferences),
+        MenuItem::new("Quit", Command::Quit),
     ])
 }
 
@@ -192,7 +188,8 @@ impl Sticky {
 
     fn bind(&self, host: &mut Host<'_>, surface: SurfaceId) {
         let Some(ui) = host.ui(surface) else { return };
-        let problems = self.component.bind(ui, &self.cfg.keys);
+        let mut problems = self.component.unhandled::<Command>();
+        problems.extend(self.component.bind(ui, &self.cfg.keys));
         if let Some(p) = problem_line(&problems) {
             self.report(host, p);
         }
@@ -463,8 +460,8 @@ impl Sticky {
             root,
             standard_menu_bar(MenuSpec {
                 file: vec![
-                    MenuItem::new("New note", "new_note"),
-                    MenuItem::new("Undo delete", "undo_delete"),
+                    MenuItem::new("New note", Command::NewNote),
+                    MenuItem::new("Undo delete", Command::UndoDelete),
                 ],
                 close: Some("Close"),
                 ..MenuSpec::default()
@@ -601,34 +598,37 @@ impl Sticky {
     }
 
     fn command(&mut self, host: &mut Host<'_>, surface: SurfaceId, c: &str) {
+        let Some(cmd) = Command::parse(c) else {
+            return;
+        };
         let at = self.index_of(surface);
-        if let Some(p) = paper_command(c) {
+        if let Some(p) = cmd.paper() {
             if let Some(i) = at {
                 self.change(host, i, |n| n.paper = p);
             }
             return;
         }
-        match (c, at) {
-            ("new_note", _) => self.new_note(host),
-            ("notes_list", _) => self.open_list(host),
-            ("undo_delete", _) => self.undo_delete(host),
-            ("quit", _) => self.quit(host),
-            ("close", None) => {
+        match (cmd, at) {
+            (Command::NewNote, _) => self.new_note(host),
+            (Command::NotesList, _) => self.open_list(host),
+            (Command::UndoDelete, _) => self.undo_delete(host),
+            (Command::Quit, _) => self.quit(host),
+            (Command::Close, None) => {
                 if let Some(l) = self.list.take() {
                     host.close(l.surface);
                 }
             }
-            ("close", Some(i)) => {
+            (Command::Close, Some(i)) => {
                 self.flush(host);
                 if let Some(v) = self.entries.get_mut(i).and_then(|e| e.view.take()) {
                     host.close(v.surface);
                 }
             }
-            ("delete_note", Some(i)) => self.delete(host, i),
-            ("translucent_note", Some(i)) => {
+            (Command::DeleteNote, Some(i)) => self.delete(host, i),
+            (Command::TranslucentNote, Some(i)) => {
                 self.change(host, i, |n| n.translucent = !n.translucent);
             }
-            ("format_bar", Some(i)) => {
+            (Command::FormatBar, Some(i)) => {
                 if let Some(v) = self.entries.get_mut(i).and_then(|e| e.view.as_mut())
                     && let Some(ui) = host.ui(v.surface)
                 {
@@ -636,9 +636,9 @@ impl Sticky {
                     v.set_bar(ui, shown);
                 }
             }
-            ("export_text", Some(i)) => self.export(host, i, Export::Text),
-            ("export_rich", Some(i)) => self.export(host, i, Export::Rich),
-            ("preferences", _) => {
+            (Command::ExportText, Some(i)) => self.export(host, i, Export::Text),
+            (Command::ExportRich, Some(i)) => self.export(host, i, Export::Rich),
+            (Command::Preferences, _) => {
                 let err = host
                     .ui(surface)
                     .and_then(|ui| self.component.open_preferences(ui, None));
@@ -646,12 +646,12 @@ impl Sticky {
                     self.report(host, e);
                 }
             }
-            ("about", _) => {
+            (Command::About, _) => {
                 if let Some(ui) = host.ui(surface) {
                     ui.open_dialog(about_dialog(&ABOUT));
                 }
             }
-            ("help", _) => {
+            (Command::Help, _) => {
                 if let Some(l) = &self.list
                     && l.surface == surface
                     && let Some(ui) = host.ui(surface)

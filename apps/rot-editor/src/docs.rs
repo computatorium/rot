@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::path::{Path, PathBuf};
 
 use rot_ui::StatusReport;
@@ -462,12 +463,12 @@ impl Editor {
         }
         let tg = self.toggles();
         ui.update(self.menu, |m| {
-            let mut ch = m.set_checked("read_only", tg.read_only);
-            ch |= m.set_checked("wrap", tg.wrap);
-            ch |= m.set_checked("line_numbers", tg.line_numbers);
-            ch |= m.set_checked("whitespace", tg.whitespace);
-            ch |= m.set_checked("side_panel", tg.side_panel);
-            ch |= m.set_checked("toolbar", tg.toolbar);
+            let mut ch = m.set_checked(Command::ReadOnly.name(), tg.read_only);
+            ch |= m.set_checked(Command::Wrap.name(), tg.wrap);
+            ch |= m.set_checked(Command::LineNumbers.name(), tg.line_numbers);
+            ch |= m.set_checked(Command::Whitespace.name(), tg.whitespace);
+            ch |= m.set_checked(Command::SidePanel.name(), tg.side_panel);
+            ch |= m.set_checked(Command::Toolbar.name(), tg.toolbar);
             for e in Eol::ALL {
                 let cmd = format!("{}{}", chrome::EOL_PREFIX, e.label().to_lowercase());
                 ch |= m.set_checked(&cmd, tg.eol == e);

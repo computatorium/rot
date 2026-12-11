@@ -5,6 +5,7 @@ mod archive;
 mod batch;
 mod chown;
 mod clipboard;
+mod cmd;
 mod complete;
 mod config;
 mod connect;

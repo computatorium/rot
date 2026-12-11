@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use jiff::Zoned;
 use rot_ui::{
     Align, ButtonRole, Cell, Checkbox, Column, Container, DialogBody, DialogButton, DialogResult,
@@ -100,10 +101,10 @@ impl AlarmsPage {
         );
         ui.set_hidden(note, true);
         let menu = Menu::new(vec![
-            MenuItem::new("&Edit…", "edit"),
-            MenuItem::new("Turn on or &off", "toggle"),
+            MenuItem::new("&Edit…", Command::Edit),
+            MenuItem::new("Turn on or &off", Command::Toggle),
             MenuItem::separator(),
-            MenuItem::new("&Delete…", "delete"),
+            MenuItem::new("&Delete…", Command::Delete),
         ]);
         let table = ui.add(
             p,

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod app;
 mod chrome;
+mod cmd;
 mod config;
 mod dialogs;
 mod docs;

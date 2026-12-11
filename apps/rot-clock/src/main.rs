@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod app;
+mod cmd;
 mod config;
 mod moment;
 mod pages;
@@ -39,7 +40,7 @@ fn parse(args: &[String]) -> Result<Request, String> {
     match args {
         [] => Ok(Request::Window(None)),
         [a] if a == "-h" || a == "--help" => Ok(Request::Help),
-        [p] if config::PAGES.contains(&p.as_str()) => Ok(Request::Window(Some(p.clone()))),
+        [p] if config::Page::parse(p).is_some() => Ok(Request::Window(Some(p.clone()))),
         [r, kind, id] if r == "--ring" => ring::Kind::parse(kind)
             .map(|k| Request::Ring(k, id.clone()))
             .ok_or_else(|| format!("{kind:?} is neither alarm nor timer")),

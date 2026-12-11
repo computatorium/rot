@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
@@ -23,24 +24,22 @@ use crate::work::{self, Msg};
 use rot_core::config::{LayerTexts, Loaded};
 use rot_ui::standard::{Component, problem_line};
 
-pub const VIEWS: [&str; 4] = ["groups", "search", "installed", "updates"];
 const TITLES: [&str; 5] = ["Groups", "Search", "Installed", "Updates", "Changes"];
 
 const TXN_PAGE: usize = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum View {
-    Groups,
-    Search,
-    Installed,
-    Updates,
+rot_ui::named! {
+    pub enum View {
+        Groups = "groups",
+        Search = "search",
+        Installed = "installed",
+        Updates = "updates",
+    }
 }
-
-const ALL: [View; 4] = [View::Groups, View::Search, View::Installed, View::Updates];
 
 impl View {
     fn index(self) -> usize {
-        ALL.iter().position(|v| *v == self).unwrap_or(0)
+        View::ALL.iter().position(|v| *v == self).unwrap_or(0)
     }
 }
 
@@ -304,17 +303,17 @@ impl Software {
             root,
             rot_ui::standard_menu_bar(MenuSpec {
                 edit: vec![
-                    MenuItem::new("Copy names", "copy"),
-                    MenuItem::new("Select all", "select_all"),
+                    MenuItem::new("Copy names", Command::Copy),
+                    MenuItem::new("Select all", Command::SelectAll),
                 ],
                 view: vec![
-                    MenuItem::new("Groups", "view.groups"),
-                    MenuItem::new("Search", "view.search"),
-                    MenuItem::new("Installed", "view.installed"),
-                    MenuItem::new("Updates", "view.updates"),
+                    MenuItem::new("Groups", Command::ViewGroups),
+                    MenuItem::new("Search", Command::ViewSearch),
+                    MenuItem::new("Installed", Command::ViewInstalled),
+                    MenuItem::new("Updates", Command::ViewUpdates),
                     MenuItem::separator(),
-                    MenuItem::new("Search or filter", "find"),
-                    MenuItem::new("Refresh", "refresh"),
+                    MenuItem::new("Search or filter", Command::Find),
+                    MenuItem::new("Refresh", Command::Refresh),
                 ],
                 menus: vec![
                     ("Package".into(), package_menu()),
@@ -349,8 +348,7 @@ impl Software {
         let v = view
             .as_deref()
             .or(Some(cfg.software.view.as_str()))
-            .and_then(|v| VIEWS.iter().position(|x| *x == v))
-            .and_then(|i| ALL.get(i).copied())
+            .and_then(View::parse)
             .unwrap_or(View::Groups);
         let mut s = Software {
             view: v,
@@ -1704,17 +1702,26 @@ impl Software {
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
-        match c {
-            "quit" | "close" => self.quit(ui),
-            "update-flatpak" => self.run_flatpak(ui, Verb::Update, Vec::new()),
-            "update-firmware" => self.update_firmware(ui),
-            "clean-cache" => {
+        if self.handle_standard(ui, c) {
+            return;
+        }
+        if let Some(cmd) = Command::parse(c) {
+            self.run(ui, cmd);
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
+        match cmd {
+            Command::Quit | Command::Close => self.quit(ui),
+            Command::UpdateFlatpak => self.run_flatpak(ui, Verb::Update, Vec::new()),
+            Command::UpdateFirmware => self.update_firmware(ui),
+            Command::CleanCache => {
                 if self.txn.is_none() {
                     let keep = self.config.software.cache_keep;
                     self.begin(ui, Transaction::CleanCache { keep }, Vec::new());
                 }
             }
-            "refresh" => {
+            Command::Refresh => {
                 if self.txn.is_some() {
                     return;
                 }
@@ -1728,7 +1735,7 @@ impl Software {
                 }
                 self.show(ui, self.view);
             }
-            "find" => {
+            Command::Find => {
                 let f = match self.view {
                     View::Installed => self.inst_page.filter.id(),
                     _ => {
@@ -1738,7 +1745,7 @@ impl Software {
                 };
                 ui.set_focus(Some(f));
             }
-            "copy" => {
+            Command::Copy => {
                 if let Some(t) = self.main_table() {
                     let names = selected(ui, t);
                     if !names.is_empty() {
@@ -1746,7 +1753,7 @@ impl Software {
                     }
                 }
             }
-            "select_all" => {
+            Command::SelectAll => {
                 if let Some(t) = self.main_table() {
                     ui.update(t, |tb| {
                         let keys: Vec<u64> =
@@ -1755,28 +1762,22 @@ impl Software {
                     });
                 }
             }
-            c if self.handle_standard(ui, c) => {}
-            "install" => {
+            Command::Install => {
                 if let Some(w) = self.page_button(false) {
                     self.clicked(ui, w);
                 }
             }
-            "remove" => {
+            Command::Remove => {
                 if let Some(w) = self.page_button(true) {
                     self.clicked(ui, w);
                 }
             }
-            "update_system" => self.clicked(ui, self.updates.update.id()),
-            "check_updates" => self.clicked(ui, self.updates.check.id()),
-            _ => {
-                if let Some(v) = c
-                    .strip_prefix("view.")
-                    .and_then(|n| VIEWS.iter().position(|x| *x == n))
-                    .and_then(|i| ALL.get(i).copied())
-                {
-                    self.goto(ui, v);
-                }
-            }
+            Command::UpdateSystem => self.clicked(ui, self.updates.update.id()),
+            Command::CheckUpdates => self.clicked(ui, self.updates.check.id()),
+            Command::ViewGroups => self.goto(ui, View::Groups),
+            Command::ViewSearch => self.goto(ui, View::Search),
+            Command::ViewInstalled => self.goto(ui, View::Installed),
+            Command::ViewUpdates => self.goto(ui, View::Updates),
         }
     }
 
@@ -1868,7 +1869,7 @@ impl App for Software {
             Event::Command(c) => self.command(ui, &c),
             Event::Clicked(w) => self.clicked(ui, w),
             Event::SelectionChanged(w, i) if w == self.stack.id() => {
-                if let Some(v) = ALL.get(i) {
+                if let Some(v) = View::ALL.get(i) {
                     self.goto(ui, *v);
                 }
             }
@@ -1899,21 +1900,21 @@ impl App for Software {
 
 fn package_menu() -> Vec<MenuItem> {
     vec![
-        MenuItem::new("Install", "install"),
-        MenuItem::new("Remove", "remove"),
+        MenuItem::new("Install", Command::Install),
+        MenuItem::new("Remove", Command::Remove),
         MenuItem::separator(),
-        MenuItem::new("Update system", "update_system"),
-        MenuItem::new("Check now", "check_updates"),
+        MenuItem::new("Update system", Command::UpdateSystem),
+        MenuItem::new("Check now", Command::CheckUpdates),
     ]
 }
 
 fn tools_menu() -> Vec<MenuItem> {
-    let mut items = vec![MenuItem::new("Clean package cache", "clean-cache")];
+    let mut items = vec![MenuItem::new("Clean package cache", Command::CleanCache)];
     if flatpak::available() {
-        items.push(MenuItem::new("Update Flatpak apps", "update-flatpak"));
+        items.push(MenuItem::new("Update Flatpak apps", Command::UpdateFlatpak));
     }
     if firmware::available() {
-        items.push(MenuItem::new("Update firmware", "update-firmware"));
+        items.push(MenuItem::new("Update firmware", Command::UpdateFirmware));
     }
     items
 }
@@ -1925,6 +1926,8 @@ impl StatusReport for Software {
 }
 
 impl Configured for Software {
+    type Command = Command;
+
     fn standard(&self) -> Standard<'_> {
         Standard {
             component: &self.component,

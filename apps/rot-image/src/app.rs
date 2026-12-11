@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::collections::hash_map::RandomState;
@@ -1673,37 +1674,24 @@ impl Viewer {
         self.marks_edited(ui, marks);
     }
 
-    fn annotate_command(&mut self, ui: &mut Ui, cmd: &str) -> bool {
-        if let Some(t) = markup::tool_of(cmd) {
-            self.pick_tool(ui, t);
-            return true;
-        }
-        if !self.annotating(ui) {
-            return false;
-        }
-        let selected = ui
-            .get(self.view)
+    fn mark_selected(&self, ui: &Ui) -> bool {
+        ui.get(self.view)
             .and_then(ImageView::selected_mark)
-            .is_some();
-        let (dx, dy) = match cmd {
-            "nudge_left" => (-NUDGE, 0.0),
-            "nudge_right" => (NUDGE, 0.0),
-            "nudge_down" => (0.0, NUDGE),
-            "nudge_up" => (0.0, -NUDGE),
-            "trash" | "delete" => {
-                if selected {
-                    let marks = ui.get_mut(self.view).and_then(ImageView::delete_selected);
-                    self.marks_edited(ui, marks);
-                }
-                return true;
-            }
-            _ => return false,
-        };
-        if selected {
+            .is_some()
+    }
+
+    fn nudge(&mut self, ui: &mut Ui, dx: f32, dy: f32) {
+        if self.annotating(ui) && self.mark_selected(ui) {
             let marks = ui.get_mut(self.view).and_then(|v| v.nudge(dx, dy));
             self.marks_edited(ui, marks);
         }
-        true
+    }
+
+    fn delete_mark(&mut self, ui: &mut Ui) {
+        if self.mark_selected(ui) {
+            let marks = ui.get_mut(self.view).and_then(ImageView::delete_selected);
+            self.marks_edited(ui, marks);
+        }
     }
 
     fn resize_dialog(&mut self, ui: &mut Ui) {
@@ -2158,19 +2146,19 @@ impl Viewer {
 
     fn context_menu(&self) -> Menu {
         let mut items = vec![
-            MenuItem::new("Next", "next"),
-            MenuItem::new("Previous", "previous"),
+            MenuItem::new("Next", Command::Next),
+            MenuItem::new("Previous", Command::Previous),
             MenuItem::separator(),
-            MenuItem::new("Fit to window", "zoom_fit"),
-            MenuItem::new("Actual size", "zoom_actual"),
-            MenuItem::new("Full screen", "fullscreen"),
-            MenuItem::new("Browse thumbnails", "browse"),
+            MenuItem::new("Fit to window", Command::ZoomFit),
+            MenuItem::new("Actual size", Command::ZoomActual),
+            MenuItem::new("Full screen", Command::Fullscreen),
+            MenuItem::new("Browse thumbnails", Command::Browse),
             MenuItem::separator(),
-            MenuItem::new("Rotate left", "rotate_left"),
-            MenuItem::new("Rotate right", "rotate_right"),
-            MenuItem::new("Crop", "crop"),
+            MenuItem::new("Rotate left", Command::RotateLeft),
+            MenuItem::new("Rotate right", Command::RotateRight),
+            MenuItem::new("Crop", Command::Crop),
             MenuItem::separator(),
-            MenuItem::new("Copy picture", "copy"),
+            MenuItem::new("Copy picture", Command::Copy),
         ];
         items.extend(self.files.context_items());
         let mut menu = Menu::new(items);
@@ -2300,31 +2288,67 @@ impl Viewer {
     }
 
     fn command(&mut self, ui: &mut Ui, cmd: &str) {
-        if self.annotate_command(ui, cmd) {
+        if self.handle_standard(ui, cmd) {
             return;
         }
+        if let Some(choice) = rot_ui::recent_choice(cmd) {
+            self.recent_choice(ui, choice);
+        } else if let Some(i) = cmd
+            .strip_prefix("ratio.")
+            .and_then(|n| n.parse::<usize>().ok())
+        {
+            self.ratio = i.min(RATIOS.len() - 1);
+            if self.can_edit(ui) {
+                self.cropping = false;
+                self.set_crop(ui, true);
+            }
+        } else if let Some(cmd) = Command::parse(cmd) {
+            self.run(ui, cmd);
+        } else {
+            self.file_command(ui, cmd);
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
         match cmd {
-            "annotate" => self.annotate_toggle(ui),
-            "straighten" => self.straighten_dialog(ui),
-            "quit" | "close" => {
+            Command::ToolSelect => self.pick_tool(ui, Tool::Select),
+            Command::ToolArrow => self.pick_tool(ui, Tool::Arrow),
+            Command::ToolLine => self.pick_tool(ui, Tool::Line),
+            Command::ToolRect => self.pick_tool(ui, Tool::Rect),
+            Command::ToolEllipse => self.pick_tool(ui, Tool::Ellipse),
+            Command::ToolPen => self.pick_tool(ui, Tool::Pen),
+            Command::ToolText => self.pick_tool(ui, Tool::Text),
+            Command::ToolHighlight => self.pick_tool(ui, Tool::Highlight),
+            Command::ToolRedact => self.pick_tool(ui, Tool::Redact),
+            Command::NudgeLeft => self.nudge(ui, -NUDGE, 0.0),
+            Command::NudgeRight => self.nudge(ui, NUDGE, 0.0),
+            Command::NudgeDown => self.nudge(ui, 0.0, NUDGE),
+            Command::NudgeUp => self.nudge(ui, 0.0, -NUDGE),
+            Command::Trash | Command::Delete if self.annotating(ui) => self.delete_mark(ui),
+            Command::Trash => {
+                self.file_command(ui, cmd.name());
+            }
+            Command::Annotate => self.annotate_toggle(ui),
+            Command::Straighten => self.straighten_dialog(ui),
+            Command::Quit | Command::Close => {
                 if self.guard(ui, Then::Quit) {
                     ui.quit();
                 }
             }
-            "next" => self.step(ui, 1),
-            "previous" => self.step(ui, -1),
-            "first" => {
+            Command::Next => self.step(ui, 1),
+            Command::Previous => self.step(ui, -1),
+            Command::First => {
                 if self.idx.is_some() {
                     self.goto(ui, 0);
                 }
             }
-            "last" => {
+            Command::Last => {
                 let n = self.folder.borrow().len();
                 if n > 0 {
                     self.goto(ui, n - 1);
                 }
             }
-            "random" => {
+            Command::Random => {
                 let n = self.folder.borrow().len();
                 if n > 1 {
                     let mut i = random_below(n);
@@ -2334,82 +2358,82 @@ impl Viewer {
                     self.goto(ui, i);
                 }
             }
-            "toolbar" => self.toolbar_view.toggle(ui, self.tools_row, self.menu),
-            "zoom_in" => self.zoom_step(ui, 1),
-            "zoom_out" => self.zoom_step(ui, -1),
-            "zoom_fit" | "zoom_reset" => self.set_fit(ui, Fit::Window),
-            "zoom_fill" => self.set_fit(ui, Fit::Fill),
-            "zoom_width" => self.set_fit(ui, Fit::Width),
-            "zoom_height" => self.set_fit(ui, Fit::Height),
-            "zoom_actual" => {
+            Command::Toolbar => self.toolbar_view.toggle(ui, self.tools_row, self.menu),
+            Command::ZoomIn => self.zoom_step(ui, 1),
+            Command::ZoomOut => self.zoom_step(ui, -1),
+            Command::ZoomFit | Command::ZoomReset => self.set_fit(ui, Fit::Window),
+            Command::ZoomFill => self.set_fit(ui, Fit::Fill),
+            Command::ZoomWidth => self.set_fit(ui, Fit::Width),
+            Command::ZoomHeight => self.set_fit(ui, Fit::Height),
+            Command::ZoomActual => {
                 let actual = ui.get(self.view).map(ImageView::fit) == Some(Fit::Actual);
                 let fit = if actual { self.cfg.fit() } else { Fit::Actual };
                 self.set_fit(ui, fit);
             }
-            "fullscreen" => {
+            Command::Fullscreen => {
                 if self.slideshow {
                     self.slide_stop(ui);
                 } else {
                     self.set_fullscreen(ui, !self.fullscreen);
                 }
             }
-            "slideshow" => {
+            Command::Slideshow => {
                 if self.slideshow {
                     self.slide_stop(ui);
                 } else {
                     self.slide_start(ui);
                 }
             }
-            "browse" => {
+            Command::Browse => {
                 if self.cropping {
                     self.apply_crop(ui);
                 } else {
                     self.set_browser(ui, !self.browser);
                 }
             }
-            "filmstrip" => {
+            Command::Filmstrip => {
                 self.strip_on = !self.strip_on;
                 self.sync_layout(ui);
                 self.sync_menu(ui);
             }
-            "info" => {
+            Command::Info => {
                 self.info_on = !self.info_on;
                 self.sync_layout(ui);
                 self.sync_menu(ui);
             }
-            "smooth" => {
+            Command::Smooth => {
                 self.cfg.image.smooth_zoom = !self.cfg.image.smooth_zoom;
                 self.apply_view_config(ui);
                 self.sync_menu(ui);
             }
-            "anim_toggle" => self.anim_toggle(ui),
-            "anim_step" => self.anim_step(ui),
-            "rotate_left" => self.edit(ui, Step::Do(Op::Orient(edit::ROTATE_LEFT))),
-            "rotate_right" => self.edit(ui, Step::Do(Op::Orient(edit::ROTATE_RIGHT))),
-            "rotate_180" => self.edit(ui, Step::Do(Op::Orient(edit::ROTATE_HALF))),
-            "flip_h" => self.edit(ui, Step::Do(Op::Orient(edit::FLIP_H))),
-            "flip_v" => self.edit(ui, Step::Do(Op::Orient(edit::FLIP_V))),
-            "crop" => {
+            Command::AnimToggle => self.anim_toggle(ui),
+            Command::AnimStep => self.anim_step(ui),
+            Command::RotateLeft => self.edit(ui, Step::Do(Op::Orient(edit::ROTATE_LEFT))),
+            Command::RotateRight => self.edit(ui, Step::Do(Op::Orient(edit::ROTATE_RIGHT))),
+            Command::Rotate180 => self.edit(ui, Step::Do(Op::Orient(edit::ROTATE_HALF))),
+            Command::FlipH => self.edit(ui, Step::Do(Op::Orient(edit::FLIP_H))),
+            Command::FlipV => self.edit(ui, Step::Do(Op::Orient(edit::FLIP_V))),
+            Command::Crop => {
                 if self.cropping {
                     self.set_crop(ui, false);
                 } else if self.can_edit(ui) {
                     self.set_crop(ui, true);
                 }
             }
-            "resize" => self.resize_dialog(ui),
-            "adjust" => self.adjust_open(ui),
-            "grayscale" => self.edit(ui, Step::Do(Op::Effect(Effect::Grayscale))),
-            "sepia" => self.edit(ui, Step::Do(Op::Effect(Effect::Sepia))),
-            "invert" => self.edit(ui, Step::Do(Op::Effect(Effect::Invert))),
-            "undo" => self.edit(ui, Step::Undo),
-            "redo" => self.edit(ui, Step::Redo),
-            "save" => self.save(ui),
-            "save_as" => self.save_as(ui),
-            "print" => self.print_dialog(ui),
-            "set_wallpaper" => self.set_wallpaper(ui),
-            "open" => self.open_dialog(ui, FileKind::Open),
-            "open_folder" => self.open_dialog(ui, FileKind::Folder),
-            "refresh" => {
+            Command::Resize => self.resize_dialog(ui),
+            Command::Adjust => self.adjust_open(ui),
+            Command::Grayscale => self.edit(ui, Step::Do(Op::Effect(Effect::Grayscale))),
+            Command::Sepia => self.edit(ui, Step::Do(Op::Effect(Effect::Sepia))),
+            Command::Invert => self.edit(ui, Step::Do(Op::Effect(Effect::Invert))),
+            Command::Undo => self.edit(ui, Step::Undo),
+            Command::Redo => self.edit(ui, Step::Redo),
+            Command::Save => self.save(ui),
+            Command::SaveAs => self.save_as(ui),
+            Command::Print => self.print_dialog(ui),
+            Command::SetWallpaper => self.set_wallpaper(ui),
+            Command::Open => self.open_dialog(ui, FileKind::Open),
+            Command::OpenFolder => self.open_dialog(ui, FileKind::Folder),
+            Command::Refresh => {
                 self.cache.clear();
                 self.thumbs.clear();
                 if let Some(e) = self.target(ui) {
@@ -2417,34 +2441,21 @@ impl Viewer {
                 }
                 self.rescan(ui);
             }
-            "copy" => self.copy_image(ui),
-            "open_map" => self.open_map(ui),
-            "delete" => self.delete_target(ui),
-            c if self.handle_standard(ui, c) => {}
-            c if let Some(choice) = rot_ui::recent_choice(c) => self.recent_choice(ui, choice),
-            "sort.name" => self.sort(ui, Some(Sort::Name), None),
-            "sort.modified" => self.sort(ui, Some(Sort::Modified), None),
-            "sort.size" => self.sort(ui, Some(Sort::Size), None),
-            "sort.desc" => {
+            Command::Copy => self.copy_image(ui),
+            Command::OpenMap => self.open_map(ui),
+            Command::Delete => self.delete_target(ui),
+            Command::SortName => self.sort(ui, Some(Sort::Name), None),
+            Command::SortModified => self.sort(ui, Some(Sort::Modified), None),
+            Command::SortSize => self.sort(ui, Some(Sort::Size), None),
+            Command::SortDesc => {
                 let desc = self.folder.borrow().sort_by().1;
                 self.sort(ui, None, Some(!desc));
             }
-            "bg.theme" | "bg.sunken" | "bg.checker" => {
-                self.cfg.image.background = cmd.trim_start_matches("bg.").to_string();
+            Command::BgTheme | Command::BgSunken | Command::BgChecker => {
+                self.cfg.image.background = cmd.name().trim_start_matches("bg.").to_string();
                 self.apply_view_config(ui);
                 self.sync_menu(ui);
             }
-            c if c.starts_with("ratio.") => {
-                if let Ok(i) = c[6..].parse::<usize>() {
-                    self.ratio = i.min(RATIOS.len() - 1);
-                    if self.can_edit(ui) {
-                        self.cropping = false;
-                        self.set_crop(ui, true);
-                    }
-                }
-            }
-            c if self.file_command(ui, c) => {}
-            _ => {}
         }
     }
 
@@ -2572,97 +2583,97 @@ fn menu_bar(cfg: &Config, recent: &Recent, toolbar: bool) -> MenuBar {
         zoom: true,
         fullscreen: true,
         file: vec![
-            MenuItem::new("Open\u{2026}", "open"),
+            MenuItem::new("Open\u{2026}", Command::Open),
             rot_ui::recent_item(recent.iter()),
-            MenuItem::new("Open folder\u{2026}", "open_folder"),
+            MenuItem::new("Open folder\u{2026}", Command::OpenFolder),
             MenuItem::separator(),
-            MenuItem::new("Save", "save"),
-            MenuItem::new("Save as\u{2026}", "save_as"),
-            MenuItem::new("Print\u{2026}", "print"),
-            MenuItem::new("Set as desktop picture", "set_wallpaper"),
+            MenuItem::new("Save", Command::Save),
+            MenuItem::new("Save as\u{2026}", Command::SaveAs),
+            MenuItem::new("Print\u{2026}", Command::Print),
+            MenuItem::new("Set as desktop picture", Command::SetWallpaper),
             MenuItem::separator(),
         ]
         .into_iter()
         .chain(FileActions::items())
         .chain([
             MenuItem::separator(),
-            MenuItem::new("Show on &map", "open_map"),
-            MenuItem::new("&Delete permanently\u{2026}", "delete"),
+            MenuItem::new("Show on &map", Command::OpenMap),
+            MenuItem::new("&Delete permanently\u{2026}", Command::Delete),
         ])
         .collect(),
         edit: vec![
-            MenuItem::new("Undo", "undo"),
-            MenuItem::new("Redo", "redo"),
+            MenuItem::new("Undo", Command::Undo),
+            MenuItem::new("Redo", Command::Redo),
             MenuItem::separator(),
-            MenuItem::new("Copy picture", "copy"),
+            MenuItem::new("Copy picture", Command::Copy),
             MenuItem::separator(),
-            MenuItem::new("Rotate left", "rotate_left"),
-            MenuItem::new("Rotate right", "rotate_right"),
-            MenuItem::new("Rotate 180\u{b0}", "rotate_180"),
-            MenuItem::new("Flip horizontally", "flip_h"),
-            MenuItem::new("Flip vertically", "flip_v"),
+            MenuItem::new("Rotate left", Command::RotateLeft),
+            MenuItem::new("Rotate right", Command::RotateRight),
+            MenuItem::new("Rotate 180\u{b0}", Command::Rotate180),
+            MenuItem::new("Flip horizontally", Command::FlipH),
+            MenuItem::new("Flip vertically", Command::FlipV),
             MenuItem::separator(),
-            MenuItem::new("Annotate", "annotate").checkable(false),
-            MenuItem::new("Crop", "crop").checkable(false),
+            MenuItem::new("Annotate", Command::Annotate).checkable(false),
+            MenuItem::new("Crop", Command::Crop).checkable(false),
             MenuItem::submenu("Crop ratio", Menu::new(ratios)),
-            MenuItem::new("Straighten\u{2026}", "straighten"),
-            MenuItem::new("Resize\u{2026}", "resize"),
+            MenuItem::new("Straighten\u{2026}", Command::Straighten),
+            MenuItem::new("Resize\u{2026}", Command::Resize),
             MenuItem::separator(),
-            MenuItem::new("Adjust colours\u{2026}", "adjust"),
+            MenuItem::new("Adjust colours\u{2026}", Command::Adjust),
             MenuItem::submenu(
                 "Colour effect",
                 Menu::new(vec![
-                    MenuItem::new("Grayscale", "grayscale"),
-                    MenuItem::new("Sepia", "sepia"),
-                    MenuItem::new("Invert colours", "invert"),
+                    MenuItem::new("Grayscale", Command::Grayscale),
+                    MenuItem::new("Sepia", Command::Sepia),
+                    MenuItem::new("Invert colours", Command::Invert),
                 ]),
             ),
         ],
         view: vec![
-            MenuItem::new("Fit to window", "zoom_fit").radio(1, cfg.fit() == Fit::Window),
-            MenuItem::new("Fit width", "zoom_width").radio(1, cfg.fit() == Fit::Width),
-            MenuItem::new("Fit height", "zoom_height").radio(1, cfg.fit() == Fit::Height),
-            MenuItem::new("Fill window", "zoom_fill").radio(1, cfg.fit() == Fit::Fill),
-            MenuItem::new("Actual size", "zoom_actual").radio(1, cfg.fit() == Fit::Actual),
+            MenuItem::new("Fit to window", Command::ZoomFit).radio(1, cfg.fit() == Fit::Window),
+            MenuItem::new("Fit width", Command::ZoomWidth).radio(1, cfg.fit() == Fit::Width),
+            MenuItem::new("Fit height", Command::ZoomHeight).radio(1, cfg.fit() == Fit::Height),
+            MenuItem::new("Fill window", Command::ZoomFill).radio(1, cfg.fit() == Fit::Fill),
+            MenuItem::new("Actual size", Command::ZoomActual).radio(1, cfg.fit() == Fit::Actual),
             MenuItem::separator(),
-            MenuItem::new("Slideshow", "slideshow").checkable(false),
-            MenuItem::new("Browse thumbnails", "browse").checkable(false),
-            MenuItem::new("Filmstrip", "filmstrip").checkable(cfg.image.filmstrip),
-            MenuItem::new("Information panel", "info").checkable(cfg.image.info),
+            MenuItem::new("Slideshow", Command::Slideshow).checkable(false),
+            MenuItem::new("Browse thumbnails", Command::Browse).checkable(false),
+            MenuItem::new("Filmstrip", Command::Filmstrip).checkable(cfg.image.filmstrip),
+            MenuItem::new("Information panel", Command::Info).checkable(cfg.image.info),
             MenuItem::separator(),
-            MenuItem::new("Play or pause animation", "anim_toggle"),
-            MenuItem::new("Step animation frame", "anim_step"),
+            MenuItem::new("Play or pause animation", Command::AnimToggle),
+            MenuItem::new("Step animation frame", Command::AnimStep),
             MenuItem::separator(),
-            MenuItem::new("Smooth zoom", "smooth").checkable(cfg.image.smooth_zoom),
+            MenuItem::new("Smooth zoom", Command::Smooth).checkable(cfg.image.smooth_zoom),
             MenuItem::submenu(
                 "Background",
                 Menu::new(vec![
-                    MenuItem::new("Theme", "bg.theme").radio(2, true),
-                    MenuItem::new("Sunken", "bg.sunken").radio(2, false),
-                    MenuItem::new("Checkerboard", "bg.checker").radio(2, false),
+                    MenuItem::new("Theme", Command::BgTheme).radio(2, true),
+                    MenuItem::new("Sunken", Command::BgSunken).radio(2, false),
+                    MenuItem::new("Checkerboard", Command::BgChecker).radio(2, false),
                 ]),
             ),
             MenuItem::submenu(
                 "Sort by",
                 Menu::new(vec![
-                    MenuItem::new("Name", "sort.name").radio(3, true),
-                    MenuItem::new("Modified", "sort.modified").radio(3, false),
-                    MenuItem::new("Size", "sort.size").radio(3, false),
+                    MenuItem::new("Name", Command::SortName).radio(3, true),
+                    MenuItem::new("Modified", Command::SortModified).radio(3, false),
+                    MenuItem::new("Size", Command::SortSize).radio(3, false),
                     MenuItem::separator(),
-                    MenuItem::new("Descending", "sort.desc").checkable(false),
+                    MenuItem::new("Descending", Command::SortDesc).checkable(false),
                 ]),
             ),
             MenuItem::separator(),
-            MenuItem::new("Refresh", "refresh"),
+            MenuItem::new("Refresh", Command::Refresh),
         ],
         menus: vec![(
             "Go".into(),
             vec![
-                MenuItem::new("Next", "next"),
-                MenuItem::new("Previous", "previous"),
-                MenuItem::new("First", "first"),
-                MenuItem::new("Last", "last"),
-                MenuItem::new("Random", "random"),
+                MenuItem::new("Next", Command::Next),
+                MenuItem::new("Previous", Command::Previous),
+                MenuItem::new("First", Command::First),
+                MenuItem::new("Last", Command::Last),
+                MenuItem::new("Random", Command::Random),
             ],
         )],
         toolbar: Some(toolbar),
@@ -2672,54 +2683,54 @@ fn menu_bar(cfg: &Config, recent: &Recent, toolbar: bool) -> MenuBar {
 
 fn toolbar(_cfg: &Config) -> Toolbar {
     Toolbar::new(vec![
-        ToolItem::new("open", "Open")
+        ToolItem::new(Command::Open, "Open")
             .icon("document-open")
             .tooltip("Open pictures"),
         ToolItem::separator(),
-        ToolItem::new("previous", "Previous")
+        ToolItem::new(Command::Previous, "Previous")
             .icon("go-previous")
             .tooltip("Previous picture"),
-        ToolItem::new("next", "Next")
+        ToolItem::new(Command::Next, "Next")
             .icon("go-next")
             .tooltip("Next picture"),
         ToolItem::separator(),
-        ToolItem::new("zoom_out", "Zoom out")
+        ToolItem::new(Command::ZoomOut, "Zoom out")
             .icon("zoom-out")
             .tooltip("Zoom out"),
-        ToolItem::new("zoom_in", "Zoom in")
+        ToolItem::new(Command::ZoomIn, "Zoom in")
             .icon("zoom-in")
             .tooltip("Zoom in"),
-        ToolItem::new("zoom_fit", "Fit")
+        ToolItem::new(Command::ZoomFit, "Fit")
             .icon("zoom-fit-best")
             .tooltip("Fit to window"),
-        ToolItem::new("zoom_actual", "100%")
+        ToolItem::new(Command::ZoomActual, "100%")
             .icon("zoom-original")
             .tooltip("Actual size"),
         ToolItem::separator(),
-        ToolItem::new("rotate_left", "Rotate left")
+        ToolItem::new(Command::RotateLeft, "Rotate left")
             .icon("object-rotate-left")
             .tooltip("Rotate left"),
-        ToolItem::new("rotate_right", "Rotate right")
+        ToolItem::new(Command::RotateRight, "Rotate right")
             .icon("object-rotate-right")
             .tooltip("Rotate right"),
-        ToolItem::new("crop", "Crop")
+        ToolItem::new(Command::Crop, "Crop")
             .icon("transform-crop-symbolic")
             .tooltip("Crop")
             .toggle(false),
-        ToolItem::new("annotate", "Annotate")
+        ToolItem::new(Command::Annotate, "Annotate")
             .icon("draw-brush-symbolic")
             .tooltip("Annotate")
             .toggle(false),
         ToolItem::separator(),
-        ToolItem::new("browse", "Browse")
+        ToolItem::new(Command::Browse, "Browse")
             .icon("view-grid-symbolic")
             .tooltip("Browse thumbnails")
             .toggle(false),
-        ToolItem::new("slideshow", "Slideshow")
+        ToolItem::new(Command::Slideshow, "Slideshow")
             .icon("media-playback-start")
             .tooltip("Slideshow")
             .toggle(false),
-        ToolItem::new("fullscreen", "Full screen")
+        ToolItem::new(Command::Fullscreen, "Full screen")
             .icon("view-fullscreen")
             .tooltip("Full screen")
             .toggle(false),
@@ -2892,6 +2903,8 @@ impl StatusReport for Viewer {
 }
 
 impl rot_ui::standard::Configured for Viewer {
+    type Command = Command;
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,

@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -294,52 +295,52 @@ const ABOUT: rot_ui::About = rot_ui::about!("Calendar", "org.rot.Calendar");
 fn menu_bar(toolbar: bool) -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {
         file: vec![
-            MenuItem::new("New event\u{2026}", "new_event"),
-            MenuItem::new("New task\u{2026}", "new_task"),
+            MenuItem::new("New event\u{2026}", Command::NewEvent),
+            MenuItem::new("New task\u{2026}", Command::NewTask),
             MenuItem::submenu(
                 "Calendars",
                 rot_ui::Menu::new(vec![
-                    MenuItem::new("New calendar\u{2026}", "new_calendar"),
-                    MenuItem::new("Edit calendar\u{2026}", "edit_calendar"),
-                    MenuItem::new("Delete calendar\u{2026}", "delete_calendar"),
+                    MenuItem::new("New calendar\u{2026}", Command::NewCalendar),
+                    MenuItem::new("Edit calendar\u{2026}", Command::EditCalendar),
+                    MenuItem::new("Delete calendar\u{2026}", Command::DeleteCalendar),
                 ]),
             ),
             MenuItem::separator(),
-            MenuItem::new("Import\u{2026}", "import"),
-            MenuItem::new("Export\u{2026}", "export"),
+            MenuItem::new("Import\u{2026}", Command::Import),
+            MenuItem::new("Export\u{2026}", Command::Export),
             MenuItem::separator(),
-            MenuItem::new("Sync now", "sync"),
-            MenuItem::new("Add CalDAV account\u{2026}", "add_account"),
-            MenuItem::new("Remove CalDAV account\u{2026}", "remove_account"),
+            MenuItem::new("Sync now", Command::Sync),
+            MenuItem::new("Add CalDAV account\u{2026}", Command::AddAccount),
+            MenuItem::new("Remove CalDAV account\u{2026}", Command::RemoveAccount),
         ],
         edit: vec![
-            MenuItem::new("Undo", "undo"),
-            MenuItem::new("Redo", "redo"),
+            MenuItem::new("Undo", Command::Undo),
+            MenuItem::new("Redo", Command::Redo),
             MenuItem::separator(),
-            MenuItem::new("Edit event\u{2026}", "edit"),
-            MenuItem::new("Delete event\u{2026}", "delete"),
-            MenuItem::new("Complete or reopen task", "toggle_task"),
+            MenuItem::new("Edit event\u{2026}", Command::Edit),
+            MenuItem::new("Delete event\u{2026}", Command::Delete),
+            MenuItem::new("Complete or reopen task", Command::ToggleTask),
             MenuItem::separator(),
-            MenuItem::new("Find", "find"),
+            MenuItem::new("Find", Command::Find),
         ],
         view: vec![
-            MenuItem::new("Day", "view.day"),
-            MenuItem::new("Week", "view.week"),
-            MenuItem::new("Month", "view.month"),
-            MenuItem::new("Year", "view.year"),
-            MenuItem::new("Agenda", "view.agenda"),
-            MenuItem::new("Tasks", "view.tasks"),
+            MenuItem::new("Day", Command::ViewDay),
+            MenuItem::new("Week", Command::ViewWeek),
+            MenuItem::new("Month", Command::ViewMonth),
+            MenuItem::new("Year", Command::ViewYear),
+            MenuItem::new("Agenda", Command::ViewAgenda),
+            MenuItem::new("Tasks", Command::ViewTasks),
             MenuItem::separator(),
-            MenuItem::new("Refresh", "refresh"),
+            MenuItem::new("Refresh", Command::Refresh),
         ],
         menus: vec![(
             "Go".to_owned(),
             vec![
-                MenuItem::new("Today", "today"),
-                MenuItem::new("Go to date\u{2026}", "goto"),
+                MenuItem::new("Today", Command::Today),
+                MenuItem::new("Go to date\u{2026}", Command::Goto),
                 MenuItem::separator(),
-                MenuItem::new("Next", "next"),
-                MenuItem::new("Previous", "previous"),
+                MenuItem::new("Next", Command::Next),
+                MenuItem::new("Previous", Command::Previous),
             ],
         )],
         toolbar: Some(toolbar),
@@ -349,11 +350,11 @@ fn menu_bar(toolbar: bool) -> MenuBar {
 
 fn toolbar_items(view: View) -> Vec<ToolItem> {
     let mut v = vec![
-        ToolItem::new("today", "Today").tooltip("Go to today"),
-        ToolItem::new("previous", "Previous")
+        ToolItem::new(Command::Today, "Today").tooltip("Go to today"),
+        ToolItem::new(Command::Previous, "Previous")
             .icon("go-previous")
             .tooltip("Previous period"),
-        ToolItem::new("next", "Next")
+        ToolItem::new(Command::Next, "Next")
             .icon("go-next")
             .tooltip("Next period"),
         ToolItem::separator(),
@@ -363,7 +364,7 @@ fn toolbar_items(view: View) -> Vec<ToolItem> {
     }
     v.push(ToolItem::separator());
     v.push(
-        ToolItem::new("new_event", "New event")
+        ToolItem::new(Command::NewEvent, "New event")
             .icon("list-add")
             .tooltip("New event"),
     );
@@ -781,7 +782,8 @@ impl Calendar {
         ui.update(self.toolbar, |t| t.set_items(items));
         let (can_undo, can_redo) = (self.history.can_undo(), self.history.can_redo());
         ui.update(self.menu, |m| {
-            m.set_enabled("undo", can_undo) | m.set_enabled("redo", can_redo)
+            m.set_enabled(Command::Undo.name(), can_undo)
+                | m.set_enabled(Command::Redo.name(), can_redo)
         });
         let n = if view == View::Tasks {
             rot_core::fmt::count(self.task_list.len(), "task", "tasks")
@@ -1986,65 +1988,71 @@ impl Calendar {
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
-        match c {
-            "quit" | "close" => ui.quit(),
-            c if self.handle_standard(ui, c) => {}
-            "refresh" => self.reload(ui),
-            "undo" => self.step_history(ui, false),
-            "redo" => self.step_history(ui, true),
-            "toolbar" => self.toolbar_view.toggle(ui, self.toolbar, self.menu),
-            "find" => ui.set_focus(Some(self.search_field.id())),
-            "new_event" => self.new_event(ui, None),
-            "new_task" => self.task_dialog(ui, None),
-            "sync" => self.sync(ui),
-            "add_account" => self.add_account_dialog(ui),
-            "remove_account" => self.remove_account_dialog(ui),
-            "toggle_task" => self.toggle_task(ui),
-            "new_calendar" => self.calendar_dialog(ui, None),
-            "edit_calendar" => {
+        if self.handle_standard(ui, c) {
+            return;
+        }
+        if let Some(cmd) = Command::parse(c) {
+            self.run(ui, cmd);
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
+        match cmd {
+            Command::Quit | Command::Close => ui.quit(),
+            Command::Refresh => self.reload(ui),
+            Command::Undo => self.step_history(ui, false),
+            Command::Redo => self.step_history(ui, true),
+            Command::Toolbar => self.toolbar_view.toggle(ui, self.toolbar, self.menu),
+            Command::Find => ui.set_focus(Some(self.search_field.id())),
+            Command::NewEvent => self.new_event(ui, None),
+            Command::NewTask => self.task_dialog(ui, None),
+            Command::Sync => self.sync(ui),
+            Command::AddAccount => self.add_account_dialog(ui),
+            Command::RemoveAccount => self.remove_account_dialog(ui),
+            Command::ToggleTask => self.toggle_task(ui),
+            Command::NewCalendar => self.calendar_dialog(ui, None),
+            Command::EditCalendar => {
                 let a = self.active;
                 self.calendar_dialog(ui, Some(a));
             }
-            "delete_calendar" => {
+            Command::DeleteCalendar => {
                 let a = self.active;
                 self.ask_delete_calendar(ui, a);
             }
-            "import" => self.pick_import(ui),
-            "export" => self.pick_export(ui),
-            "edit" if self.view == View::Tasks => match self.current_task(ui) {
+            Command::Import => self.pick_import(ui),
+            Command::Export => self.pick_export(ui),
+            Command::Edit if self.view == View::Tasks => match self.current_task(ui) {
                 Some(i) => self.task_dialog(ui, Some(i)),
                 None => self.task_dialog(ui, None),
             },
-            "delete" if self.view == View::Tasks => match self.current_task(ui) {
+            Command::Delete if self.view == View::Tasks => match self.current_task(ui) {
                 Some(i) => self.ask_delete_task(ui, i),
                 None => self.say(ui, "Select a task to delete."),
             },
-            "edit" => match self.current_occ(ui) {
+            Command::Edit => match self.current_occ(ui) {
                 Some(i) => self.edit_occ(ui, i),
                 None => self.new_event(ui, None),
             },
-            "delete" => match self.current_occ(ui) {
+            Command::Delete => match self.current_occ(ui) {
                 Some(i) => self.ask_delete(ui, i),
                 None => self.say(ui, "Select an event to delete."),
             },
-            "today" => {
+            Command::Today => {
                 self.go(ui, today());
             }
-            "goto" => self.goto_dialog(ui),
-            "next" => self.step(ui, 1),
-            "previous" => self.step(ui, -1),
-            "day_next" => self.go(ui, plus_days(self.selected, 1)),
-            "day_previous" => self.go(ui, plus_days(self.selected, -1)),
-            "week_next" => self.go(ui, plus_days(self.selected, 7)),
-            "week_previous" => self.go(ui, plus_days(self.selected, -7)),
-            _ => {
-                if let Some(v) = c
-                    .strip_prefix("view.")
-                    .and_then(|n| VIEWS.iter().find(|(_, k, _)| *k == n))
-                {
-                    self.set_view(ui, v.0);
-                }
-            }
+            Command::Goto => self.goto_dialog(ui),
+            Command::Next => self.step(ui, 1),
+            Command::Previous => self.step(ui, -1),
+            Command::DayNext => self.go(ui, plus_days(self.selected, 1)),
+            Command::DayPrevious => self.go(ui, plus_days(self.selected, -1)),
+            Command::WeekNext => self.go(ui, plus_days(self.selected, 7)),
+            Command::WeekPrevious => self.go(ui, plus_days(self.selected, -7)),
+            Command::ViewDay => self.set_view(ui, View::Day),
+            Command::ViewWeek => self.set_view(ui, View::Week),
+            Command::ViewMonth => self.set_view(ui, View::Month),
+            Command::ViewYear => self.set_view(ui, View::Year),
+            Command::ViewAgenda => self.set_view(ui, View::Agenda),
+            Command::ViewTasks => self.set_view(ui, View::Tasks),
         }
     }
 
@@ -2466,6 +2474,8 @@ impl StatusReport for Calendar {
 }
 
 impl Configured for Calendar {
+    type Command = Command;
+
     fn standard(&self) -> Standard<'_> {
         Standard {
             component: &self.component,

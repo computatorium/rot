@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -217,11 +218,11 @@ impl Media {
             )
             .multi(true)
             .with_context_menu(Menu::new(vec![
-                MenuItem::new("&Play", "queue.play"),
-                MenuItem::new("Move &up", "move_up"),
-                MenuItem::new("Move &down", "move_down"),
+                MenuItem::new("&Play", Command::QueuePlay),
+                MenuItem::new("Move &up", Command::MoveUp),
+                MenuItem::new("Move &down", Command::MoveDown),
                 MenuItem::separator(),
-                MenuItem::new("&Remove", "remove"),
+                MenuItem::new("&Remove", Command::Remove),
             ])),
             Layout::default().grow(1.0),
         );
@@ -384,6 +385,8 @@ impl App for Media {
 }
 
 impl rot_ui::standard::Configured for Media {
+    type Command = crate::cmd::Command;
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,

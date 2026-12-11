@@ -418,6 +418,8 @@ impl StatusReport for Editor {
 }
 
 impl rot_ui::standard::Configured for Editor {
+    type Command = crate::cmd::Command;
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,

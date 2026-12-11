@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use rot_ui::StatusReport;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -361,21 +362,21 @@ impl VaultPage {
             Layout::default(),
         );
         let menu = Menu::new(vec![
-            MenuItem::new("Copy &password", "copy_secret"),
-            MenuItem::new("Copy &username", "copy_username"),
-            MenuItem::new("Copy one-&time code", "vault.copy_totp"),
-            MenuItem::new("Open &website", "vault.open_url"),
+            MenuItem::new("Copy &password", Command::CopySecret),
+            MenuItem::new("Copy &username", Command::CopyUsername),
+            MenuItem::new("Copy one-&time code", Command::VaultCopyTotp),
+            MenuItem::new("Open &website", Command::VaultOpenUrl),
             MenuItem::separator(),
-            MenuItem::new("&Edit", "vault.edit"),
-            MenuItem::new("&Favourite", "vault.favourite"),
-            MenuItem::new("&Move to\u{2026}", "vault.move"),
-            MenuItem::new("&History", "vault.history"),
+            MenuItem::new("&Edit", Command::VaultEdit),
+            MenuItem::new("&Favourite", Command::VaultFavourite),
+            MenuItem::new("&Move to\u{2026}", Command::VaultMove),
+            MenuItem::new("&History", Command::VaultHistory),
             MenuItem::separator(),
-            MenuItem::new("New &folder", "vault.new_group"),
-            MenuItem::new("&Rename folder", "vault.rename_group"),
+            MenuItem::new("New &folder", Command::VaultNewGroup),
+            MenuItem::new("&Rename folder", Command::VaultRenameGroup),
             MenuItem::separator(),
-            MenuItem::new("&Restore from trash", "vault.restore"),
-            MenuItem::new("&Delete", "delete"),
+            MenuItem::new("&Restore from trash", Command::VaultRestore),
+            MenuItem::new("&Delete", Command::Delete),
         ]);
         let middle = ui.add(
             inner,
@@ -997,7 +998,9 @@ impl Secrets {
     pub(crate) fn vault_set_sidebar(&mut self, ui: &mut Ui, on: bool) {
         self.vault.sidebar = on;
         ui.update(self.vault.split, |s| s.set_collapsed(!on));
-        ui.update(self.menu, |m| m.set_checked("vault.sidebar", on));
+        ui.update(self.menu, |m| {
+            m.set_checked(Command::VaultSidebar.name(), on)
+        });
     }
 
     pub(crate) fn vault_toggle_sidebar(&mut self, ui: &mut Ui) {

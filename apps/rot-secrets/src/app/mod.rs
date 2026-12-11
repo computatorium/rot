@@ -18,6 +18,7 @@ mod unlock;
 mod vault_page;
 mod vault_settings;
 
+use crate::cmd::Command;
 use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded};
@@ -159,79 +160,79 @@ fn menu_bar(sidebar: bool) -> rot_ui::MenuBar {
         zoom: false,
         fullscreen: false,
         file: vec![
-            MenuItem::new("New item", "new_item"),
-            MenuItem::new("New folder", "vault.new_group"),
+            MenuItem::new("New item", Command::NewItem),
+            MenuItem::new("New folder", Command::VaultNewGroup),
             MenuItem::separator(),
-            MenuItem::new("Save changes", "save"),
-            MenuItem::new("Revert changes", "revert"),
+            MenuItem::new("Save changes", Command::Save),
+            MenuItem::new("Revert changes", Command::Revert),
             MenuItem::separator(),
-            MenuItem::new("Create a vault\u{2026}", "vault.create"),
-            MenuItem::new("Open a vault\u{2026}", "vault.open"),
+            MenuItem::new("Create a vault\u{2026}", Command::VaultCreate),
+            MenuItem::new("Open a vault\u{2026}", Command::VaultOpen),
             MenuItem::separator(),
-            MenuItem::new("Import\u{2026}", "vault.import"),
-            MenuItem::new("Import a pass store\u{2026}", "vault.import_pass"),
-            MenuItem::new("Export\u{2026}", "vault.export"),
+            MenuItem::new("Import\u{2026}", Command::VaultImport),
+            MenuItem::new("Import a pass store\u{2026}", Command::VaultImportPass),
+            MenuItem::new("Export\u{2026}", Command::VaultExport),
         ],
         edit: vec![
-            MenuItem::new("Copy password", "copy_secret"),
-            MenuItem::new("Copy username", "copy_username"),
-            MenuItem::new("Copy one-time code", "vault.copy_totp"),
-            MenuItem::new("Open website", "vault.open_url"),
-            MenuItem::new("Show or hide password", "reveal"),
+            MenuItem::new("Copy password", Command::CopySecret),
+            MenuItem::new("Copy username", Command::CopyUsername),
+            MenuItem::new("Copy one-time code", Command::VaultCopyTotp),
+            MenuItem::new("Open website", Command::VaultOpenUrl),
+            MenuItem::new("Show or hide password", Command::Reveal),
             MenuItem::separator(),
-            MenuItem::new("Edit", "vault.edit"),
-            MenuItem::new("Favourite", "vault.favourite"),
-            MenuItem::new("History", "vault.history"),
-            MenuItem::new("Move to\u{2026}", "vault.move"),
-            MenuItem::new("Rename folder", "vault.rename_group"),
-            MenuItem::new("Restore from trash", "vault.restore"),
-            MenuItem::new("Delete", "delete"),
+            MenuItem::new("Edit", Command::VaultEdit),
+            MenuItem::new("Favourite", Command::VaultFavourite),
+            MenuItem::new("History", Command::VaultHistory),
+            MenuItem::new("Move to\u{2026}", Command::VaultMove),
+            MenuItem::new("Rename folder", Command::VaultRenameGroup),
+            MenuItem::new("Restore from trash", Command::VaultRestore),
+            MenuItem::new("Delete", Command::Delete),
             MenuItem::separator(),
-            MenuItem::new("Find", "find"),
+            MenuItem::new("Find", Command::Find),
         ],
         view: vec![
-            MenuItem::new("Vault", "page.vault"),
-            MenuItem::new("Keyrings", "page.keyring"),
-            MenuItem::new("Keys", "page.keys"),
+            MenuItem::new("Vault", Command::PageVault),
+            MenuItem::new("Keyrings", Command::PageKeyring),
+            MenuItem::new("Keys", Command::PageKeys),
             MenuItem::separator(),
-            MenuItem::new("Sidebar", "vault.sidebar").checkable(sidebar),
-            MenuItem::new("Refresh", "refresh"),
+            MenuItem::new("Sidebar", Command::VaultSidebar).checkable(sidebar),
+            MenuItem::new("Refresh", Command::Refresh),
         ],
         menus: vec![
             (
                 "Vault".into(),
                 vec![
-                    MenuItem::new("Lock", "lock_all"),
-                    MenuItem::new("Password generator", "generate"),
-                    MenuItem::new("Type into previous window", "vault.autotype"),
+                    MenuItem::new("Lock", Command::LockAll),
+                    MenuItem::new("Password generator", Command::Generate),
+                    MenuItem::new("Type into previous window", Command::VaultAutotype),
                     MenuItem::separator(),
-                    MenuItem::new("Vault settings\u{2026}", "vault.settings"),
-                    MenuItem::new("Change master key\u{2026}", "vault.change_key"),
-                    MenuItem::new("Empty trash\u{2026}", "vault.empty_trash"),
+                    MenuItem::new("Vault settings\u{2026}", Command::VaultSettings),
+                    MenuItem::new("Change master key\u{2026}", Command::VaultChangeKey),
+                    MenuItem::new("Empty trash\u{2026}", Command::VaultEmptyTrash),
                 ],
             ),
             (
                 "Keyring".into(),
                 vec![
-                    MenuItem::new("New item", "keyring.new_item"),
-                    MenuItem::new("New keyring", "keyring.new"),
+                    MenuItem::new("New item", Command::KeyringNewItem),
+                    MenuItem::new("New keyring", Command::KeyringNew),
                     MenuItem::separator(),
-                    MenuItem::new("Lock or unlock", "keyring.lock"),
-                    MenuItem::new("Rename", "keyring.rename"),
-                    MenuItem::new("Make default", "keyring.default"),
-                    MenuItem::new("Delete keyring", "keyring.delete"),
+                    MenuItem::new("Lock or unlock", Command::KeyringLock),
+                    MenuItem::new("Rename", Command::KeyringRename),
+                    MenuItem::new("Make default", Command::KeyringDefault),
+                    MenuItem::new("Delete keyring", Command::KeyringDelete),
                 ],
             ),
             (
                 "Keys".into(),
                 vec![
-                    MenuItem::new("Generate key", "key.generate"),
-                    MenuItem::new("Import key", "key.import"),
-                    MenuItem::new("Copy public key", "key.copy"),
-                    MenuItem::new("Export public key", "key.export"),
-                    MenuItem::new("Add key to agent", "key.agent"),
-                    MenuItem::new("Remove key from agent", "key.agent_remove"),
-                    MenuItem::new("Delete key", "key.delete"),
+                    MenuItem::new("Generate key", Command::KeyGenerate),
+                    MenuItem::new("Import key", Command::KeyImport),
+                    MenuItem::new("Copy public key", Command::KeyCopy),
+                    MenuItem::new("Export public key", Command::KeyExport),
+                    MenuItem::new("Add key to agent", Command::KeyAgent),
+                    MenuItem::new("Remove key from agent", Command::KeyAgentRemove),
+                    MenuItem::new("Delete key", Command::KeyDelete),
                 ],
             ),
         ],
@@ -325,7 +326,9 @@ impl Secrets {
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.config.keys)) {
+        let mut problems = self.component.unhandled::<Command>();
+        problems.extend(self.component.bind(ui, &self.config.keys));
+        if let Some(msg) = problem_line(&problems) {
             self.problem(ui, msg);
         }
     }
@@ -468,68 +471,82 @@ impl Secrets {
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
+        if self.component.handle_help(ui, self.menu, &ABOUT, c) {
+            return;
+        }
+        if let Some(cmd) = Command::parse(c) {
+            self.run(ui, cmd);
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
         let vault = self.page == Page::Vault;
-        match c {
-            "quit" | "close" => self.quit(ui),
-            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
-            "preferences" => {
+        match cmd {
+            Command::Quit | Command::Close => self.quit(ui),
+            Command::Preferences => {
                 if let Some(e) = self.component.open_preferences(ui, None) {
                     self.problem(ui, e);
                 }
             }
-            "find" => self.find(ui),
-            "refresh" => {
+            Command::Find => self.find(ui),
+            Command::Refresh => {
                 self.vault_sync(ui);
                 self.kr_refresh(ui);
                 self.keys_reload(ui);
             }
-            "page.vault" => self.goto(ui, Page::Vault),
-            "page.keyring" => self.goto(ui, Page::Keyring),
-            "page.keys" => self.goto(ui, Page::Keys),
-            "new_item" if vault => self.vault_new(ui),
-            "new_item" | "keyring.new_item" => self.kr_new_item(ui),
-            "keyring.new" => self.kr_new_keyring(ui),
-            "keyring.lock" => self.kr_lock_toggle(ui),
-            "keyring.rename" => self.kr_rename(ui),
-            "keyring.default" => self.kr_make_default(ui),
-            "keyring.delete" => self.kr_delete_keyring(ui),
-            "delete" if vault => self.vault_delete(ui),
-            "delete" => self.kr_delete(ui),
-            "save" if vault => self.editor_save(ui),
-            "save" => self.kr_save(ui),
-            "revert" if vault => self.editor_cancel(ui),
-            "revert" => self.kr_revert(ui),
-            "copy_secret" if vault => self.detail_copy_password(ui),
-            "copy_secret" => self.kr_copy_secret(ui),
-            "copy_username" if vault => self.detail_copy_username(ui),
-            "copy_username" => self.kr_copy_username(ui),
-            "reveal" if vault => self.detail_toggle_password(ui),
-            "reveal" => self.kr_toggle_reveal(ui),
-            "generate" => self.generator(ui, Fill::Copy),
-            "lock_all" => {
+            Command::PageVault => self.goto(ui, Page::Vault),
+            Command::PageKeyring => self.goto(ui, Page::Keyring),
+            Command::PageKeys => self.goto(ui, Page::Keys),
+            Command::NewItem if vault => self.vault_new(ui),
+            Command::NewItem | Command::KeyringNewItem => self.kr_new_item(ui),
+            Command::KeyringNew => self.kr_new_keyring(ui),
+            Command::KeyringLock => self.kr_lock_toggle(ui),
+            Command::KeyringRename => self.kr_rename(ui),
+            Command::KeyringDefault => self.kr_make_default(ui),
+            Command::KeyringDelete => self.kr_delete_keyring(ui),
+            Command::Delete if vault => self.vault_delete(ui),
+            Command::Delete => self.kr_delete(ui),
+            Command::Save if vault => self.editor_save(ui),
+            Command::Save => self.kr_save(ui),
+            Command::Revert if vault => self.editor_cancel(ui),
+            Command::Revert => self.kr_revert(ui),
+            Command::CopySecret if vault => self.detail_copy_password(ui),
+            Command::CopySecret => self.kr_copy_secret(ui),
+            Command::CopyUsername if vault => self.detail_copy_username(ui),
+            Command::CopyUsername => self.kr_copy_username(ui),
+            Command::Reveal if vault => self.detail_toggle_password(ui),
+            Command::Reveal => self.kr_toggle_reveal(ui),
+            Command::Generate => self.generator(ui, Fill::Copy),
+            Command::LockAll => {
                 self.vault_lock(ui, "Locked.", false);
                 self.kr_lock_all(ui);
             }
-            "vault.create" => self.create_open(ui),
-            "vault.open" => self.unlock_pick_vault(ui),
-            "vault.edit" => self.editor_edit(ui),
-            "vault.restore" => self.vault_restore(ui),
-            "vault.favourite" => self.detail_toggle_favourite(ui),
-            "vault.copy_totp" => self.detail_copy_totp(ui),
-            "vault.open_url" => self.detail_open_url(ui),
-            "vault.sidebar" => self.vault_toggle_sidebar(ui),
-            "vault.import" => self.import_pick(ui),
-            "vault.import_pass" => self.import_folder(ui),
-            "vault.new_group" => self.groups_new(ui),
-            "vault.rename_group" => self.groups_rename(ui),
-            "vault.move" => self.groups_move(ui),
-            "vault.history" => self.history_open(ui),
-            "vault.autotype" => self.autotype_selected(ui),
-            "vault.empty_trash" => self.groups_empty_trash(ui),
-            "vault.settings" => self.settings_request(ui, Want::Settings),
-            "vault.change_key" => self.settings_request(ui, Want::Key),
-            "vault.export" => self.export_options(ui),
-            other => self.keys_command(ui, other),
+            Command::VaultCreate => self.create_open(ui),
+            Command::VaultOpen => self.unlock_pick_vault(ui),
+            Command::VaultEdit => self.editor_edit(ui),
+            Command::VaultRestore => self.vault_restore(ui),
+            Command::VaultFavourite => self.detail_toggle_favourite(ui),
+            Command::VaultCopyTotp => self.detail_copy_totp(ui),
+            Command::VaultOpenUrl => self.detail_open_url(ui),
+            Command::VaultSidebar => self.vault_toggle_sidebar(ui),
+            Command::VaultImport => self.import_pick(ui),
+            Command::VaultImportPass => self.import_folder(ui),
+            Command::VaultNewGroup => self.groups_new(ui),
+            Command::VaultRenameGroup => self.groups_rename(ui),
+            Command::VaultMove => self.groups_move(ui),
+            Command::VaultHistory => self.history_open(ui),
+            Command::VaultAutotype => self.autotype_selected(ui),
+            Command::VaultEmptyTrash => self.groups_empty_trash(ui),
+            Command::VaultSettings => self.settings_request(ui, Want::Settings),
+            Command::VaultChangeKey => self.settings_request(ui, Want::Key),
+            Command::VaultExport => self.export_options(ui),
+            Command::KeyAgent
+            | Command::KeyAgentRemove
+            | Command::KeyGenerate
+            | Command::KeyImport
+            | Command::KeyCopy
+            | Command::KeyExport
+            | Command::KeyDelete => self.keys_command(ui, cmd),
         }
     }
 

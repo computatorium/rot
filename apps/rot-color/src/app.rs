@@ -1,3 +1,4 @@
+use crate::cmd::Command;
 use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
@@ -470,8 +471,8 @@ impl ColorApp {
     fn sync_undo(&mut self, ui: &mut Ui) {
         let (u, r) = (self.undo.can_undo(), self.undo.can_redo());
         ui.update(self.menu, |m| {
-            let a = m.set_enabled("undo", u);
-            let b = m.set_enabled("redo", r);
+            let a = m.set_enabled(Command::Undo.name(), u);
+            let b = m.set_enabled(Command::Redo.name(), r);
             a | b
         });
     }
@@ -843,30 +844,37 @@ impl ColorApp {
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
-        match c {
-            "quit" | "close" => ui.quit(),
-            c if self.handle_standard(ui, c) => {}
-            "pick" => self.start_pick(ui),
-            "undo" => self.step(ui, false),
-            "redo" => self.step(ui, true),
-            "copy_color" | "copy" => self.copy_preferred(ui),
-            "paste_color" | "paste" => ui.paste_as(self.picker.id(), &TEXT_MIMES),
-            "add_to_palette" => self.add_to_palette(ui),
-            "new_palette" => self.name_dialog(
+        if self.handle_standard(ui, c) {
+            return;
+        }
+        if let Some(cmd) = Command::parse(c) {
+            self.run(ui, cmd);
+        }
+    }
+
+    fn run(&mut self, ui: &mut Ui, cmd: Command) {
+        match cmd {
+            Command::Quit | Command::Close => ui.quit(),
+            Command::Pick => self.start_pick(ui),
+            Command::Undo => self.step(ui, false),
+            Command::Redo => self.step(ui, true),
+            Command::CopyColor | Command::Copy => self.copy_preferred(ui),
+            Command::PasteColor | Command::Paste => ui.paste_as(self.picker.id(), &TEXT_MIMES),
+            Command::AddToPalette => self.add_to_palette(ui),
+            Command::NewPalette => self.name_dialog(
                 ui,
                 "New palette",
                 "Create",
                 "",
                 Tag::NewPalette { add: false },
             ),
-            "rename_palette" => self.rename_palette(ui),
-            "delete_palette" => self.delete_palette(ui),
-            "remove_swatch" => self.remove_swatch(ui),
-            "swatch_earlier" => self.move_swatch(ui, false),
-            "swatch_later" => self.move_swatch(ui, true),
-            "import" => self.file_dialog(ui, FileKind::Import),
-            "export" => self.file_dialog(ui, FileKind::Export),
-            _ => {}
+            Command::RenamePalette => self.rename_palette(ui),
+            Command::DeletePalette => self.delete_palette(ui),
+            Command::RemoveSwatch => self.remove_swatch(ui),
+            Command::SwatchEarlier => self.move_swatch(ui, false),
+            Command::SwatchLater => self.move_swatch(ui, true),
+            Command::Import => self.file_dialog(ui, FileKind::Import),
+            Command::Export => self.file_dialog(ui, FileKind::Export),
         }
     }
 
@@ -887,32 +895,32 @@ impl ColorApp {
 }
 
 fn menu_bar() -> MenuBar {
-    let item = |label: &str, command: &str| MenuItem::new(label, command);
+    let item = |label: &str, command: Command| MenuItem::new(label, command);
     standard_menu_bar(MenuSpec {
         file: vec![
-            item("Pick from screen", "pick"),
+            item("Pick from screen", Command::Pick),
             MenuItem::separator(),
-            item("Import palette\u{2026}", "import"),
-            item("Export palette\u{2026}", "export"),
+            item("Import palette\u{2026}", Command::Import),
+            item("Export palette\u{2026}", Command::Export),
         ],
         edit: vec![
-            item("Undo", "undo"),
-            item("Redo", "redo"),
+            item("Undo", Command::Undo),
+            item("Redo", Command::Redo),
             MenuItem::separator(),
-            item("Copy color", "copy_color"),
-            item("Paste color", "paste_color"),
+            item("Copy color", Command::CopyColor),
+            item("Paste color", Command::PasteColor),
         ],
         menus: vec![(
             "Palette".to_string(),
             vec![
-                item("Add color", "add_to_palette"),
-                item("Remove color", "remove_swatch"),
-                item("Move earlier", "swatch_earlier"),
-                item("Move later", "swatch_later"),
+                item("Add color", Command::AddToPalette),
+                item("Remove color", Command::RemoveSwatch),
+                item("Move earlier", Command::SwatchEarlier),
+                item("Move later", Command::SwatchLater),
                 MenuItem::separator(),
-                item("New palette\u{2026}", "new_palette"),
-                item("Rename palette\u{2026}", "rename_palette"),
-                item("Delete palette", "delete_palette"),
+                item("New palette\u{2026}", Command::NewPalette),
+                item("Rename palette\u{2026}", Command::RenamePalette),
+                item("Delete palette", Command::DeletePalette),
             ],
         )],
         ..MenuSpec::default()
@@ -945,7 +953,7 @@ impl App for ColorApp {
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
         match e {
-            Event::CloseRequested => self.command(ui, "quit"),
+            Event::CloseRequested => self.run(ui, Command::Quit),
             Event::Command(c) => self.tracked(ui, |s, ui| s.command(ui, &c)),
             Event::Changed(w) if w == self.picker.id() => {
                 if let Some(c) = ui.get(self.picker).map(ColorPicker::value) {
@@ -994,6 +1002,8 @@ impl StatusReport for ColorApp {
 }
 
 impl rot_ui::standard::Configured for ColorApp {
+    type Command = Command;
+
     fn standard(&self) -> rot_ui::standard::Standard<'_> {
         rot_ui::standard::Standard {
             component: &self.component,

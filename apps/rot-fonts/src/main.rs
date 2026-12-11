@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod app;
 mod cache;
+mod cmd;
 mod config;
 mod grid;
 mod install;

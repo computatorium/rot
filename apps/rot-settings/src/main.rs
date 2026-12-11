@@ -3,6 +3,7 @@ mod app;
 mod arrange;
 mod backends;
 mod bindings;
+mod cmd;
 mod config;
 mod debounce;
 mod dialogs;
