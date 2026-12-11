@@ -1,4 +1,4 @@
-use crate::model::{Media, MediaKind, Metadata, Part, Stream, StreamKind};
+use crate::model::{MediaKind, Metadata, RatingKey, Stream, StreamKind};
 use crate::server::Session;
 use rot_sys::secret::Secret;
 
@@ -84,9 +84,6 @@ pub struct Plan {
     pub external_subtitle: Option<String>,
 }
 
-const DIRECT_AUDIO: [&str; 12] = [
-    "flac", "mp3", "aac", "alac", "ogg", "opus", "wav", "aiff", "ape", "wv", "m4a", "wma",
-];
 const TARGET_LUFS: f64 = -18.0;
 const GAIN_LIMIT_DB: f64 = 12.0;
 
@@ -101,15 +98,30 @@ pub fn loudness_gain(stream: &Stream, album: bool) -> Option<f64> {
         .map(|g| g.clamp(-GAIN_LIMIT_DB, GAIN_LIMIT_DB))
 }
 
-fn audio_stream(part: &Part) -> Option<&Stream> {
+pub fn track_gain(track: &Metadata, album: bool) -> Option<f64> {
+    let (_, part) = track.first_part()?;
     part.streams
         .iter()
         .find(|s| s.kind() == Some(StreamKind::Audio))
+        .and_then(|s| loudness_gain(s, album))
 }
 
-fn can_direct_play_audio(media: &Media) -> bool {
-    DIRECT_AUDIO.contains(&media.audio_codec.as_str())
-        || DIRECT_AUDIO.contains(&media.container.as_str())
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioPart {
+    pub key: RatingKey,
+    pub part_key: String,
+    pub gain_db: Option<f64>,
+}
+
+impl AudioPart {
+    pub fn of(track: &Metadata, album_gain: bool) -> Option<AudioPart> {
+        let (_, part) = track.first_part()?;
+        Some(AudioPart {
+            key: track.rating_key.clone(),
+            part_key: part.key.clone(),
+            gain_db: track_gain(track, album_gain),
+        })
+    }
 }
 
 fn identity_query(session: &Session) -> Vec<(&'static str, String)> {
@@ -117,18 +129,16 @@ fn identity_query(session: &Session) -> Vec<(&'static str, String)> {
 }
 
 impl Session {
-    pub fn plan_audio(&self, track: &Metadata, quality: Quality, album_gain: bool) -> Option<Plan> {
-        let (media, part) = track.first_part()?;
-        let gain_db = audio_stream(part).and_then(|s| loudness_gain(s, album_gain));
-        let direct = quality == Quality::Original && can_direct_play_audio(media);
-        if direct {
-            return Some(Plan {
-                url: self.url(&part.key, &[]),
+    pub fn plan_audio(&self, track: &AudioPart, quality: Quality) -> Plan {
+        let gain_db = track.gain_db;
+        if quality == Quality::Original {
+            return Plan {
+                url: self.url(&track.part_key, &[]),
                 headers: self.headers(),
                 delivery: Delivery::Direct,
                 gain_db,
                 external_subtitle: None,
-            });
+            };
         }
         let kbps = match quality {
             Quality::Capped(k) => k,
@@ -137,7 +147,7 @@ impl Session {
         let mut q = identity_query(self);
         q.retain(|(k, _)| *k != "Accept");
         let mut query: Vec<(&str, String)> = vec![
-            ("path", track.rating_key.path()),
+            ("path", track.key.path()),
             ("mediaIndex", "0".to_owned()),
             ("partIndex", "0".to_owned()),
             ("protocol", "http".to_owned()),
@@ -149,13 +159,13 @@ impl Session {
             ("maxAudioBitrate", kbps.to_string()),
         ];
         query.extend(q);
-        Some(Plan {
+        Plan {
             url: self.url("/music/:/transcode/universal/start.mp3", &query),
             headers: self.headers(),
             delivery: Delivery::Transcode,
             gain_db,
             external_subtitle: None,
-        })
+        }
     }
 
     pub fn plan_video(

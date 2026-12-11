@@ -342,19 +342,22 @@ impl Player {
     pub fn load_with(&self, target: &str, how: Add, options: &[(&str, String)]) -> Done {
         let joined = options
             .iter()
-            .map(|(k, v)| format!("{k}={v}"))
+            .map(|(k, v)| format!("{k}=%{}%{v}", v.len()))
             .collect::<Vec<_>>()
             .join(",");
         self.cmd("loadfile", &[target, how.flag(), "-1", &joined])
     }
 
-    pub fn set_http_headers(&self, headers: &[(String, String)]) -> Done {
-        let joined = headers
+    pub fn insert_at(&self, target: &str, index: usize, options: &[(&str, String)]) -> Done {
+        let joined = options
             .iter()
-            .map(|(k, v)| format!("{k}: {v}"))
+            .map(|(k, v)| format!("{k}=%{}%{v}", v.len()))
             .collect::<Vec<_>>()
             .join(",");
-        self.set("http-header-fields", joined)
+        self.cmd(
+            "loadfile",
+            &[target, "insert-at", &index.to_string(), &joined],
+        )
     }
 
     pub fn set_replaygain(&self, mode: ReplayGain) -> Done {

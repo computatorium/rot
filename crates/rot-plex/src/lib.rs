@@ -19,4 +19,6 @@ pub use model::{
     StreamKind,
 };
 pub use server::{PlayQueue, Session, Sort, Timeline};
-pub use stream::{AUDIO_QUALITIES, Choice, Delivery, Plan, Quality, VIDEO_QUALITIES, VideoQuality};
+pub use stream::{
+    AUDIO_QUALITIES, AudioPart, Choice, Delivery, Plan, Quality, VIDEO_QUALITIES, VideoQuality,
+};
