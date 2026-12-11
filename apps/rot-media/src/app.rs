@@ -169,7 +169,7 @@ impl Media {
         let body = ui.add(root, SplitPane::side(&m), Layout::default().grow(1.0));
         let rows = vec![
             ListRow::new("Now playing").icon("media-playback-start"),
-            ListRow::new("Queue").icon("view-list"),
+            ListRow::new("Queue").icon("view-list-symbolic"),
         ];
         let nav = ui.add(
             body,
@@ -389,7 +389,7 @@ impl rot_ui::standard::Configured for Media {
             component: &self.component,
             keys: &self.cfg.keys,
             menu: self.ids.bar,
-            about: rot_ui::about!("Media", "multimedia-player"),
+            about: rot_ui::about!("Media", "org.rot.Media"),
         }
     }
 

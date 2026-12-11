@@ -2897,7 +2897,7 @@ impl rot_ui::standard::Configured for Viewer {
             component: &self.component,
             keys: &self.cfg.keys,
             menu: self.menu,
-            about: rot_ui::about!("Image", "image-x-generic"),
+            about: rot_ui::about!("Image", "org.rot.Image"),
         }
     }
 

@@ -105,19 +105,19 @@ fn tool_items(s: &FormatState) -> Vec<ToolItem> {
         item(
             "bullet_list",
             "Bulleted List",
-            "format-list-unordered",
+            "view-list-bullet-symbolic",
             s.para.list == ListKind::Bullet,
         ),
         item(
             "number_list",
             "Numbered List",
-            "format-list-ordered",
+            "view-list-ordered-symbolic",
             s.para.list == ListKind::Number,
         ),
         item(
             "check_list",
             "Checklist",
-            "checkbox-checked",
+            "checkbox-checked-symbolic",
             matches!(s.para.list, ListKind::Check { .. }),
         ),
         ToolItem::separator(),

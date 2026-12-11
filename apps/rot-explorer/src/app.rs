@@ -1139,7 +1139,7 @@ impl Explorer {
             add(
                 b.label,
                 None,
-                "folder-bookmark",
+                "folder-bookmarks",
                 Goto::Loc(Loc::Dir(b.path)),
                 None,
             );
@@ -3786,7 +3786,7 @@ impl rot_ui::standard::Configured for Explorer {
             component: &self.component,
             keys: &self.cfg.keys,
             menu: self.menu,
-            about: rot_ui::about!("Explorer", "system-file-manager"),
+            about: rot_ui::about!("Explorer", "org.rot.Explorer"),
         }
     }
 

@@ -164,7 +164,7 @@ fn reboot() -> Option<Alert> {
         fingerprint: digest([&why]),
         summary: "Restart to finish updating".into(),
         body: why,
-        icon: "system-reboot",
+        icon: "system-reboot-symbolic",
         critical: false,
         cooldown: 0,
         open: None,

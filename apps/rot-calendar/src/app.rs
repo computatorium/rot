@@ -289,7 +289,7 @@ fn occ_time(o: &Occ) -> String {
     }
 }
 
-const ABOUT: rot_ui::About = rot_ui::about!("Calendar", "office-calendar");
+const ABOUT: rot_ui::About = rot_ui::about!("Calendar", "org.rot.Calendar");
 
 fn menu_bar(toolbar: bool) -> MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {

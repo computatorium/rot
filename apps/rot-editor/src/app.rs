@@ -423,7 +423,7 @@ impl rot_ui::standard::Configured for Editor {
             component: &self.component,
             keys: &self.cfg.keys,
             menu: self.menu,
-            about: rot_ui::about!("Editor", "accessories-text-editor"),
+            about: rot_ui::about!("Editor", "org.rot.Editor"),
         }
     }
 

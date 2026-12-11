@@ -457,7 +457,7 @@ fn toolbar(cfg: &Config) -> Toolbar {
             .icon("document-open")
             .tooltip("Open a document"),
         ToolItem::new("sidebar", "Sidebar")
-            .icon("view-sidebar")
+            .icon("sidebar-show-symbolic")
             .tooltip("Show or hide the sidebar")
             .toggle(cfg.reader.sidebar),
         ToolItem::separator(),
@@ -475,7 +475,7 @@ fn toolbar(cfg: &Config) -> Toolbar {
             .icon("zoom-in")
             .tooltip("Zoom in"),
         ToolItem::new("fit_width", "Fit width")
-            .icon("zoom-fit-width")
+            .icon("object-flip-horizontal-symbolic")
             .tooltip("Fit the page width")
             .toggle(fit == Some(Fit::Width)),
         ToolItem::new("fit_page", "Fit page")
@@ -494,7 +494,7 @@ fn toolbar(cfg: &Config) -> Toolbar {
             .tooltip("Night mode")
             .toggle(cfg.reader.night),
         ToolItem::new("presentation", "Present")
-            .icon("view-presentation")
+            .icon("x-office-presentation-symbolic")
             .tooltip("Presentation"),
     ])
 }
@@ -2403,7 +2403,7 @@ impl rot_ui::standard::Configured for Reader {
             component: &self.component,
             keys: &self.cfg.keys,
             menu: self.menu,
-            about: rot_ui::about!("Reader", "x-office-document"),
+            about: rot_ui::about!("Reader", "org.rot.Reader"),
         }
     }
 

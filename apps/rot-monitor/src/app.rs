@@ -1577,7 +1577,7 @@ impl rot_ui::standard::Configured for Monitor {
             component: &self.component,
             keys: &self.cfg.keys,
             menu: self.menu,
-            about: rot_ui::about!("Monitor", "utilities-system-monitor"),
+            about: rot_ui::about!("Monitor", "org.rot.Monitor"),
         }
     }
 
