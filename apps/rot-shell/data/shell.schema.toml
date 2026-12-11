@@ -23,6 +23,10 @@ id = "battery"
 title = "Battery"
 
 [[group]]
+id = "network"
+title = "Network"
+
+[[group]]
 id = "volume"
 title = "Volume"
 
@@ -415,3 +419,12 @@ default = true
 label = "Window previews"
 keywords = ["alt tab", "window switcher", "thumbnails"]
 help = "Show a live picture of each window in the Alt+Tab list. Needs ext-image-copy-capture in the compositor."
+
+[[key]]
+path = "network.captive_portal"
+group = "network"
+type = "bool"
+default = true
+label = "Tell me when a network needs a sign-in"
+keywords = ["captive portal", "wifi login", "hotel", "airport", "hotspot", "sign in"]
+help = "Show a notification with a Sign in button when the network you joined asks for a login page before it gives access to the internet."

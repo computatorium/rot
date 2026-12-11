@@ -29,12 +29,14 @@ pub use rot_desktop::nm::VpnState;
 pub struct Net {
     pub link: NetState,
     pub vpn: Option<VpnState>,
+    pub portal: Option<String>,
 }
 
 impl Net {
     pub const UNAVAILABLE: Net = Net {
         link: NetState::Unavailable,
         vpn: None,
+        portal: None,
     };
 }
 
@@ -49,7 +51,11 @@ impl From<Option<nm::Status>> for Net {
             nm::Primary::Wifi(s) => NetState::Wifi(s),
             nm::Primary::Other(n) => NetState::Other(n),
         };
-        Net { link, vpn: s.vpn }
+        Net {
+            link,
+            vpn: s.vpn,
+            portal: s.portal,
+        }
     }
 }
 
