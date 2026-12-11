@@ -267,7 +267,10 @@ impl Resident {
         let lock = &self.config.lock;
         match event {
             SessionEvent::Sleep(true) => {
-                if lock.on_suspend || !self.open {
+                if let Some(w) = &self.worker {
+                    w.send(Req::ForgetQuick);
+                }
+                if lock.on_suspend {
                     self.lock(host, "Locked before sleep.", true);
                 }
             }

@@ -413,7 +413,7 @@ impl Secrets {
         );
     }
 
-    fn unlock_quick_offer(&mut self, ui: &mut Ui) {
+    pub(crate) fn unlock_quick_offer(&mut self, ui: &mut Ui) {
         let offered = self.config.lock.quick_unlock
             && self
                 .unlock
@@ -422,6 +422,14 @@ impl Secrets {
                 .is_some_and(|p| self.vault.worker.quick_ready(p));
         ui.set_hidden(self.unlock.quick, !offered);
         ui.set_disabled(self.unlock.quick, false);
+        if self.vault.phase == Phase::Locked {
+            let field = if offered {
+                "Locked; quick unlock available"
+            } else {
+                "Locked"
+            };
+            ui.update(self.status, |s| s.set_field("vault", field));
+        }
     }
 
     pub(crate) fn unlock_event(&mut self, ui: &mut Ui, e: Event) -> Option<Event> {

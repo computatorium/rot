@@ -514,6 +514,7 @@ impl Secrets {
                 agent_failed,
             } => self.vault_opened(ui, how, *listing, &agent_failed),
             Msg::Locked => self.vault_lock(ui, "Locked.", false),
+            Msg::QuickForgotten => self.unlock_quick_offer(ui),
             Msg::OpenFailed(text) => {
                 self.vault.phase = Phase::Locked;
                 self.unlock_failed(ui, &text);

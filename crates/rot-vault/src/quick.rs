@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use rot_sys::sysconf::boot_time;
 
 use rot_kdbx::CompositeKey;
 use rot_sys::secret::LockedBytes;
@@ -19,7 +21,7 @@ fn canonical(vault: &Path) -> PathBuf {
 pub struct Held {
     vault: PathBuf,
     hashes: LockedBytes,
-    until: Instant,
+    until: Duration,
 }
 
 impl Held {
@@ -31,16 +33,20 @@ impl Held {
         Ok(Held {
             vault: canonical(vault),
             hashes: LockedBytes::copy_of(&hashes).map_err(invalid)?,
-            until: Instant::now() + Duration::from_secs(hours * 3600),
+            until: boot_time() + Duration::from_secs(hours * 3600),
         })
     }
 
-    pub fn until(&self) -> Instant {
+    pub fn until(&self) -> Duration {
         self.until
     }
 
+    pub fn left(&self) -> Duration {
+        self.until.saturating_sub(boot_time())
+    }
+
     pub fn expired(&self) -> bool {
-        Instant::now() >= self.until
+        self.left().is_zero()
     }
 
     pub fn covers(&self, vault: &Path) -> bool {

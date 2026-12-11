@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rot_sys::cancel::CancelToken;
 use rot_sys::fsutil;
@@ -109,6 +109,7 @@ pub enum Req {
     Lock {
         forget: bool,
     },
+    ForgetQuick,
     Sync,
     Search {
         seq: u64,
@@ -263,10 +264,11 @@ pub enum Msg {
     AttachmentReady(PathBuf),
     Failed(String),
     Unchanged,
+    QuickForgotten,
     Note(String),
 }
 
-type QuickStatus = Arc<Mutex<Option<(PathBuf, Instant)>>>;
+type QuickStatus = Arc<Mutex<Option<(PathBuf, Duration)>>>;
 
 #[derive(Clone)]
 pub struct Worker {
@@ -300,7 +302,9 @@ impl Worker {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .is_some_and(|(held, until)| *held == canonical && Instant::now() < *until)
+            .is_some_and(|(held, until)| {
+                *held == canonical && rot_sys::sysconf::boot_time() < *until
+            })
     }
 
     pub async fn fdo(&self, root: Root, call: Fdo) -> Reply {
@@ -337,9 +341,7 @@ impl State {
     }
 
     fn wait(&self) -> Option<Duration> {
-        self.quick
-            .as_ref()
-            .map(|h| h.until().saturating_duration_since(Instant::now()))
+        self.quick.as_ref().map(Held::left)
     }
 
     fn unload_agent(&self) {
@@ -721,6 +723,10 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             }
             Err(e) => Msg::OpenFailed(e),
         },
+        Req::ForgetQuick => {
+            state.hold(None);
+            Msg::QuickForgotten
+        }
         Req::Lock { forget } => {
             state.unload_agent();
             state.session = None;
@@ -897,6 +903,7 @@ fn unlocked(s: &mut Session, req: Req, waker: &Waker, agent: &Agent) -> Msg {
         Req::Open { .. }
         | Req::Create { .. }
         | Req::Lock { .. }
+        | Req::ForgetQuick
         | Req::QuickOpen { .. }
         | Req::OpenAttachment { .. }
         | Req::Resume
