@@ -1,5 +1,5 @@
-use rot_desktop::session::Leave;
-use rot_ui::ButtonStyle;
+use rot_desktop::session::{Blocker, Leave};
+use rot_ui::{ButtonStyle, Tone};
 
 use super::rows::{Input, Key, Row};
 use super::{Act, Cx};
@@ -19,23 +19,52 @@ fn question(what: Leave, windows: Option<usize>) -> String {
     format!("{}? {open}", what.label())
 }
 
+fn blocked(list: &[Blocker]) -> Vec<Row> {
+    list.iter()
+        .map(|b| {
+            let tone = if b.hard { Tone::Urgent } else { Tone::Warning };
+            let text = if b.why.is_empty() {
+                format!("{} is holding this off.", b.who)
+            } else {
+                format!("{} is holding this off: {}", b.who, b.why)
+            };
+            Row::Note(text, tone)
+        })
+        .collect()
+}
+
 impl View {
     pub fn rows(&self, cx: &Cx<'_>) -> Vec<Row> {
         let mut rows = vec![Row::Heading("Session".into())];
-        match self.asking {
-            Some(what) => {
-                rows.push(Row::Note(question(what, cx.windows), rot_ui::Tone::Normal));
-                rows.push(Row::Buttons(vec![
-                    (Key::Back, "Cancel".into(), ButtonStyle::Standard),
-                    (Key::Confirm, what.label().into(), ButtonStyle::Destructive),
-                ]));
-            }
-            None => rows.extend(
+        let Some(what) = self.asking else {
+            rows.extend(
                 Leave::ALL
                     .into_iter()
                     .map(|l| Row::Action(Key::Leave(l), l.label().into(), l.icon())),
-            ),
+            );
+            return rows;
+        };
+        let cancel = (Key::Back, "Cancel".to_string(), ButtonStyle::Standard);
+        let Some((_, list)) = cx.detail.blockers.as_ref().filter(|(l, _)| *l == what) else {
+            rows.push(Row::Note(
+                "Checking what is running\u{2026}".into(),
+                Tone::Muted,
+            ));
+            rows.push(Row::Buttons(vec![cancel]));
+            return rows;
+        };
+        rows.push(Row::Note(question(what, cx.windows), Tone::Normal));
+        rows.extend(blocked(list));
+        let label = if list.is_empty() {
+            what.label().to_string()
+        } else {
+            format!("{} anyway", what.label())
+        };
+        let mut buttons = vec![cancel];
+        if !list.iter().any(|b| b.hard) {
+            buttons.push((Key::Confirm, label, ButtonStyle::Destructive));
         }
+        rows.push(Row::Buttons(buttons));
         rows
     }
 
@@ -43,7 +72,7 @@ impl View {
         match key {
             Key::Leave(what) if what.loses_work() => {
                 self.asking = Some(what);
-                None
+                Some(Act::CheckLeave(what))
             }
             Key::Leave(what) => Some(Act::Leave(what)),
             Key::Confirm => self.asking.map(Act::Leave),

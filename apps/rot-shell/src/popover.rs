@@ -4,7 +4,6 @@ use crate::bar;
 use crate::overlay::spec;
 use crate::quick::{Cx, Pane, View};
 
-
 pub struct Popover {
     pub surface: SurfaceId,
     pub view: View,

@@ -95,8 +95,25 @@ pub enum Leave {
 pub enum LeaveError {
     #[error("{0}")]
     Wm(#[from] crate::wm::Error),
-    #[error("logind refused to {what}: {why}")]
+    #[error("could not {what}: {why}")]
     Logind { what: &'static str, why: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blocker {
+    pub who: String,
+    pub why: String,
+    pub hard: bool,
+}
+
+const MAX_BLOCKERS: usize = 16;
+const MAX_TEXT: usize = 120;
+
+fn short(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TEXT)
+        .collect()
 }
 
 impl Leave {
@@ -132,6 +149,52 @@ impl Leave {
         matches!(self, Leave::Logout | Leave::Reboot | Leave::Poweroff)
     }
 
+    fn inhibited_by(self) -> Option<&'static str> {
+        match self {
+            Leave::Suspend => Some("sleep"),
+            Leave::Reboot | Leave::Poweroff => Some("shutdown"),
+            Leave::Lock | Leave::Logout => None,
+        }
+    }
+
+    pub fn blockers(self) -> Vec<Blocker> {
+        let Some(what) = self.inhibited_by() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if what == "shutdown" && std::path::Path::new(rot_core::pacman::DB_LOCK).exists() {
+            out.push(Blocker {
+                who: "Package update".into(),
+                why: "pacman is changing the system; stopping now can leave it unbootable".into(),
+                hard: true,
+            });
+        }
+        let listed = crate::abus::block_on_bus(true, async |conn| {
+            uncached(conn, LOGIND, MANAGER_PATH, I_MANAGER)
+                .await
+                .map_err(|e| e.to_string())?
+                .call::<_, _, Vec<(String, String, String, String, u32, u32)>>(
+                    "ListInhibitors",
+                    &(),
+                )
+                .await
+                .map_err(|e| e.to_string())
+        })
+        .unwrap_or_default();
+        out.extend(
+            listed
+                .into_iter()
+                .filter(|(w, _, _, mode, _, _)| mode == "block" && w.split(':').any(|x| x == what))
+                .take(MAX_BLOCKERS)
+                .map(|(_, who, why, _, _, _)| Blocker {
+                    who: short(&who),
+                    why: short(&why),
+                    hard: false,
+                }),
+        );
+        out
+    }
+
     fn logind(self) -> Option<(&'static str, &'static str)> {
         match self {
             Leave::Suspend => Some(("Suspend", "suspend")),
@@ -153,8 +216,43 @@ impl Leave {
                     .map_err(|e| e.to_string())
             })
             .map_err(|why| LeaveError::Logind { what, why }),
-            (Leave::Logout, None) => crate::wm::action("exit").map(|_| ()).map_err(Into::into),
+            (Leave::Logout, None) => {
+                crate::abus::block_on_bus(true, async |conn| terminate_own(conn).await).map_err(
+                    |why| LeaveError::Logind {
+                        what: "log out",
+                        why,
+                    },
+                )
+            }
             (_, None) => crate::wm::action("lock").map(|_| ()).map_err(Into::into),
         }
     }
+}
+
+async fn terminate_own(conn: &Connection) -> Result<(), String> {
+    let e = |e: zbus::Error| e.to_string();
+    let manager = uncached(conn, LOGIND, MANAGER_PATH, I_MANAGER)
+        .await
+        .map_err(e)?;
+    let user: zbus::zvariant::OwnedObjectPath = manager
+        .call("GetUser", &(rot_sys::user::uid(),))
+        .await
+        .map_err(e)?;
+    let (_, session): (String, zbus::zvariant::OwnedObjectPath) =
+        uncached(conn, LOGIND, user.as_str(), "org.freedesktop.login1.User")
+            .await
+            .map_err(e)?
+            .get_property("Display")
+            .await
+            .map_err(e)?;
+    if session.as_str() == "/" {
+        return Err("logind knows no graphical session of this user".into());
+    }
+    uncached(conn, LOGIND, session.as_str(), I_SESSION)
+        .await
+        .map_err(e)?
+        .call_method("Terminate", &())
+        .await
+        .map(|_| ())
+        .map_err(e)
 }

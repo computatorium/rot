@@ -534,6 +534,7 @@ impl Shell {
                 self.show_osd(host, text, f32::from(v.percent.min(100)) / 100.0, v.muted);
             }
             Msg::Mic(Err(e)) => eprintln!("rot-shell: microphone: {e}"),
+            Msg::Blockers(what, list) => self.model.detail.blockers = Some((what, list)),
             Msg::Volume(v) => {
                 let changed = match (&self.model.volume, &v) {
                     (Some(old), Some(new)) if old != new => Some(new.clone()),
@@ -1265,7 +1266,21 @@ impl Shell {
         match act {
             Act::Leave(what) => {
                 self.close_popups(host);
-                crate::wmlink::background("session", move || what.run());
+                crate::wmlink::background("session", move || {
+                    what.run().inspect_err(|e| {
+                        let summary = format!("{} did not happen", what.label());
+                        if let Err(n) = rot_desktop::notify::send("Rot", &summary, &e.to_string()) {
+                            eprintln!("rot-shell: cannot show a notification: {n:#}");
+                        }
+                    })
+                });
+            }
+            Act::CheckLeave(what) => {
+                let Some(w) = self.waker.clone() else { return };
+                crate::wmlink::background("session check", move || {
+                    w.send(Msg::Blockers(what, what.blockers()));
+                    Ok::<(), String>(())
+                });
             }
             Act::Settings(page) => {
                 self.close_popups(host);

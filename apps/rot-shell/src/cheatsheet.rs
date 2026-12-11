@@ -1,8 +1,8 @@
+use rot_desktop::wm::BindingInfo;
 use rot_ui::{
     Align, Anchor, Container, Elide, Event, Extent, Id, KeyboardMode, Label, Layer, LayerSpec,
     Layout, LookOverride, Metrics, Space, SurfaceId, TextInput, TextRole, Tone, Ui,
 };
-use rot_desktop::wm::BindingInfo;
 
 use crate::bar;
 use crate::overlay::{frame_root, spec};
@@ -23,7 +23,9 @@ pub fn fetch() -> Result<Vec<Shortcut>, String> {
         .map_err(|e| e.to_string())?
         .into_iter()
         .take(MAX_SHORTCUTS)
-        .filter(|b| b.keys.len() <= MAX_TEXT && b.about.len() <= MAX_TEXT && b.action.len() <= MAX_TEXT)
+        .filter(|b| {
+            b.keys.len() <= MAX_TEXT && b.about.len() <= MAX_TEXT && b.action.len() <= MAX_TEXT
+        })
         .collect();
     out.sort_by(|a, b| a.about.cmp(&b.about).then_with(|| a.keys.cmp(&b.keys)));
     Ok(out)

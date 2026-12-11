@@ -11,7 +11,7 @@ pub use mixer::Mixer;
 use rot_desktop::audio::AudioState;
 use rot_desktop::nm::{Ap, NetState};
 use rot_desktop::power::Profiles;
-use rot_desktop::session::Leave;
+use rot_desktop::session::{Blocker, Leave};
 use rot_sys::secret::Secret;
 use rot_ui::{Event, Ui};
 
@@ -53,6 +53,7 @@ pub struct Detail {
     pub profiles: Live<Profiles>,
     pub audio: Live<AudioState>,
     pub charge_limit: Option<u8>,
+    pub blockers: Option<(Leave, Vec<Blocker>)>,
 }
 
 pub struct Cx<'a> {
@@ -64,6 +65,7 @@ pub struct Cx<'a> {
 
 pub enum Act {
     Leave(Leave),
+    CheckLeave(Leave),
     Settings(&'static str),
     JoinInSettings(String),
     Airplane(bool),

@@ -38,6 +38,10 @@ pub enum Msg {
     QuickProblem(String),
     Bindings(Result<Vec<cheatsheet::Shortcut>, String>),
     Mic(Result<rot_desktop::audio::Vol, String>),
+    Blockers(
+        rot_desktop::session::Leave,
+        Vec<rot_desktop::session::Blocker>,
+    ),
     Volume(Option<sys::Vol>),
     Notify(Box<notify::Incoming>),
     CloseNotification(u32),
