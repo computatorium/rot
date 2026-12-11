@@ -41,42 +41,6 @@ fn greeter_of(conf: &str) -> Option<Greeter> {
     Greeter::parse(command_of(&table)?).ok()
 }
 
-pub fn pacman_conf_without_rot(conf: &str) -> String {
-    let lines: Vec<&str> = conf.lines().collect();
-    let mut out: Vec<&str> = Vec::new();
-    let mut skipping = false;
-    for (i, line) in lines.iter().enumerate() {
-        let t = line.trim();
-        if t == "[rot]" {
-            skipping = true;
-            if out
-                .last()
-                .is_some_and(|l| l.trim_start().starts_with('#') && l.ends_with("(Rot)"))
-            {
-                out.pop();
-            }
-            continue;
-        }
-        if skipping {
-            let next_section = t.starts_with('[')
-                || (t.starts_with('#')
-                    && lines.get(i + 1).is_some_and(|n| n.trim().starts_with('[')));
-            if next_section {
-                skipping = false;
-            } else {
-                continue;
-            }
-        }
-        out.push(line);
-    }
-    let mut s = out.join("\n");
-    while s.ends_with("\n\n") || s.ends_with('\n') {
-        s.pop();
-    }
-    s.push('\n');
-    s
-}
-
 impl Facts {
     pub fn read() -> Result<Facts> {
         let cancel = CancelToken::new();
@@ -190,7 +154,7 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
         packages.join(", ")
     )];
     let mut steps = Vec::new();
-    let new_pacman = pacman_conf_without_rot(&f.pacman_conf);
+    let new_pacman = rot_core::pacman::conf_without_rot(&f.pacman_conf);
     if new_pacman != f.pacman_conf {
         lines.push(format!(
             "Remove the [rot] repository from {PACMAN_CONF} (backup {PACMAN_CONF}.rot-removed-{stamp})."

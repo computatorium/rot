@@ -309,53 +309,26 @@ fn check_mirrorlist(_: &Facts) -> Finding {
 
 fn check_rot_repo(f: &Facts) -> Finding {
     let id = "rot-repo";
-    let conf = fsutil::read_capped(Path::new("/etc/pacman.conf"), 1 << 20).unwrap_or_default();
-    let Some(repo) = f
-        .catalog
-        .iter()
-        .flat_map(|c| &c.repositories)
-        .find(|r| r.id == "rot" && conf.lines().any(|l| l.trim() == "[rot]"))
-    else {
+    let conf = fsutil::read_capped(Path::new(crate::pacman::CONFIG), 1 << 20).unwrap_or_default();
+    if !conf.lines().any(|l| l.trim() == "[rot]") {
         return ok(
             id,
             "the Rot repository is not configured (packages are local)",
         );
-    };
+    }
     if !f.cx.online {
         return ok(id, "not checked (offline)");
     }
-    let arch = std::env::consts::ARCH;
-    for server in &repo.servers {
-        let url = format!(
-            "{}/rot.db",
-            server.replace("$arch", arch).replace("$repo", "rot")
-        );
-        let reached = Cmd::tool("curl").ok().and_then(|c| {
-            c.args([
-                "-fsSIL",
-                "--max-time",
-                "5",
-                "--proto",
-                "=https",
-                "-o",
-                "/dev/null",
-                "--",
-                &url,
-            ])
-            .capture(&CancelToken::new())
-            .ok()
-        });
-        if reached.is_some_and(|r| r.success()) {
-            return ok(id, "the Rot repository is reachable");
-        }
+    match crate::pacman::RotRepo::probe(&conf) {
+        crate::pacman::RotRepo::Unreachable(_) => bad(
+            id,
+            Severity::Warning,
+            "the Rot repository could not be reached",
+            "Rot packages are not updated until it is reachable again; `rot update` updates the Arch packages without it",
+            "check the network connection and the [rot] servers in /etc/pacman.conf",
+        ),
+        _ => ok(id, "the Rot repository is reachable"),
     }
-    bad(
-        id,
-        Severity::Warning,
-        "the Rot repository could not be reached",
-        "Rot packages are not updated until it is reachable again",
-        "check the network connection; `rot update` retries all servers",
-    )
 }
 
 fn check_keyring(_: &Facts) -> Finding {

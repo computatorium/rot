@@ -122,7 +122,10 @@ fn pacman(t: &Transaction) -> Result<ExitCode, String> {
     let commands = t
         .commands(true, &["--noprogressbar"])
         .map_err(|e| format!("{e:#}"))?;
-    for argv in commands {
+    for n in &commands.notes {
+        eprintln!("{n}");
+    }
+    for argv in commands.argv {
         let (program, rest) = argv.split_first().ok_or("empty command")?;
         let f = Cmd::tool(program)
             .map_err(|e| format!("{program}: {e:#}"))?

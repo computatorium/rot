@@ -401,6 +401,182 @@ impl SyncDb {
                     .pacman(&["-Sp", "--print-format", "%n", "--", name])
                     .is_ok_and(|f| f.success()))
     }
+
+    pub fn keyrings(&self, installed: &BTreeSet<String>) -> Vec<String> {
+        keyrings_in(installed)
+            .into_iter()
+            .filter(|k| self.names.contains(k))
+            .collect()
+    }
+}
+
+pub const ROT_REPO: &str = "rot";
+
+pub const ROT_KEYRING: &str = "rot-keyring";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RotRepo {
+    Absent,
+
+    Unreachable(Vec<String>),
+
+    Reachable,
+}
+
+fn section(line: &str) -> Option<&str> {
+    line.trim().strip_prefix('[')?.strip_suffix(']')
+}
+
+fn rot_servers(conf: &str) -> Option<Vec<String>> {
+    let mut inside = false;
+    let mut found = false;
+    let mut out = Vec::new();
+    for line in conf.lines() {
+        if let Some(name) = section(line) {
+            inside = name == ROT_REPO;
+            found |= inside;
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        match k.trim() {
+            "Server" => out.push(v.trim().to_string()),
+            "Include" => out.extend(
+                rot_sys::fsutil::read_capped(std::path::Path::new(v.trim()), 1 << 20)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|l| l.split_once('='))
+                    .filter(|(k, _)| k.trim() == "Server")
+                    .map(|(_, v)| v.trim().to_string()),
+            ),
+            _ => {}
+        }
+    }
+    found.then(|| {
+        out.into_iter()
+            .map(|s| {
+                s.replace("$repo", ROT_REPO)
+                    .replace("$arch", std::env::consts::ARCH)
+            })
+            .collect()
+    })
+}
+
+fn serves_rot_db(server: &str) -> bool {
+    let db = format!("{}/{ROT_REPO}.db", server.trim_end_matches('/'));
+    if let Some(path) = db.strip_prefix("file://") {
+        return std::path::Path::new(path).is_file();
+    }
+    let cancel = CancelToken::new();
+    let req = rot_sys::http::Request::new(rot_sys::http::Method::Get, &db, &[], &cancel)
+        .within(std::time::Duration::from_secs(10));
+    rot_sys::http::body(&req, "the Rot package database", 64 << 20).is_ok()
+}
+
+impl RotRepo {
+    pub fn probe(conf: &str) -> RotRepo {
+        match rot_servers(conf) {
+            None => RotRepo::Absent,
+            Some(servers) if servers.iter().any(|s| serves_rot_db(s)) => RotRepo::Reachable,
+            Some(servers) => RotRepo::Unreachable(servers),
+        }
+    }
+
+    pub fn system() -> RotRepo {
+        static PROBED: std::sync::OnceLock<RotRepo> = std::sync::OnceLock::new();
+        PROBED
+            .get_or_init(|| {
+                RotRepo::probe(
+                    &rot_sys::fsutil::read_capped(std::path::Path::new(CONFIG), 1 << 20)
+                        .unwrap_or_default(),
+                )
+            })
+            .clone()
+    }
+
+    pub fn update_note(&self, installed: &BTreeSet<String>) -> Option<String> {
+        match self {
+            RotRepo::Reachable => None,
+            RotRepo::Absent => installed.iter().any(|p| p.starts_with("rot-")).then(|| {
+                format!(
+                    "Rot's own packages were not checked for updates: {CONFIG} has no [{ROT_REPO}] repository (Rot's repository is not published yet). Arch packages are updated as usual."
+                )
+            }),
+            RotRepo::Unreachable(servers) => Some(format!(
+                "Rot's own packages were not checked for updates: the Rot repository could not be reached ({}). Arch packages are updated without it; run the update again later for Rot's packages.",
+                if servers.is_empty() {
+                    format!("[{ROT_REPO}] in {CONFIG} names no server")
+                } else {
+                    servers.join(", ")
+                }
+            )),
+        }
+    }
+}
+
+pub fn conf_without_rot(conf: &str) -> String {
+    let lines: Vec<&str> = conf.lines().collect();
+    let mut out: Vec<&str> = Vec::new();
+    let mut skipping = false;
+    for (i, line) in lines.iter().enumerate() {
+        if section(line) == Some(ROT_REPO) {
+            skipping = true;
+            if out
+                .last()
+                .is_some_and(|l| l.trim_start().starts_with('#') && l.ends_with("(Rot)"))
+            {
+                out.pop();
+            }
+            continue;
+        }
+        if skipping {
+            let t = line.trim();
+            let next_section = t.starts_with('[')
+                || (t.starts_with('#')
+                    && lines.get(i + 1).is_some_and(|n| n.trim().starts_with('[')));
+            if next_section {
+                skipping = false;
+            } else {
+                continue;
+            }
+        }
+        out.push(line);
+    }
+    let mut s = out.join("\n");
+    while s.ends_with('\n') {
+        s.pop();
+    }
+    s.push('\n');
+    s
+}
+
+fn write_conf_without_rot() -> Result<std::path::PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let conf = rot_sys::fsutil::read_capped(std::path::Path::new(CONFIG), 1 << 20)
+        .with_context(|| format!("reading {CONFIG}"))?;
+    let dir = if rot_sys::tools::is_root() {
+        std::path::PathBuf::from("/run/rot-update")
+    } else {
+        rot_sys::fsutil::xdg_runtime_dir()
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "the Rot repository cannot be reached and XDG_RUNTIME_DIR is not set, so the update cannot be prepared without it; log in to a session or run the update as root"
+                )
+            })?
+            .join("rot")
+    };
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .with_context(|| format!("creating {}", dir.display()))?;
+    let path = dir.join("pacman.conf");
+    rot_sys::fsutil::atomic_write(&path, conf_without_rot(&conf).as_bytes(), 0o644)?;
+    Ok(path)
 }
 
 pub const KEYRING_DB: &str = "/var/lib/rot/keyring-sync";
@@ -411,7 +587,7 @@ pub fn snapshot_note() -> Option<&'static str> {
     )
 }
 
-const KEYRINGS: [&str; 3] = ["archlinux-keyring", "archlinuxarm-keyring", "rot-keyring"];
+const KEYRINGS: [&str; 3] = ["archlinux-keyring", "archlinuxarm-keyring", ROT_KEYRING];
 
 pub fn keyrings_in(installed: &BTreeSet<String>) -> Vec<String> {
     KEYRINGS
@@ -426,6 +602,16 @@ pub const SNAPPER_ROOT_CONFIG: &str = "/etc/snapper/configs/root";
 const SNAP_PAC: &str = "snap-pac";
 
 pub const PRINT_FORMAT: &str = "%n %v %r %s";
+
+struct Planned {
+    notes: Vec<String>,
+    steps: Vec<(String, Vec<String>)>,
+}
+
+pub struct Commands {
+    pub notes: Vec<String>,
+    pub argv: Vec<Vec<String>>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Transaction {
@@ -504,8 +690,10 @@ impl Transaction {
         a
     }
 
-    fn labeled(&self, no_confirm: bool, extra: &[&str]) -> Result<Vec<(String, Vec<String>)>> {
+    fn labeled(&self, no_confirm: bool, extra: &[&str]) -> Result<Planned> {
         let mut all: Vec<(String, Vec<String>)> = Vec::new();
+        let mut notes = Vec::new();
+        let mut config: Vec<String> = Vec::new();
         let words = |w: &[&str]| -> Vec<String> { w.iter().map(|s| s.to_string()).collect() };
         if matches!(self, Transaction::Upgrade { .. }) {
             let have = installed()?;
@@ -515,7 +703,20 @@ impl Transaction {
                     crate::snapshot::pre_update_argv(crate::snapshot::DEFAULT_CONFIG)?,
                 ));
             }
-            let keyrings = keyrings_in(&have);
+            let rot = RotRepo::system();
+            notes.extend(rot.update_note(&have));
+            if matches!(rot, RotRepo::Unreachable(_)) {
+                config = vec![
+                    "--config".into(),
+                    write_conf_without_rot()?.display().to_string(),
+                ];
+            }
+            let keyrings: Vec<String> = SyncDb::system()
+                .map(|db| db.keyrings(&have))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|k| rot == RotRepo::Reachable || k != ROT_KEYRING)
+                .collect();
             if !keyrings.is_empty() {
                 let local = format!("{SYSTEM_DB}/local");
                 let sync = format!("{KEYRING_DB}/sync");
@@ -528,7 +729,9 @@ impl Transaction {
                     "Link it to the installed packages".into(),
                     words(&["ln", "-sfn", "--", local.as_str(), local_link.as_str()]),
                 ));
-                let mut a = words(&["pacman", "--dbpath", KEYRING_DB, "-Sy", "--needed"]);
+                let mut a = vec!["pacman".to_string()];
+                a.extend(config.iter().cloned());
+                a.extend(words(&["--dbpath", KEYRING_DB, "-Sy", "--needed"]));
                 if no_confirm {
                     a.push("--noconfirm".into());
                 }
@@ -541,16 +744,20 @@ impl Transaction {
                 ));
             }
         }
-        all.push((String::new(), self.argv_with(no_confirm, extra)));
-        Ok(all)
+        let mut main = self.argv_with(no_confirm, extra);
+        if main.first().is_some_and(|p| p == "pacman") {
+            main.splice(1..1, config);
+        }
+        all.push((String::new(), main));
+        Ok(Planned { notes, steps: all })
     }
 
-    pub fn commands(&self, no_confirm: bool, extra: &[&str]) -> Result<Vec<Vec<String>>> {
-        Ok(self
-            .labeled(no_confirm, extra)?
-            .into_iter()
-            .map(|(_, a)| a)
-            .collect())
+    pub fn commands(&self, no_confirm: bool, extra: &[&str]) -> Result<Commands> {
+        let planned = self.labeled(no_confirm, extra)?;
+        Ok(Commands {
+            notes: planned.notes,
+            argv: planned.steps.into_iter().map(|(_, a)| a).collect(),
+        })
     }
 
     pub fn preview_argv(&self) -> Result<Vec<String>> {
@@ -578,7 +785,16 @@ impl Transaction {
     pub fn preview(&self) -> Result<String> {
         let mut argv = self.preview_argv()?;
         let scratch = match self {
-            Transaction::Upgrade { .. } => Some(ScratchDb::synced(None)?),
+            Transaction::Upgrade { .. } => Some(ScratchDb::synced(
+                match RotRepo::system() {
+                    RotRepo::Unreachable(_) => Some(conf_without_rot(
+                        &rot_sys::fsutil::read_capped(std::path::Path::new(CONFIG), 1 << 20)
+                            .with_context(|| format!("reading {CONFIG}"))?,
+                    )),
+                    _ => None,
+                }
+                .as_deref(),
+            )?),
             _ => None,
         };
         if let Some(db) = &scratch {
@@ -606,6 +822,7 @@ impl Transaction {
         }
         Ok(self
             .labeled(false, &[])?
+            .steps
             .into_iter()
             .map(|(label, argv)| match argv.first().map(String::as_str) {
                 Some("pacman") if label.is_empty() => Step::pacman(what, argv),
@@ -623,7 +840,11 @@ impl Transaction {
                 eprintln!("{n}");
             }
         }
-        for argv in self.commands(no_confirm, &[])? {
+        let commands = self.commands(no_confirm, &[])?;
+        for n in &commands.notes {
+            eprintln!("{n}");
+        }
+        for argv in commands.argv {
             eprintln!(
                 "Running: {}",
                 crate::step::Step::new("", argv.clone())
