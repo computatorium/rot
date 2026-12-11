@@ -4,7 +4,9 @@ use std::ops::Range;
 use ropey::Rope;
 
 use super::buffer::Buffer;
-use crate::edit::{Change, EditKind, History, Replace};
+use super::ops::Edit;
+use super::sel::Snapshot;
+use crate::edit::{Change, History, Replay};
 use crate::theme::SynRole;
 
 pub trait Highlighter {
@@ -102,7 +104,7 @@ impl Core {
 
 pub(crate) struct Doc {
     pub(crate) core: Core,
-    pub(crate) history: History,
+    pub(crate) history: History<Snapshot>,
 }
 
 impl Doc {
@@ -118,29 +120,29 @@ impl Doc {
         }
     }
 
-    pub(crate) fn apply(
-        &mut self,
-        r: Range<usize>,
-        s: &str,
-        kind: EditKind,
-        sel_before: (usize, usize),
-        sel_after: (usize, usize),
-    ) {
-        let start = self.core.buf.floor(r.start);
-        let end = self.core.buf.floor(r.end).max(start);
-        if start == end && s.is_empty() {
-            return;
+    pub(crate) fn apply(&mut self, edits: &[Edit]) -> Vec<Change> {
+        let mut out = Vec::with_capacity(edits.len());
+        for Edit {
+            range: r, text: s, ..
+        } in edits.iter().rev()
+        {
+            let start = self.core.buf.floor(r.start);
+            let end = self.core.buf.floor(r.end).max(start);
+            if start == end && s.is_empty() {
+                continue;
+            }
+            let removed = self.core.buf.slice(start..end);
+            if removed == *s {
+                continue;
+            }
+            self.core.replace(start..end, s);
+            out.push(Change {
+                at: start,
+                removed,
+                inserted: s.clone(),
+            });
         }
-        let removed = self.core.buf.slice(start..end);
-        self.core.replace(start..end, s);
-        self.history.record(Change {
-            at: start,
-            removed,
-            inserted: s.to_string(),
-            sel_before,
-            sel_after,
-            kind,
-        });
+        out
     }
 
     pub(crate) fn reset(&mut self, text: &str) {
@@ -149,31 +151,11 @@ impl Doc {
         self.history.clear();
     }
 
-    pub(crate) fn replay(&mut self, undo: bool, sel: (usize, usize)) -> Option<(usize, usize)> {
-        let mut out = sel;
-        let mut rp = Replayer {
-            core: &mut self.core,
-            sel: &mut out,
-        };
-        let done = if undo {
-            self.history.undo_on(&mut rp)
-        } else {
-            self.history.redo_on(&mut rp)
-        };
-        done.then_some(out)
-    }
-}
-
-struct Replayer<'a> {
-    core: &'a mut Core,
-    sel: &'a mut (usize, usize),
-}
-
-impl Replace for Replayer<'_> {
-    fn replace(&mut self, r: Range<usize>, s: &str) {
-        self.core.replace(r, s);
-    }
-    fn set_selection(&mut self, caret: usize, anchor: usize) {
-        *self.sel = (caret, anchor);
+    pub(crate) fn replay(&mut self, dir: Replay) -> Option<Snapshot> {
+        let core = &mut self.core;
+        self.history.replay(dir, |c| match dir {
+            Replay::Undo => core.replace(c.undo_range(), &c.removed),
+            Replay::Redo => core.replace(c.redo_range(), &c.inserted),
+        })
     }
 }

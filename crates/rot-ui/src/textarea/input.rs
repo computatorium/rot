@@ -1,9 +1,10 @@
 use rot_text::{Motion, TextSystem};
 
+use super::sel::Sel;
 use super::{Drag, Reveal, TextArea};
 use crate::scrollbar::{self, Part};
 use crate::widget::{
-    BUTTON_LEFT, BUTTON_MIDDLE, Cx, EditCmd, Event, ImeState, Input, Key, KeyPress, Request,
+    BUTTON_LEFT, BUTTON_MIDDLE, Cx, EditCmd, Event, ImeState, Input, Key, KeyPress, Mods, Request,
 };
 
 const ROWS_PER_DETENT: f32 = 3.0;
@@ -34,19 +35,20 @@ impl TextArea {
         if changed {
             cx.emit(Event::Changed(cx.id));
         }
-        if self.caret != self.reported || changed {
-            self.reported = self.caret;
+        let caret = self.caret();
+        if caret != self.reported || changed {
+            self.reported = caret;
             cx.emit(Event::SelectionChanged(cx.id, self.line_col().0));
         }
         let sel = self.selection();
         if sel.is_empty() {
-            self.primary = None;
-        } else if self.drag != Drag::Text
-            && self.primary.as_ref() != Some(&sel)
+            self.x_primary = None;
+        } else if self.drag == Drag::None
+            && self.x_primary.as_ref() != Some(&sel)
             && sel.len() <= PRIMARY_LIMIT
         {
             cx.request(Request::SetPrimary(self.selected_text().into()));
-            self.primary = Some(sel);
+            self.x_primary = Some(sel);
         }
     }
 
@@ -111,6 +113,9 @@ impl TextArea {
                 true
             }
             Input::Paste(t) => self.insert_text(t),
+            Input::PasteData { mime, data } if crate::TEXT_MIMES.contains(&mime.as_str()) => {
+                self.insert_text(&String::from_utf8_lossy(data))
+            }
             Input::Commit(t) => {
                 self.set_preedit(None);
                 self.insert_text(t)
@@ -163,7 +168,7 @@ impl TextArea {
         match c {
             EditCmd::Copy => {
                 if self.has_selection() {
-                    cx.request(Request::SetClipboard(self.selected_text().into()));
+                    cx.request(Request::SetClipboard(self.copy_text().into()));
                 }
             }
             EditCmd::Cut => {
@@ -176,9 +181,8 @@ impl TextArea {
                 primary: false,
             }),
             EditCmd::SelectAll => {
-                self.anchor = 0;
-                self.caret = self.len();
-                self.goal_x = None;
+                let n = self.len();
+                self.sels.set_one(Sel::new(0, n));
                 self.seal();
             }
             EditCmd::Undo => {
@@ -199,24 +203,27 @@ impl TextArea {
         let ext = m.shift;
         let ts = &mut *cx.text;
         match k.key {
+            Key::Escape if m == Mods::default() && self.sels.len() > 1 => {
+                self.collapse_selections();
+            }
             Key::Left | Key::Right => {
                 let back = k.key == Key::Left;
-                if !ext && !m.ctrl && self.has_selection() {
-                    let r = self.selection();
-                    self.move_to(if back { r.start } else { r.end }, false);
-                } else {
-                    let to = {
-                        let d = self.doc.borrow();
-                        let b = &d.core.buf;
-                        match (back, m.ctrl) {
-                            (true, false) => b.prev_grapheme(self.caret),
-                            (false, false) => b.next_grapheme(self.caret),
-                            (true, true) => b.prev_word(self.caret),
-                            (false, true) => b.next_word(self.caret),
-                        }
+                let doc = std::rc::Rc::clone(&self.doc);
+                self.move_each(ts, ext, |_, _, s| {
+                    if !ext && !m.ctrl && !s.is_empty() {
+                        let r = s.range();
+                        return (if back { r.start } else { r.end }, None);
+                    }
+                    let d = doc.borrow();
+                    let b = &d.core.buf;
+                    let to = match (back, m.ctrl) {
+                        (true, false) => b.prev_grapheme(s.caret),
+                        (false, false) => b.next_grapheme(s.caret),
+                        (true, true) => b.prev_word(s.caret),
+                        (false, true) => b.next_word(s.caret),
                     };
-                    self.move_to(to, ext);
-                }
+                    (to, None)
+                });
             }
             Key::Up | Key::Down if m.ctrl => {
                 let lh = self.lh();
@@ -228,13 +235,9 @@ impl TextArea {
             Key::PageDown => self.vertical(ts, (self.view_rows() as isize - 1).max(1), ext),
             Key::Home if m.ctrl => self.move_to(0, ext),
             Key::End if m.ctrl => self.move_to(self.len(), ext),
-            Key::Home => {
-                let to = self.row_edge(ts, true);
-                self.move_to(to, ext);
-            }
-            Key::End => {
-                let to = self.row_edge(ts, false);
-                self.move_to(to, ext);
+            Key::Home | Key::End => {
+                let home = k.key == Key::Home;
+                self.move_each(ts, ext, |t, ts, s| (t.row_edge(ts, s.caret, home), None));
             }
             Key::Backspace => {
                 self.backspace(m.ctrl);
@@ -268,31 +271,62 @@ impl TextArea {
     }
 
     pub(crate) fn move_to(&mut self, b: usize, extend: bool) {
-        self.caret = self.doc.borrow().core.buf.floor(b);
-        if !extend {
-            self.anchor = self.caret;
+        let to = self.doc.borrow().core.buf.floor(b);
+        let p = self.sels.primary();
+        let anchor = if extend { p.anchor } else { to };
+        self.sels.set_one(Sel::new(anchor, to));
+        self.seal();
+        self.reveal = Some(Reveal::Caret);
+    }
+
+    fn move_each(
+        &mut self,
+        ts: &mut TextSystem,
+        extend: bool,
+        mut f: impl FnMut(&mut TextArea, &mut TextSystem, Sel) -> (usize, Option<f32>),
+    ) {
+        let n = self.sels.len();
+        let mut moved = Vec::with_capacity(n);
+        for i in 0..n {
+            let Some(s) = self.sels.iter().nth(i).copied() else {
+                break;
+            };
+            let (to, goal) = f(self, ts, s);
+            let to = self.doc.borrow().core.buf.floor(to);
+            let anchor = if extend { s.anchor } else { to };
+            moved.push(Sel {
+                anchor,
+                caret: to,
+                goal_x: goal,
+            });
         }
-        self.goal_x = None;
+        let main = self.sels.main_index();
+        self.sels.set_all(moved, main);
+        let doc = std::rc::Rc::clone(&self.doc);
+        let d = doc.borrow();
+        self.sels.normalise(|p| d.core.buf.floor(p));
+        drop(d);
         self.seal();
         self.reveal = Some(Reveal::Caret);
     }
 
     fn vertical(&mut self, ts: &mut TextSystem, delta: isize, extend: bool) {
-        let (to, goal) = self.vertical_target(ts, delta);
-        self.move_to(to, extend);
-        self.goal_x = Some(goal);
+        self.move_each(ts, extend, |t, ts, s| {
+            let (to, goal) = t.vertical_target(ts, s, delta);
+            (to, Some(goal))
+        });
     }
 
-    fn vertical_target(&mut self, ts: &mut TextSystem, delta: isize) -> (usize, f32) {
+    fn vertical_target(&mut self, ts: &mut TextSystem, s: Sel, delta: isize) -> (usize, f32) {
         let lh = self.lh();
-        let (mut line, rel) = self.line_rel(self.caret);
+        let (mut line, rel) = self.line_rel(s.caret);
         self.ensure(ts, line);
         let n = self.line_count();
         let Some(e) = self.cache.get(&line) else {
-            return (self.caret, 0.0);
+            return (s.caret, 0.0);
         };
         let c = e.layout.caret(e.tabs.to_disp(rel));
-        let goal = self.goal_x.unwrap_or(c.x);
+        let goal = s.goal_x.unwrap_or(c.x);
         let mut row = crate::geom::px(c.y / lh, 1.0) as isize + delta;
         loop {
             let rows = self.rows_of(ts, line) as isize;
@@ -318,7 +352,7 @@ impl TextArea {
             (d.core.buf.line_start(line), d.core.buf.line_end(line))
         };
         let Some(e) = self.cache.get(&line) else {
-            return (self.caret, goal);
+            return (s.caret, goal);
         };
         let disp = e.layout.hit(goal, row as f32 * lh + lh / 2.0);
         (ls + e.tabs.to_src(disp).min(le - ls), goal)
@@ -330,8 +364,8 @@ impl TextArea {
         (l, b.saturating_sub(d.core.buf.line_start(l)))
     }
 
-    fn row_edge(&mut self, ts: &mut TextSystem, home: bool) -> usize {
-        let (line, rel) = self.line_rel(self.caret);
+    fn row_edge(&mut self, ts: &mut TextSystem, caret: usize, home: bool) -> usize {
+        let (line, rel) = self.line_rel(caret);
         self.ensure(ts, line);
         let (ls, le, indent_end) = {
             let d = self.doc.borrow();
@@ -343,7 +377,7 @@ impl TextArea {
             )
         };
         let Some(e) = self.cache.get(&line) else {
-            return self.caret;
+            return caret;
         };
         let disp = e.tabs.to_disp(rel);
         let motion = if home {
@@ -359,7 +393,7 @@ impl TextArea {
         if edge > ls {
             return edge;
         }
-        if self.caret != indent_end.min(le) && indent_end < le {
+        if caret != indent_end.min(le) && indent_end < le {
             indent_end
         } else {
             ls
@@ -367,6 +401,25 @@ impl TextArea {
     }
 
     pub(crate) fn hit(&mut self, ts: &mut TextSystem, x: f32, y: f32) -> usize {
+        let (line, x, y) = self.locate(ts, x, y);
+        self.hit_line(ts, line, x, y)
+    }
+
+    fn hit_line(&mut self, ts: &mut TextSystem, line: usize, x: f32, y: f32) -> usize {
+        self.ensure(ts, line);
+        let lh = self.lh();
+        let (ls, le) = {
+            let d = self.doc.borrow();
+            (d.core.buf.line_start(line), d.core.buf.line_end(line))
+        };
+        let Some(e) = self.cache.get(&line) else {
+            return ls;
+        };
+        let disp = e.layout.hit(x, y.clamp(0.0, e.rows as f32 * lh - 1.0));
+        (ls + e.tabs.to_src(disp)).min(le)
+    }
+
+    fn locate(&mut self, ts: &mut TextSystem, x: f32, y: f32) -> (usize, f32, f32) {
         let lh = self.lh();
         let n = self.line_count();
         let y = y.clamp(self.g.view_top, self.g.view_top + self.g.view_h - 1.0);
@@ -380,19 +433,7 @@ impl TextArea {
             acc += h;
             line += 1;
         }
-        self.ensure(ts, line);
-        let (ls, le) = {
-            let d = self.doc.borrow();
-            (d.core.buf.line_start(line), d.core.buf.line_end(line))
-        };
-        let Some(e) = self.cache.get(&line) else {
-            return ls;
-        };
-        let disp = e.layout.hit(
-            x - self.g.text_x0 + self.scroll_x,
-            (rel_y - acc).clamp(0.0, e.rows as f32 * lh - 1.0),
-        );
-        (ls + e.tabs.to_src(disp)).min(le)
+        (line, x - self.g.text_x0 + self.scroll_x, rel_y - acc)
     }
 
     fn press(&mut self, cx: &mut Cx<'_>, x: f32, y: f32, count: u8) -> bool {
@@ -436,14 +477,26 @@ impl TextArea {
             return true;
         }
         cx.request_focus();
-        let i = self.hit(cx.text, x, y);
+        let (line, lx, ly) = self.locate(cx.text, x, y);
+        let i = self.hit_line(cx.text, line, lx, ly);
+        if cx.mods.alt && !cx.mods.ctrl && count == 1 {
+            if !self.sels.remove_at(i) {
+                self.sels.add(Sel::at(i));
+            }
+            let doc = std::rc::Rc::clone(&self.doc);
+            let d = doc.borrow();
+            self.sels.normalise(|p| d.core.buf.floor(p));
+            drop(d);
+            self.seal();
+            self.drag = Drag::Column { line, x: lx };
+            return true;
+        }
         match count {
             2 => {
                 let w = self.doc.borrow().core.buf.word_at(i);
                 match w {
                     Some(w) => {
-                        self.anchor = w.start;
-                        self.caret = w.end;
+                        self.sels.set_one(Sel::new(w.start, w.end));
                         self.seal();
                     }
                     None => self.move_to(i, false),
@@ -456,8 +509,7 @@ impl TextArea {
                     let l = b.line_of(i);
                     b.line_start(l)..b.line_next(l)
                 };
-                self.anchor = r.start;
-                self.caret = r.end;
+                self.sels.set_one(Sel::new(r.start, r.end));
                 self.seal();
             }
             _ => {
@@ -487,7 +539,42 @@ impl TextArea {
                 }
                 true
             }
+            Drag::Column { line, x: x0 } => {
+                self.autoscroll(cx, x, y);
+                let (to, x1, _) = self.locate(cx.text, x, y);
+                self.column(cx.text, line, x0, to, x1);
+                true
+            }
             Drag::Text => {
+                self.autoscroll(cx, x, y);
+                let i = self.hit(cx.text, x, y);
+                let p = self.sels.primary();
+                if i != p.caret {
+                    self.sels.set_primary(Sel::new(p.anchor, i));
+                }
+                true
+            }
+            Drag::None => false,
+        }
+    }
+
+    fn column(&mut self, ts: &mut TextSystem, from: usize, x0: f32, to: usize, x1: f32) {
+        let (lo, hi) = (from.min(to), from.max(to));
+        let mut all = Vec::with_capacity(hi - lo + 1);
+        for line in lo..=hi {
+            let a = self.hit_line(ts, line, x0, 0.0);
+            let c = self.hit_line(ts, line, x1, 0.0);
+            all.push(Sel::new(a, c));
+        }
+        let main = if to >= from { all.len() - 1 } else { 0 };
+        self.sels.set_all(all, main);
+        let doc = std::rc::Rc::clone(&self.doc);
+        let d = doc.borrow();
+        self.sels.normalise(|p| d.core.buf.floor(p));
+    }
+
+    fn autoscroll(&mut self, cx: &mut Cx<'_>, x: f32, y: f32) {
+        {
                 let lh = self.lh();
                 let (top, bottom) = (self.g.view_top, self.g.view_top + self.g.view_h);
                 if y < top {
@@ -503,14 +590,6 @@ impl TextArea {
                     }
                     self.clamp_scroll();
                 }
-                let i = self.hit(cx.text, x, y);
-                if i != self.caret {
-                    self.caret = i;
-                    self.goal_x = None;
-                }
-                true
-            }
-            Drag::None => false,
         }
     }
 
@@ -528,14 +607,15 @@ impl TextArea {
         }
         let d = self.doc.borrow();
         let b = &d.core.buf;
-        let line = b.line_of(self.caret);
+        let p = self.sels.primary();
+        let line = b.line_of(p.caret);
         let r = b.line_range(line);
         let text = b.slice(r.clone());
-        let rel = |p: usize| p.clamp(r.start, r.end) - r.start;
+        let rel = |q: usize| q.clamp(r.start, r.end) - r.start;
         Some(ImeState {
             text,
-            caret: rel(self.caret),
-            anchor: rel(self.anchor),
+            caret: rel(p.caret),
+            anchor: rel(p.anchor),
             caret_rect: self.caret_rect,
         })
     }

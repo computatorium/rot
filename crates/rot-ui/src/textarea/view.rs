@@ -71,11 +71,11 @@ impl Geom {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Shown {
     view: View,
     cursor: Cursor,
-    lines: (usize, usize),
+    lines: Vec<(usize, usize)>,
     content_h: u32,
     max_w: u32,
 }
@@ -96,8 +96,7 @@ struct View {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Cursor {
-    caret: usize,
-    anchor: usize,
+    sels: u64,
     preedit: Option<(usize, Option<(usize, usize)>)>,
 }
 
@@ -252,9 +251,13 @@ impl TextArea {
         let mut pre = None;
         if let Some((p, _)) = &self.preedit
             && !p.is_empty()
-            && core.buf.line_of(self.caret) == n
+            && core.buf.line_of(self.sels.primary().caret) == n
         {
-            let rel = core.buf.floor(self.caret).saturating_sub(ls).min(src.len());
+            let rel = core
+                .buf
+                .floor(self.sels.primary().caret)
+                .saturating_sub(ls)
+                .min(src.len());
             src.insert_str(rel, p);
             pre = Some((rel, p.len()));
         }
@@ -425,7 +428,7 @@ impl TextArea {
     pub(crate) fn apply_reveal(&mut self, ts: &mut TextSystem) {
         let Some(r) = self.reveal.take() else { return };
         let (byte, center) = match r {
-            Reveal::Caret => (self.caret, false),
+            Reveal::Caret => (self.sels.primary().caret, false),
             Reveal::At { byte, center } => (byte, center),
         };
         let (line, rel) = {
@@ -488,9 +491,16 @@ impl TextArea {
     pub(crate) fn shown(&self) -> Shown {
         let lines = {
             let d = self.doc.borrow();
-            let b = &d.core.buf;
-            let (c, a) = (b.line_of(self.caret), b.line_of(self.anchor));
-            (c.min(a), c.max(a))
+            self.sels.line_spans(|p| d.core.buf.line_of(p))
+        };
+        let sels = {
+            use std::hash::{Hash, Hasher};
+            let mut h = rot_base::FastHasher::default();
+            self.sels.main_index().hash(&mut h);
+            for s in self.sels.iter() {
+                (s.anchor, s.caret).hash(&mut h);
+            }
+            h.finish()
         };
         Shown {
             view: View {
@@ -506,8 +516,7 @@ impl TextArea {
                 zoom: self.zoom,
             },
             cursor: Cursor {
-                caret: self.caret,
-                anchor: self.anchor,
+                sels,
                 preedit: self.preedit.as_ref().map(|(t, c)| (t.len(), *c)),
             },
             lines,
@@ -546,7 +555,7 @@ impl TextArea {
         {
             cx.repaint_rect(self.g.logical(x0, x1, y0, self.g.px(cx.bounds.y1)));
         }
-        for (a, b) in [before.lines, after.lines] {
+        for &(a, b) in before.lines.iter().chain(after.lines.iter()) {
             if let Some((y0, y1)) = self.rows_px(cx.text, a, b) {
                 cx.repaint_rect(self.g.logical(x0, x1, y0, y1));
             }

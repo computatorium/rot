@@ -325,6 +325,34 @@ label = "Select line"
 menu = "Edit"
 
 [[command]]
+name = "add_next_match"
+chord = "Ctrl+Alt+D"
+scope = "global"
+label = "Add next match to the selection"
+menu = "Edit"
+
+[[command]]
+name = "select_all_matches"
+chord = "Ctrl+Shift+L"
+scope = "global"
+label = "Select all matches"
+menu = "Edit"
+
+[[command]]
+name = "add_caret_above"
+chord = "Ctrl+Alt+Up"
+scope = "global"
+label = "Add caret above"
+menu = "Edit"
+
+[[command]]
+name = "add_caret_below"
+chord = "Ctrl+Alt+Down"
+scope = "global"
+label = "Add caret below"
+menu = "Edit"
+
+[[command]]
 name = "insert_line_below"
 chord = "Ctrl+Enter"
 scope = "global"

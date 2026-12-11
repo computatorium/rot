@@ -1,8 +1,10 @@
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::buffer::Buffer;
 use super::complete::CompleteList;
-use super::doc::{EditRec, map_pos};
+use super::doc::EditRec;
+use super::sel::Sel;
 use super::{Reveal, TextArea};
 use crate::edit::EditKind;
 use crate::popup::PopupSpec;
@@ -22,6 +24,44 @@ fn is_quote(c: char) -> bool {
 
 fn normalize(s: &str) -> String {
     s.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+pub(crate) struct Edit {
+    pub(crate) range: Range<usize>,
+    pub(crate) text: String,
+    sel: Option<(usize, usize)>,
+}
+
+impl Edit {
+    pub(crate) fn mapped(range: Range<usize>, text: &str) -> Edit {
+        Edit {
+            range,
+            text: text.to_string(),
+            sel: None,
+        }
+    }
+
+    fn to(range: Range<usize>, text: String, anchor: usize, caret: usize) -> Edit {
+        Edit {
+            range,
+            text,
+            sel: Some((anchor, caret)),
+        }
+    }
+
+    fn caret(range: Range<usize>, text: String, caret: usize) -> Edit {
+        Edit::to(range, text, caret, caret)
+    }
+
+    fn keep(s: &Sel) -> Edit {
+        let r = s.range();
+        Edit::to(
+            r.start..r.start,
+            String::new(),
+            s.anchor - r.start,
+            s.caret - r.start,
+        )
+    }
 }
 
 impl TextArea {
@@ -45,15 +85,16 @@ impl TextArea {
         }
         self.seen = v;
         let b = &d.core.buf;
-        self.caret = b.floor(self.caret);
-        self.anchor = b.floor(self.anchor);
+        self.sels.normalise(|p| b.floor(p));
         self.top = self.top.min(b.line_count() - 1);
     }
 
     fn follow(&mut self, e: &EditRec) {
-        self.caret = e.map(self.caret);
-        self.anchor = e.map(self.anchor);
-        self.primary = None;
+        for s in self.sels.iter_mut() {
+            s.caret = e.map(s.caret);
+            s.anchor = e.map(s.anchor);
+        }
+        self.x_primary = None;
         let (l0, l1) = (e.first_line, e.first_line + e.removed_lines);
         let delta = e.inserted_lines as isize - e.removed_lines as isize;
         if e.removed != 0 || e.inserted != 0 {
@@ -75,25 +116,82 @@ impl TextArea {
         self.recheck_from = Some(self.recheck_from.map_or(l0, |f| f.min(l0)));
     }
 
-    pub(crate) fn change(
-        &mut self,
-        r: Range<usize>,
-        s: &str,
-        kind: EditKind,
-        after: Option<(usize, usize)>,
-    ) {
+    pub(crate) fn commit(&mut self, edits: Vec<Edit>, kind: EditKind) -> bool {
+        self.commit_to(edits, kind, None)
+    }
+
+    fn commit_to(&mut self, mut edits: Vec<Edit>, kind: EditKind, to: Option<Vec<Sel>>) -> bool {
         self.sync();
-        let before = (self.caret, self.anchor);
-        let at = |p: usize| map_pos(p, r.start, r.end - r.start, s.len());
-        let after = after.unwrap_or((at(before.0), at(before.1)));
-        self.doc.borrow_mut().apply(r, s, kind, before, after);
+        edits.sort_by_key(|e| e.range.start);
+        let mut end = 0;
+        for e in &mut edits {
+            if e.range.start < end {
+                e.range.start = end;
+                e.range.end = e.range.end.max(end);
+            }
+            end = e.range.end;
+        }
+        let before = self.sels.snapshot();
+        let changes = self.doc.borrow_mut().apply(&edits);
         self.sync();
-        let d = self.doc.borrow();
-        self.caret = d.core.buf.floor(after.0);
-        self.anchor = d.core.buf.floor(after.1);
-        drop(d);
-        self.goal_x = None;
+        let explicit = to.or_else(|| {
+            edits.iter().all(|e| e.sel.is_some()).then(|| {
+                let mut shift = 0isize;
+                let mut out = Vec::with_capacity(edits.len());
+                for e in &edits {
+                    let start = e.range.start.saturating_add_signed(shift);
+                    if let Some((a, c)) = e.sel {
+                        out.push(Sel::new(start + a, start + c));
+                    }
+                    shift += e.text.len() as isize - e.range.len() as isize;
+                }
+                out
+            })
+        });
+        if let Some(all) = explicit {
+            let main = self.sels.main_index();
+            self.sels.set_all(all, main);
+        }
+        let doc = Rc::clone(&self.doc);
+        {
+            let d = doc.borrow();
+            self.sels.normalise(|p| d.core.buf.floor(p));
+        }
+        for s in self.sels.iter_mut() {
+            s.goal_x = None;
+        }
+        let changed = !changes.is_empty();
+        let after = self.sels.snapshot();
+        let moved = after != before;
+        if changed {
+            doc.borrow_mut().history.record(changes, kind, before, after);
+        } else {
+            self.seal();
+        }
         self.reveal = Some(Reveal::Caret);
+        changed || moved
+    }
+
+    fn each(&mut self, kind: EditKind, mut f: impl FnMut(&Buffer, &Sel, bool) -> Edit) -> bool {
+        self.sync();
+        let main = self.sels.main_index();
+        let edits = {
+            let d = self.doc.borrow();
+            self.sels
+                .iter()
+                .enumerate()
+                .map(|(i, s)| f(&d.core.buf, s, i == main))
+                .collect()
+        };
+        self.commit(edits, kind)
+    }
+
+    fn kind_for(&self, empty: EditKind) -> EditKind {
+        if self.sels.iter().all(Sel::is_empty) {
+            empty
+        } else {
+            EditKind::Other
+        }
     }
 
     pub(crate) fn seal(&mut self) {
@@ -101,15 +199,7 @@ impl TextArea {
     }
 
     pub(crate) fn has_selection(&self) -> bool {
-        self.caret != self.anchor
-    }
-
-    fn char_before_caret(&self) -> Option<char> {
-        self.doc.borrow().core.buf.char_before(self.caret)
-    }
-
-    fn char_at_caret(&self) -> Option<char> {
-        self.doc.borrow().core.buf.char_at(self.caret)
+        self.sels.iter().any(|s| !s.is_empty())
     }
 
     pub(crate) fn indent_unit(&self) -> String {
@@ -126,57 +216,16 @@ impl TextArea {
         }
         let s = normalize(s);
         let mut chars = s.chars();
-        if let (Some(c), None) = (chars.next(), chars.next())
-            && self.opts.auto_close
-            && let Some(done) = self.complete_pair(c)
-        {
-            return done;
-        }
-        let r = self.selection();
-        let kind = if r.is_empty() {
-            EditKind::Typing
-        } else {
-            EditKind::Other
+        let single = match (chars.next(), chars.next()) {
+            (Some(c), None) if self.opts.auto_close => Some(c),
+            _ => None,
         };
-        let end = r.start + s.len();
-        self.change(r, &s, kind, Some((end, end)));
-        true
-    }
-
-    fn complete_pair(&mut self, c: char) -> Option<bool> {
-        let r = self.selection();
-        let closes = PAIRS.iter().any(|(_, close)| *close == c);
-        if r.is_empty() && closes && self.char_at_caret() == Some(c) {
-            self.caret += c.len_utf8();
-            self.anchor = self.caret;
-            self.seal();
-            return Some(false);
-        }
-        let (_, close) = *PAIRS.iter().find(|(open, _)| *open == c)?;
-        if !r.is_empty() {
-            let inner = self.selected_text();
-            let wrapped = format!("{c}{inner}{close}");
-            let (a, b) = (r.start + c.len_utf8(), r.start + c.len_utf8() + inner.len());
-            self.change(r, &wrapped, EditKind::Other, Some((b, a)));
-            return Some(true);
-        }
-        let next_ok = self
-            .char_at_caret()
-            .is_none_or(|n| n.is_whitespace() || ")]};,>".contains(n));
-        let prev = self.char_before_caret();
-        let quote_ok =
-            !is_quote(c) || prev.is_none_or(|p| !(p.is_alphanumeric() || p == '\\' || p == c));
-        if !(next_ok && quote_ok) {
-            return None;
-        }
-        let at = self.caret + c.len_utf8();
-        self.change(
-            self.caret..self.caret,
-            &format!("{c}{close}"),
-            EditKind::Typing,
-            Some((at, at)),
-        );
-        Some(true)
+        let kind = self.kind_for(EditKind::Typing);
+        self.each(kind, |b, sel, _| {
+            single
+                .and_then(|c| pair_edit(b, sel, c))
+                .unwrap_or_else(|| Edit::caret(sel.range(), s.clone(), s.len()))
+        })
     }
 
     pub(crate) fn insert_text(&mut self, s: &str) -> bool {
@@ -184,151 +233,156 @@ impl TextArea {
             return false;
         }
         let s = normalize(s);
-        let r = self.selection();
-        let end = r.start + s.len();
-        self.change(r, &s, EditKind::Other, Some((end, end)));
-        true
+        let n = self.sels.len();
+        let body = s.strip_suffix('\n').unwrap_or(&s);
+        let parts: Option<Vec<&str>> = (n > 1)
+            .then(|| body.split('\n').collect::<Vec<_>>())
+            .filter(|p| p.len() == n);
+        let mut i = 0;
+        self.each(EditKind::Other, |_, sel, _| {
+            let t = parts
+                .as_ref()
+                .and_then(|p| p.get(i))
+                .copied()
+                .unwrap_or(&s);
+            i += 1;
+            Edit::caret(sel.range(), t.to_string(), t.len())
+        })
     }
 
     pub(crate) fn newline(&mut self) -> bool {
         if self.opts.read_only {
             return false;
         }
-        let r = self.selection();
-        let mut ins = String::from("\n");
-        let mut caret = r.start + 1;
-        if self.opts.auto_indent {
-            let (indent, opener) = {
-                let d = self.doc.borrow();
-                let b = &d.core.buf;
+        let auto = self.opts.auto_indent;
+        let unit = self.indent_unit();
+        self.each(EditKind::Other, |b, sel, _| {
+            let r = sel.range();
+            let mut ins = String::from("\n");
+            if auto {
                 let line = b.line_of(r.start);
                 let ind = b.indent_range(line);
-                let upto = ind.end.min(r.start);
+                let indent = b.slice(ind.start..ind.end.min(r.start));
+                ins.push_str(&indent);
                 let opener = b.char_before(r.start).filter(|c| "{[(".contains(*c));
-                (b.slice(ind.start..upto), opener)
-            };
-            ins.push_str(&indent);
-            caret += indent.len();
-            if let Some(o) = opener {
-                let unit = self.indent_unit();
-                ins.push_str(&unit);
-                caret += unit.len();
-                let closer = PAIRS.iter().find(|(a, _)| *a == o).map(|(_, c)| *c);
-                if closer.is_some() && self.char_at_caret_after(&r) == closer {
-                    ins.push('\n');
-                    ins.push_str(&indent);
+                if let Some(o) = opener {
+                    ins.push_str(&unit);
+                    let caret = ins.len();
+                    let closer = PAIRS.iter().find(|(a, _)| *a == o).map(|(_, c)| *c);
+                    if closer.is_some() && b.char_at(r.end) == closer {
+                        ins.push('\n');
+                        ins.push_str(&indent);
+                    }
+                    return Edit::caret(r, ins, caret);
                 }
             }
-        }
-        self.change(r, &ins, EditKind::Other, Some((caret, caret)));
-        true
-    }
-
-    fn char_at_caret_after(&self, r: &Range<usize>) -> Option<char> {
-        self.doc.borrow().core.buf.char_at(r.end)
+            let caret = ins.len();
+            Edit::caret(r, ins, caret)
+        })
     }
 
     pub(crate) fn backspace(&mut self, word: bool) -> bool {
         if self.opts.read_only {
             return false;
         }
-        let r = self.selection();
-        if !r.is_empty() {
-            self.change(r.clone(), "", EditKind::Other, Some((r.start, r.start)));
-            return true;
-        }
-        let c = self.caret;
-        if c == 0 {
-            return false;
-        }
-        if self.opts.auto_close
-            && let (Some(a), Some(b)) = (self.char_before_caret(), self.char_at_caret())
-            && PAIRS.contains(&(a, b))
-        {
-            let r = c - a.len_utf8()..c + b.len_utf8();
-            self.change(r.clone(), "", EditKind::Erase, Some((r.start, r.start)));
-            return true;
-        }
-        let start = {
-            let d = self.doc.borrow();
-            let b = &d.core.buf;
+        let (pairs, spaces, tw) = (
+            self.opts.auto_close,
+            self.opts.insert_spaces,
+            usize::from(self.opts.tab_width),
+        );
+        let kind = self.kind_for(EditKind::Erase);
+        self.each(kind, |b, sel, _| {
+            let r = sel.range();
+            if !r.is_empty() {
+                return Edit::caret(r, String::new(), 0);
+            }
+            let c = sel.caret;
+            if c == 0 {
+                return Edit::keep(sel);
+            }
+            if pairs
+                && let (Some(a), Some(z)) = (b.char_before(c), b.char_at(c))
+                && PAIRS.contains(&(a, z))
+            {
+                return Edit::caret(c - a.len_utf8()..c + z.len_utf8(), String::new(), 0);
+            }
             let line = b.line_of(c);
             let ls = b.line_start(line);
             let lead = b.indent_range(line);
-            let soft = self.opts.insert_spaces
+            let soft = spaces
                 && !word
                 && c > ls
                 && c <= lead.end
                 && b.slice(ls..c).chars().all(|x| x == ' ');
-            if soft {
-                let tw = usize::from(self.opts.tab_width);
+            let start = if soft {
                 let cols = c - ls;
-                let back = if cols.is_multiple_of(tw) {
-                    tw
-                } else {
-                    cols % tw
-                };
-                c - back
+                c - if cols.is_multiple_of(tw) { tw } else { cols % tw }
             } else if word {
                 b.prev_word(c)
             } else {
                 b.prev_grapheme(c)
-            }
-        };
-        self.change(start..c, "", EditKind::Erase, Some((start, start)));
-        true
+            };
+            Edit::caret(start..c, String::new(), 0)
+        })
     }
 
     pub(crate) fn delete(&mut self, word: bool) -> bool {
         if self.opts.read_only {
             return false;
         }
-        let r = self.selection();
-        if !r.is_empty() {
-            self.change(r.clone(), "", EditKind::Other, Some((r.start, r.start)));
-            return true;
-        }
-        let c = self.caret;
-        let end = {
-            let d = self.doc.borrow();
-            if word {
-                d.core.buf.next_word(c)
-            } else {
-                d.core.buf.next_grapheme(c)
+        let kind = self.kind_for(EditKind::Erase);
+        self.each(kind, |b, sel, _| {
+            let r = sel.range();
+            if !r.is_empty() {
+                return Edit::caret(r, String::new(), 0);
             }
-        };
-        if end <= c {
-            return false;
-        }
-        self.change(c..end, "", EditKind::Erase, Some((c, c)));
-        true
+            let c = sel.caret;
+            let end = if word {
+                b.next_word(c)
+            } else {
+                b.next_grapheme(c)
+            };
+            if end <= c {
+                return Edit::keep(sel);
+            }
+            Edit::caret(c..end, String::new(), 0)
+        })
     }
 
     pub(crate) fn delete_around(&mut self, before: usize, after: usize) -> bool {
         if self.opts.read_only {
             return false;
         }
-        let (a, b) = {
-            let d = self.doc.borrow();
-            (
-                d.core.buf.floor(self.caret.saturating_sub(before)),
-                d.core.buf.floor(self.caret + after),
-            )
-        };
-        if a == b {
-            return false;
-        }
-        self.change(a..b, "", EditKind::Other, Some((a, a)));
-        true
+        self.each(EditKind::Other, |b, sel, main| {
+            if !main {
+                return Edit::keep(sel);
+            }
+            let a = b.floor(sel.caret.saturating_sub(before));
+            let z = b.floor(sel.caret + after);
+            Edit::caret(a..z, String::new(), 0)
+        })
     }
 
-    pub(crate) fn cut(&mut self) -> Option<String> {
+    pub fn copy_text(&self) -> String {
+        let d = self.doc.borrow();
+        let mut out = String::new();
+        for s in self.sels.iter().filter(|s| !s.is_empty()) {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&d.core.buf.slice(s.range()));
+        }
+        out
+    }
+
+    pub fn cut(&mut self) -> Option<String> {
         if self.opts.read_only || !self.has_selection() {
             return None;
         }
-        let t = self.selected_text();
-        let r = self.selection();
-        self.change(r.clone(), "", EditKind::Other, Some((r.start, r.start)));
+        let t = self.copy_text();
+        self.each(EditKind::Other, |_, sel, _| {
+            Edit::caret(sel.range(), String::new(), 0)
+        });
         Some(t)
     }
 
@@ -336,11 +390,13 @@ impl TextArea {
         if self.opts.read_only {
             return false;
         }
-        let r = self.selection();
         let multi = {
             let d = self.doc.borrow();
             let b = &d.core.buf;
-            b.line_of(r.start) != b.line_of(r.end)
+            self.sels.iter().any(|s| {
+                let r = s.range();
+                b.line_of(r.start) != b.line_of(r.end)
+            })
         };
         if shift || multi {
             return self.shift_lines(shift);
@@ -348,27 +404,19 @@ impl TextArea {
         if !self.opts.insert_spaces {
             return self.type_text("\t");
         }
-        let col = {
-            let d = self.doc.borrow();
-            let b = &d.core.buf;
+        let tw = usize::from(self.opts.tab_width);
+        let kind = self.kind_for(EditKind::Typing);
+        self.each(kind, |b, sel, _| {
+            let r = sel.range();
             let ls = b.line_start(b.line_of(r.start));
-            let tw = usize::from(self.opts.tab_width);
             let mut col = 0;
             for ch in b.slice(ls..r.start).chars() {
                 col += if ch == '\t' { tw - col % tw } else { 1 };
             }
-            col
-        };
-        let tw = usize::from(self.opts.tab_width);
-        let pad = " ".repeat(tw - col % tw);
-        let end = r.start + pad.len();
-        let kind = if r.is_empty() {
-            EditKind::Typing
-        } else {
-            EditKind::Other
-        };
-        self.change(r, &pad, kind, Some((end, end)));
-        true
+            let pad = " ".repeat(tw - col % tw);
+            let n = pad.len();
+            Edit::caret(r, pad, n)
+        })
     }
 
     pub fn indent(&mut self) -> bool {
@@ -380,49 +428,195 @@ impl TextArea {
     }
 
     fn shift_lines(&mut self, outdent: bool) -> bool {
-        let (first, last) = {
-            let d = self.doc.borrow();
-            let b = &d.core.buf;
-            let cover = b.lines_covering(self.selection());
-            (
-                b.line_of(cover.start),
-                b.line_of(cover.end.saturating_sub(1).max(cover.start)),
-            )
-        };
-        let unit = self.indent_unit();
-        let tw = usize::from(self.opts.tab_width);
-        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-        {
-            let d = self.doc.borrow();
-            let b = &d.core.buf;
-            for line in first..=last {
-                let ls = b.line_start(line);
-                if outdent {
-                    let ind = b.indent_range(line);
-                    let text = b.slice(ind.clone());
-                    let cut = if text.starts_with('\t') {
-                        1
-                    } else {
-                        text.chars().take(tw).take_while(|c| *c == ' ').count()
-                    };
-                    if cut > 0 {
-                        edits.push((ls..ls + cut, String::new()));
-                    }
-                } else if b.line_end(line) > ls || first == last {
-                    edits.push((ls..ls, unit.clone()));
-                }
-            }
-        }
-        if edits.is_empty() {
+        if self.opts.read_only {
             return false;
         }
-        self.group(|a| {
-            for (r, s) in edits.into_iter().rev() {
-                a.change(r, &s, EditKind::Other, None);
+        let unit = self.indent_unit();
+        let tw = usize::from(self.opts.tab_width);
+        let edits = {
+            let d = self.doc.borrow();
+            let b = &d.core.buf;
+            let mut lines: Vec<(usize, usize)> = self
+                .sels
+                .iter()
+                .map(|s| {
+                    let cover = b.lines_covering(s.range());
+                    (
+                        b.line_of(cover.start),
+                        b.line_of(cover.end.saturating_sub(1).max(cover.start)),
+                    )
+                })
+                .collect();
+            lines.dedup();
+            let mut edits = Vec::new();
+            let mut done = None;
+            for (first, last) in lines {
+                for line in first..=last {
+                    if done.is_some_and(|d| line <= d) {
+                        continue;
+                    }
+                    done = Some(line);
+                    let ls = b.line_start(line);
+                    if outdent {
+                        let text = b.slice(b.indent_range(line));
+                        let cut = if text.starts_with('\t') {
+                            1
+                        } else {
+                            text.chars().take(tw).take_while(|c| *c == ' ').count()
+                        };
+                        if cut > 0 {
+                            edits.push(Edit::mapped(ls..ls + cut, ""));
+                        }
+                    } else if b.line_end(line) > ls || first == last {
+                        edits.push(Edit::mapped(ls..ls, &unit));
+                    }
+                }
             }
-        });
+            edits
+        };
+        !edits.is_empty() && self.commit(edits, EditKind::Other)
+    }
+
+    pub fn selections(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        self.sels.iter().map(Sel::range)
+    }
+
+    pub fn collapse_selections(&mut self) -> bool {
+        let done = self.sels.collapse();
+        if done {
+            self.seal();
+            self.reveal = Some(Reveal::Caret);
+        }
+        done
+    }
+
+    pub fn add_caret_vertical(&mut self, down: bool) -> bool {
+        self.sync();
+        let p = self.sels.primary();
+        let to = {
+            let d = self.doc.borrow();
+            let b = &d.core.buf;
+            let (line, col) = b.line_col(p.caret);
+            let target = if down {
+                line + 1
+            } else {
+                match line.checked_sub(1) {
+                    Some(l) => l,
+                    None => return false,
+                }
+            };
+            if target >= b.line_count() {
+                return false;
+            }
+            b.byte_at(target, col)
+        };
+        self.sels.add(Sel::at(to));
+        let doc = Rc::clone(&self.doc);
+        let d = doc.borrow();
+        self.sels.normalise(|q| d.core.buf.floor(q));
+        drop(d);
+        self.seal();
+        self.reveal = Some(Reveal::Caret);
         true
     }
+
+    fn needle(&mut self) -> Option<String> {
+        self.sync();
+        let p = self.sels.primary();
+        if !p.is_empty() {
+            return Some(self.doc.borrow().core.buf.slice(p.range()));
+        }
+        let w = self.doc.borrow().core.buf.word_at(p.caret)?;
+        self.sels.set_primary(Sel::new(w.start, w.end));
+        None
+    }
+
+    pub fn add_next_match(&mut self) -> bool {
+        let Some(needle) = self.needle() else {
+            self.seal();
+            self.reveal = Some(Reveal::Caret);
+            return true;
+        };
+        if needle.is_empty() {
+            return false;
+        }
+        let hay = self.text();
+        let after = self.sels.iter().map(|s| s.range().end).max().unwrap_or(0);
+        let taken = |at: usize| self.sels.iter().any(|s| s.range().start == at);
+        let found = hay
+            .get(after..)
+            .into_iter()
+            .flat_map(|t| t.match_indices(needle.as_str()).map(move |(i, _)| after + i))
+            .chain(hay.match_indices(needle.as_str()).map(|(i, _)| i))
+            .find(|&at| !taken(at));
+        let Some(at) = found else {
+            return false;
+        };
+        self.sels.add(Sel::new(at, at + needle.len()));
+        let doc = Rc::clone(&self.doc);
+        let d = doc.borrow();
+        self.sels.normalise(|p| d.core.buf.floor(p));
+        drop(d);
+        self.seal();
+        self.reveal = Some(Reveal::Caret);
+        true
+    }
+
+    pub fn select_all_matches(&mut self) -> bool {
+        let needle = match self.needle() {
+            Some(n) => n,
+            None => self.selected_text(),
+        };
+        if needle.is_empty() {
+            return false;
+        }
+        let hay = self.text();
+        let main = self.sels.primary().range().start;
+        let all: Vec<Sel> = hay
+            .match_indices(needle.as_str())
+            .map(|(i, _)| Sel::new(i, i + needle.len()))
+            .collect();
+        let at = all.iter().position(|s| s.anchor == main).unwrap_or(0);
+        self.sels.set_all(all, at);
+        let doc = Rc::clone(&self.doc);
+        let d = doc.borrow();
+        self.sels.normalise(|p| d.core.buf.floor(p));
+        drop(d);
+        self.seal();
+        self.reveal = Some(Reveal::Caret);
+        true
+    }
+}
+
+fn pair_edit(b: &Buffer, sel: &Sel, c: char) -> Option<Edit> {
+    let r = sel.range();
+    let closes = PAIRS.iter().any(|(_, close)| *close == c);
+    if r.is_empty() && closes && b.char_at(sel.caret) == Some(c) {
+        return Some(Edit::caret(
+            sel.caret..sel.caret,
+            String::new(),
+            c.len_utf8(),
+        ));
+    }
+    let (_, close) = *PAIRS.iter().find(|(open, _)| *open == c)?;
+    if !r.is_empty() {
+        let inner = b.slice(r.clone());
+        let (a, z) = (c.len_utf8(), c.len_utf8() + inner.len());
+        return Some(Edit::to(r, format!("{c}{inner}{close}"), a, z));
+    }
+    let next_ok = b
+        .char_at(sel.caret)
+        .is_none_or(|n| n.is_whitespace() || ")]};,>".contains(n));
+    let prev = b.char_before(sel.caret);
+    let quote_ok =
+        !is_quote(c) || prev.is_none_or(|p| !(p.is_alphanumeric() || p == '\\' || p == c));
+    (next_ok && quote_ok).then(|| {
+        Edit::caret(
+            sel.caret..sel.caret,
+            format!("{c}{close}"),
+            c.len_utf8(),
+        )
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -489,7 +683,16 @@ fn leading_ws(s: &str) -> &str {
 }
 
 impl TextArea {
-    fn line_span(&self) -> (usize, usize) {
+    fn replace_one(&mut self, r: Range<usize>, s: &str, caret: usize, anchor: usize) -> bool {
+        self.commit_to(
+            vec![Edit::mapped(r, s)],
+            EditKind::Other,
+            Some(vec![Sel::new(anchor, caret)]),
+        )
+    }
+
+    fn line_span(&mut self) -> (usize, usize) {
+        self.sels.collapse();
         let d = self.doc.borrow();
         let b = &d.core.buf;
         let cover = b.lines_covering(self.selection());
@@ -547,9 +750,12 @@ impl TextArea {
                 None => p,
             }
         };
-        let after = (map(self.caret), map(self.anchor));
-        self.change(r, &out, EditKind::Other, Some(after));
-        true
+        let to = self
+            .sels
+            .iter()
+            .map(|s| Sel::new(map(s.anchor), map(s.caret)))
+            .collect();
+        self.commit_to(vec![Edit::mapped(r, &out)], EditKind::Other, Some(to))
     }
 
     pub fn duplicate_lines(&mut self) -> bool {
@@ -563,9 +769,8 @@ impl TextArea {
         } else {
             (format!("\n{text}"), text.len() + 1)
         };
-        let after = (self.caret + shift, self.anchor + shift);
-        self.change(r.end..r.end, &ins, EditKind::Other, Some(after));
-        true
+        let p = self.sels.primary();
+        self.replace_one(r.end..r.end, &ins, p.caret + shift, p.anchor + shift)
     }
 
     pub fn move_lines(&mut self, down: bool) -> bool {
@@ -597,9 +802,8 @@ impl TextArea {
         }
         let k = other.len() + 1;
         let shift = |p: usize| if down { p + k } else { p.saturating_sub(k) };
-        let after = (shift(self.caret), shift(self.anchor));
-        self.change(r, &out, EditKind::Other, Some(after));
-        true
+        let p = self.sels.primary();
+        self.replace_one(r, &out, shift(p.caret), shift(p.anchor))
     }
 
     pub fn delete_lines(&mut self) -> bool {
@@ -615,14 +819,14 @@ impl TextArea {
             r.start -= 1;
         }
         let at = r.start;
-        self.change(r, "", EditKind::Other, Some((at, at)));
-        true
+        self.replace_one(r, "", at, at)
     }
 
     pub fn insert_line(&mut self, above: bool) -> bool {
         if self.opts.read_only {
             return false;
         }
+        self.sels.collapse();
         let (at, indent) = {
             let d = self.doc.borrow();
             let b = &d.core.buf;
@@ -645,8 +849,7 @@ impl TextArea {
         } else {
             (format!("\n{indent}"), at + 1 + indent.len())
         };
-        self.change(at..at, &ins, EditKind::Other, Some((caret, caret)));
-        true
+        self.replace_one(at..at, &ins, caret, caret)
     }
 
     pub fn join_lines(&mut self) -> bool {
@@ -686,8 +889,7 @@ impl TextArea {
                 out,
             )
         };
-        self.change(r, &joined, EditKind::Other, Some((caret, caret)));
-        true
+        self.replace_one(r, &joined, caret, caret)
     }
 
     pub fn toggle_comment(&mut self, token: &str) -> bool {
@@ -727,6 +929,7 @@ impl TextArea {
         if self.opts.read_only || open.is_empty() || close.is_empty() {
             return false;
         }
+        self.sels.collapse();
         let r = if self.has_selection() {
             self.selection()
         } else {
@@ -751,40 +954,33 @@ impl TextArea {
             text.replacen(t, &format!("{open} {t} {close}"), 1)
         };
         let end = r.start + out.len();
-        self.change(r.clone(), &out, EditKind::Other, Some((end, r.start)));
-        true
+        self.replace_one(r.clone(), &out, end, r.start)
     }
 
     pub fn change_case(&mut self, case: Case) -> bool {
         if self.opts.read_only {
             return false;
         }
-        let sel = self.selection();
-        let r = if sel.is_empty() {
-            let word = self.doc.borrow().core.buf.word_at(self.caret);
-            match word {
-                Some(w) => w,
-                None => return false,
+        self.each(EditKind::Other, |b, sel, _| {
+            let r = if sel.is_empty() {
+                match b.word_at(sel.caret) {
+                    Some(w) => w,
+                    None => return Edit::keep(sel),
+                }
+            } else {
+                sel.range()
+            };
+            let new = convert_case(&b.slice(r.clone()), case);
+            let n = new.len();
+            if sel.is_empty() {
+                let c = (sel.caret - r.start).min(n);
+                Edit::caret(r, new, c)
+            } else if sel.caret >= sel.anchor {
+                Edit::to(r, new, 0, n)
+            } else {
+                Edit::to(r, new, n, 0)
             }
-        } else {
-            sel.clone()
-        };
-        let old = self.doc.borrow().core.buf.slice(r.clone());
-        let new = convert_case(&old, case);
-        if new == old {
-            return false;
-        }
-        let end = r.start + new.len();
-        let after = if sel.is_empty() {
-            let c = self.caret.min(end);
-            (c, c)
-        } else if self.caret >= self.anchor {
-            (end, r.start)
-        } else {
-            (r.start, end)
-        };
-        self.change(r, &new, EditKind::Other, Some(after));
-        true
+        })
     }
 
     pub fn sort_lines(&mut self, opts: SortOpts) -> bool {
@@ -825,8 +1021,7 @@ impl TextArea {
             return false;
         }
         let end = r.start + out.len();
-        self.change(r.clone(), &out, EditKind::Other, Some((end, r.start)));
-        true
+        self.replace_one(r.clone(), &out, end, r.start)
     }
 
     pub fn trim_trailing_whitespace(&mut self) -> bool {
@@ -868,8 +1063,7 @@ impl TextArea {
         if len == 0 || self.doc.borrow().core.buf.char_before(len) == Some('\n') {
             return false;
         }
-        self.change(len..len, "\n", EditKind::Other, None);
-        true
+        self.commit(vec![Edit::mapped(len..len, "\n")], EditKind::Other)
     }
 
     pub fn convert_indent(&mut self, to_spaces: bool) -> bool {
@@ -901,7 +1095,7 @@ impl TextArea {
         let d = self.doc.borrow();
         let b = &d.core.buf;
         let rope = b.rope();
-        let c = rope.byte_to_char(b.floor(self.caret));
+        let c = rope.byte_to_char(b.floor(self.caret()));
         let probe = |at: usize| -> Option<(usize, char)> {
             let ch = (at < rope.len_chars()).then(|| rope.char(at))?;
             BRACKETS
@@ -954,13 +1148,14 @@ impl TextArea {
     pub fn word_prefix(&self) -> Range<usize> {
         let d = self.doc.borrow();
         let b = &d.core.buf;
-        let mut start = self.caret;
+        let caret = self.caret();
+        let mut start = caret;
         while let Some(c) = b.char_before(start)
             && is_word_char(c)
         {
             start -= c.len_utf8();
         }
-        start..self.caret
+        start..caret
     }
 
     pub fn complete(&mut self, items: Vec<String>) -> Option<PopupSpec> {
@@ -992,14 +1187,14 @@ impl TextArea {
         let Some(word) = items.get(index) else {
             return false;
         };
-        let end = prefix.start + word.len();
-        self.change(
-            prefix.start..self.caret,
-            word,
-            EditKind::Other,
-            Some((end, end)),
-        );
-        true
+        let word = word.clone();
+        self.each(EditKind::Other, |_, sel, main| {
+            if !main {
+                return Edit::keep(sel);
+            }
+            let n = word.len();
+            Edit::caret(prefix.start..sel.caret, word.clone(), n)
+        })
     }
 
     pub(crate) fn complete_dismissed(&mut self) {

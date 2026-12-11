@@ -96,7 +96,6 @@ impl TextArea {
 
     fn ensure_extras(&mut self, ts: &mut TextSystem, line: usize) {
         let Some(m) = &self.m else { return };
-        let sel = self.selection();
         let (ls, next) = {
             let d = self.doc.borrow();
             (d.core.buf.line_start(line), d.core.buf.line_next(line))
@@ -110,7 +109,11 @@ impl TextArea {
         let Some(e) = self.cache.get_mut(&line) else {
             return;
         };
-        if e.plain.is_none() && !e.spans.is_empty() && sel.start < next && sel.end > ls {
+        let selected = self.sels.touching(ls, next).any(|s| {
+            let r = s.range();
+            r.start < next && r.end > ls
+        });
+        if e.plain.is_none() && !e.spans.is_empty() && selected {
             e.plain = Some(ts.layout(&e.disp, &m.style, self.g.wrap_w, m.scale));
         }
         if e.note.is_none()
@@ -160,6 +163,7 @@ impl TextArea {
         text_px: PxRect,
     ) {
         let s = cx.scale;
+        let s_scale = s;
         let g = &self.g;
         let lh = self.lh();
         let cw = self.cw();
@@ -174,7 +178,7 @@ impl TextArea {
                 b.line_end(line),
                 b.line_next(line),
                 b.line_count(),
-                b.line_of(self.caret),
+                b.line_of(self.sels.primary().caret),
             )
         };
         let ox = g.text_x0 - self.scroll_x;
@@ -186,7 +190,7 @@ impl TextArea {
             .preedit
             .as_ref()
             .filter(|(p, _)| !p.is_empty() && line == caret_line)
-            .map(|(p, c)| (self.caret.saturating_sub(ls), p.len(), *c));
+            .map(|(p, c)| (self.sels.primary().caret.saturating_sub(ls), p.len(), *c));
         let disp = |rel: usize| {
             let shift = match pre {
                 Some((at, len, _)) if rel > at => len,
@@ -196,10 +200,10 @@ impl TextArea {
         };
         let rect_px =
             |r: &Rect| PxRect::new(xr(r.x), y + px(r.y, s), xr(r.x + r.w), y + px(r.y + r.h, s));
-        let sel = self.selection();
+        let sel = self.sels.primary().range();
 
         let multi_sel = sel.start < ls || sel.end > next.min(le + 1);
-        if self.opts.highlight_line && line == caret_line && !multi_sel {
+        if self.opts.highlight_line && line == caret_line && !multi_sel && self.sels.len() == 1 {
             cx.painter.fill(row_px, bg.mix(&look.fg, 0.07));
         }
         if self.opts.margin > 0 {
@@ -241,28 +245,34 @@ impl TextArea {
 
         let (oxp, oyp) = (crate::geom::px(ox * s, 1.0) as f32, y as f32);
         cx.painter.text(cx.text, &e.layout, oxp, oyp, look.fg);
-        if sel.start < next && sel.end > ls && pre.is_none() {
-            let (a, b) = (sel.start.max(ls) - ls, sel.end.min(le).saturating_sub(ls));
-            let tail = (line + 1 < n && sel.end > le && sel.start <= le).then(|| {
-                let end = e.layout.caret(e.layout.text_len());
-                rect_px(&Rect::new(end.x, end.y, cw, end.h))
-            });
+        if pre.is_none() {
             let src = e.plain.as_ref().unwrap_or(&e.layout);
             let clip = cx.painter.clip();
-            let mut shade = |r: PxRect| {
-                let r = r.intersect(&clip);
-                if r.is_empty() {
-                    return;
+            let fill = look.text_selection(cx.focused && cx.window_focused);
+            for sel in self.sels.touching(ls, next) {
+                let sel = sel.range();
+                if sel.is_empty() || sel.start >= next || sel.end <= ls {
+                    continue;
                 }
-                cx.painter.set_clip(r);
-                cx.painter
-                    .fill(r, look.text_selection(cx.focused && cx.window_focused));
-                cx.painter.text(cx.text, src, oxp, oyp, look.fg);
-            };
-            e.layout
-                .selection_rects_with(disp(a.min(b))..disp(b), |r| shade(rect_px(&r)));
-            if let Some(r) = tail {
-                shade(r);
+                let (a, b) = (sel.start.max(ls) - ls, sel.end.min(le).saturating_sub(ls));
+                let tail = (line + 1 < n && sel.end > le && sel.start <= le).then(|| {
+                    let end = e.layout.caret(e.layout.text_len());
+                    rect_px(&Rect::new(end.x, end.y, cw, end.h))
+                });
+                let mut shade = |r: PxRect| {
+                    let r = r.intersect(&clip);
+                    if r.is_empty() {
+                        return;
+                    }
+                    cx.painter.set_clip(r);
+                    cx.painter.fill(r, fill);
+                    cx.painter.text(cx.text, src, oxp, oyp, look.fg);
+                };
+                e.layout
+                    .selection_rects_with(disp(a.min(b))..disp(b), |r| shade(rect_px(&r)));
+                if let Some(r) = tail {
+                    shade(r);
+                }
             }
             cx.painter.set_clip(clip);
         }
@@ -290,18 +300,27 @@ impl TextArea {
             );
         }
 
-        let caret_rel = self.caret.saturating_sub(ls);
-        let caret_disp = match pre {
-            Some((at, len, c)) => e.tabs.to_disp(at + c.map_or(len, |c| c.1.min(len))),
-            None => e.tabs.to_disp(caret_rel),
-        };
-        if line == caret_line {
+        let show = cx.focused && cx.window_focused;
+        let primary = self.sels.primary().caret;
+        for s in self.sels.touching(ls, le) {
+            let is_primary = s.caret == primary;
+            if s.caret < ls || s.caret > le || !(is_primary || (show && s.is_empty())) {
+                continue;
+            }
+            let caret_disp = match pre {
+                Some((at, len, c)) if is_primary => {
+                    e.tabs.to_disp(at + c.map_or(len, |c| c.1.min(len)))
+                }
+                _ => disp(s.caret - ls),
+            };
             let c = e.layout.caret(caret_disp);
-            self.caret_rect = Rect::new(ox + c.x, y as f32 / s + c.y, c.w.max(1.0 / s), c.h);
-            if cx.focused && cx.window_focused && sel.is_empty() {
+            if is_primary {
+                self.caret_rect = Rect::new(ox + c.x, y as f32 / s_scale + c.y, c.w.max(1.0 / s_scale), c.h);
+            }
+            if show && s.is_empty() {
                 let x = xr(c.x);
-                let top = y + px(c.y, s);
-                let bot = y + px(c.y + c.h, s);
+                let top = y + px(c.y, s_scale);
+                let bot = y + px(c.y + c.h, s_scale);
                 cx.painter
                     .fill(PxRect::new(x, top, x + cx.line(1.0), bot), look.fg);
             }

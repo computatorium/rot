@@ -304,6 +304,18 @@ impl Editor {
             "select_line" => {
                 self.with_view(ui, TextArea::select_line);
             }
+            "add_next_match" => {
+                self.with_view(ui, TextArea::add_next_match);
+            }
+            "select_all_matches" => {
+                self.with_view(ui, TextArea::select_all_matches);
+            }
+            "add_caret_above" => {
+                self.with_view(ui, |t| t.add_caret_vertical(false));
+            }
+            "add_caret_below" => {
+                self.with_view(ui, |t| t.add_caret_vertical(true));
+            }
             "insert_line_below" => self.edit(ui, |t| t.insert_line(false)),
             "insert_line_above" => self.edit(ui, |t| t.insert_line(true)),
             "indent" => self.edit(ui, TextArea::indent),
@@ -496,7 +508,7 @@ impl Editor {
 
     fn copy(&mut self, ui: &mut Ui) {
         let text = self
-            .read_view(ui, self.active, TextArea::selected_text)
+            .read_view(ui, self.active, TextArea::copy_text)
             .unwrap_or_default();
         if !text.is_empty() {
             ui.set_clipboard(ClipData::text(text));
@@ -504,17 +516,13 @@ impl Editor {
     }
 
     fn cut(&mut self, ui: &mut Ui) {
-        let sel = self
-            .read_view(ui, self.active, |t| {
-                (!t.options().read_only).then(|| (t.selection(), t.selected_text()))
-            })
-            .flatten();
-        if let Some((r, text)) = sel.filter(|(r, _)| !r.is_empty()) {
+        let mut text = None;
+        self.edit(ui, |t| {
+            text = t.cut();
+            text.is_some()
+        });
+        if let Some(text) = text {
             ui.set_clipboard(ClipData::text(text));
-            self.edit(ui, |t| {
-                t.edit(r, "");
-                true
-            });
         }
     }
 
