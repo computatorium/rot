@@ -11,6 +11,7 @@ mod files;
 mod page;
 mod search;
 mod session;
+mod symbols;
 mod syntax;
 mod watch;
 mod words;

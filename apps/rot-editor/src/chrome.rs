@@ -90,6 +90,7 @@ pub fn menu_bar<'a>(recent: impl IntoIterator<Item = &'a str>, t: Toggles) -> Me
         item("Find in files\u{2026}", "find_in_files"),
         sep(),
         item("Go to line\u{2026}", "goto_line"),
+        item("Go to symbol\u{2026}", "goto_symbol"),
     ];
     let document = vec![
         item("Language\u{2026}", "language"),

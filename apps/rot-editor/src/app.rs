@@ -75,6 +75,7 @@ pub enum Pending {
     Open,
     OpenFolder,
     Goto,
+    Symbol(Vec<usize>),
     Language,
     Reopen,
     SaveEncoding,

@@ -248,6 +248,13 @@ label = "Go to line"
 menu = "Edit"
 
 [[command]]
+name = "goto_symbol"
+chord = "Ctrl+Shift+O"
+scope = "global"
+label = "Go to symbol"
+menu = "Edit"
+
+[[command]]
 name = "toggle_comment"
 chord = "Ctrl+/"
 scope = "global"

@@ -17,6 +17,7 @@ use crate::encoding::{self, Charset};
 use crate::file::Eol;
 use crate::page::Split;
 use crate::search::{self, Query};
+use crate::symbols;
 use crate::syntax::{self, PLAIN};
 use crate::words;
 
@@ -333,6 +334,7 @@ impl Editor {
                     .unwrap_or((1, 1));
                 self.dialog(ui, dialogs::goto(line, lines), Pending::Goto);
             }
+            "goto_symbol" => self.goto_symbol(ui),
             "find" => self.show_find(ui, false),
             "find_next" => self.find_step(ui, true),
             "find_previous" => self.find_step(ui, false),
@@ -630,6 +632,31 @@ impl Editor {
             ui,
             dialogs::choice("Language", "Syntax highlighting", items, sel),
             Pending::Language,
+        );
+    }
+
+    fn goto_symbol(&mut self, ui: &mut Ui) {
+        let Some(text) = self.read_view(ui, self.active, |t| t.text()) else {
+            return;
+        };
+        let symbols = symbols::scan(&text);
+        if symbols.is_empty() {
+            self.say(
+                ui,
+                "No functions, types or classes were found in this document.",
+            );
+            return;
+        }
+        let cursor = self
+            .read_view(ui, self.active, |t| t.line_col().0 + 1)
+            .unwrap_or(1);
+        let selected = symbols.iter().rposition(|s| s.line <= cursor);
+        let lines = symbols.iter().map(|s| s.line).collect();
+        let labels = symbols.into_iter().map(|s| s.label).collect();
+        self.dialog(
+            ui,
+            dialogs::choice("Go to symbol", "Symbol", labels, selected),
+            Pending::Symbol(lines),
         );
     }
 
@@ -1224,6 +1251,24 @@ impl Editor {
                         }
                         None => self.problem(ui, "Choose a line number."),
                     }
+                }
+            }
+            Pending::Symbol(lines) => {
+                if r.is(dialogs::OK)
+                    && let Some(line) = r.index("choice").and_then(|i| lines.get(i))
+                {
+                    let i = self.active;
+                    self.place(
+                        ui,
+                        i,
+                        &Target {
+                            path: PathBuf::new(),
+                            line: Some(*line),
+                            col: None,
+                            top: None,
+                        },
+                    );
+                    self.caret_moved(ui, i);
                 }
             }
             Pending::Language => {
