@@ -3,7 +3,7 @@ use crate::theme::Tone;
 use crate::widget::{Access, PaintCx, Role, Widget};
 use crate::widget::{Constraint, MeasureCx, Measured};
 
-use super::{clamp01, fill_px, text_origin, trough, within};
+use super::{clamp01, fill_px, text_origin, trough};
 
 const NOISE: f32 = 0.002;
 
@@ -175,7 +175,7 @@ impl Widget for LevelMeter {
             let l = cx
                 .text
                 .layout_cached(&self.name, cx.theme.text_style(&look), None, s);
-            let (x, y) = text_origin(within(p, s), p, 0, &l, s);
+            let (x, y) = text_origin(p, 0, &l);
             cx.painter.text(cx.text, &l, x, y, look.fg);
         }
         if self.show_value {
@@ -183,7 +183,7 @@ impl Widget for LevelMeter {
                 .text
                 .layout_cached(&self.shown, cx.theme.text_style(&look), None, s);
             let tw = crate::geom::px(l.width(), s);
-            let (_, y) = text_origin(within(p, s), p, 0, &l, s);
+            let (_, y) = text_origin(p, 0, &l);
             cx.painter.text(cx.text, &l, (p.x1 - tw) as f32, y, look.fg);
         }
     }

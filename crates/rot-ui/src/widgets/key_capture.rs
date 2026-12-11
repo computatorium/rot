@@ -171,7 +171,7 @@ impl Widget for KeyCapture {
         };
         let tw = crate::geom::px(l.width(), cx.scale);
         let pad = ((cx.px.w() - tw) / 2).max(0);
-        let (x, y) = text_origin(cx.bounds, cx.px, pad, l, cx.scale);
+        let (x, y) = text_origin(cx.px, pad, l);
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
 

@@ -4,7 +4,7 @@ use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget
 use crate::widget::{Constraint, MeasureCx, Measured};
 
 use super::toolbar::{flat_button, menu_label};
-use super::{Menu, MenuItem, MenuPanel, text_origin, within};
+use super::{Menu, MenuItem, MenuPanel, text_origin};
 
 const SEP: &str = "\u{203a}";
 const MORE: &str = "\u{2026}";
@@ -191,7 +191,7 @@ impl Widget for Breadcrumbs {
                 .text
                 .layout_cached(text, cx.theme.text_style(&look), None, s);
             let tw = crate::geom::px(l.width(), s);
-            let (x, mut y) = text_origin(within(r, s), r, ((r.w() - tw) / 2).max(0), &l, s);
+            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), &l);
             if down {
                 y += lw as f32;
             }

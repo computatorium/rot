@@ -5,7 +5,7 @@ use crate::geom::px;
 use crate::popup::{Adjust, PopupContent, PopupSpec, Side, WidgetPopup};
 use crate::widget::{Access, PaintCx, Role, Widget};
 
-use super::{text_origin, within};
+use super::text_origin;
 
 pub struct TooltipPanel {
     text: String,
@@ -55,13 +55,7 @@ impl Widget for TooltipPanel {
         let Some(l) = self.cache.as_ref() else {
             return;
         };
-        let (x, y) = text_origin(
-            within(cx.px, cx.scale),
-            cx.px,
-            bw + px(look.pad_x, cx.scale),
-            l,
-            cx.scale,
-        );
+        let (x, y) = text_origin(cx.px, bw + px(look.pad_x, cx.scale), l);
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
 

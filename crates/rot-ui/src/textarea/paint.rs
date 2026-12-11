@@ -40,12 +40,14 @@ impl TextArea {
 
         let caret_line = self.line_col().0;
         let n = self.line_count();
+        let (shown_y0, shown_y1) = (vt.max(clip0.y0), vb.min(clip0.y1));
         let mut y = vt - g.px(self.top_sub);
         let mut line = self.top;
         while y < vb && line < n {
             self.ensure(cx.text, line);
             let rows = self.cache.get(&line).map_or(1, |e| e.rows) as i32;
-            if y + rows * lh_px > vt {
+            let bottom = y + rows * lh_px;
+            if bottom > vt && ((bottom > shown_y0 && y < shown_y1) || line == caret_line) {
                 if g.gutter > 0.0 {
                     self.ensure_number(cx.text, line);
                     cx.painter.set_clip(gutter_px);
@@ -65,7 +67,7 @@ impl TextArea {
         self.evict();
     }
 
-    fn shape_visible(&mut self, ts: &mut TextSystem) {
+    pub(crate) fn shape_visible(&mut self, ts: &mut TextSystem) {
         let n = self.line_count();
         let lh = self.lh();
         let (mut y, mut line) = (-self.top_sub, self.top);
@@ -225,38 +227,42 @@ impl TextArea {
                 continue;
             }
             let col = self.mark_color(cx, look, bg, *kind);
-            for rc in e.layout.selection_rects(disp(a)..disp(b)) {
+            let h = cx.line(1.0);
+            e.layout.selection_rects_with(disp(a)..disp(b), |rc| {
                 let rp = rect_px(&rc);
                 if *kind == Mark::Error {
-                    let h = cx.line(1.0);
                     cx.painter
                         .fill(PxRect::new(rp.x0, rp.y1 - h, rp.x1, rp.y1), col);
                 } else {
                     cx.painter.fill(rp, col);
                 }
-            }
+            });
         }
 
         let (oxp, oyp) = (crate::geom::px(ox * s, 1.0) as f32, y as f32);
         cx.painter.text(cx.text, &e.layout, oxp, oyp, look.fg);
         if sel.start < next && sel.end > ls && pre.is_none() {
             let (a, b) = (sel.start.max(ls) - ls, sel.end.min(le).saturating_sub(ls));
-            let sel_rects = e.layout.selection_rects(disp(a.min(b))..disp(b));
             let tail = (line + 1 < n && sel.end > le && sel.start <= le).then(|| {
                 let end = e.layout.caret(e.layout.text_len());
                 rect_px(&Rect::new(end.x, end.y, cw, end.h))
             });
             let src = e.plain.as_ref().unwrap_or(&e.layout);
             let clip = cx.painter.clip();
-            for r in sel_rects.iter().map(&rect_px).chain(tail) {
+            let mut shade = |r: PxRect| {
                 let r = r.intersect(&clip);
                 if r.is_empty() {
-                    continue;
+                    return;
                 }
                 cx.painter.set_clip(r);
                 cx.painter
                     .fill(r, look.text_selection(cx.focused && cx.window_focused));
                 cx.painter.text(cx.text, src, oxp, oyp, look.fg);
+            };
+            e.layout
+                .selection_rects_with(disp(a.min(b))..disp(b), |r| shade(rect_px(&r)));
+            if let Some(r) = tail {
+                shade(r);
             }
             cx.painter.set_clip(clip);
         }
@@ -360,12 +366,7 @@ impl TextArea {
         let min = px(cx.theme.metrics.control_h / 2.0, s);
         let _ = look;
 
-        let strip = PxRect::new(
-            g.px(g.clip_x1),
-            g.px(g.view_top),
-            g.px(g.inner.x1),
-            g.px(g.view_top + g.view_h),
-        );
+        let strip = g.vbar_strip();
         let t = scrollbar::thumb(
             strip.h(),
             g.view_h,
@@ -393,12 +394,7 @@ impl TextArea {
 
         self.hbar = None;
         if g.hbar {
-            let strip = PxRect::new(
-                g.px(g.inner.x0),
-                g.px(g.view_top + g.view_h),
-                g.px(g.clip_x1),
-                g.px(g.inner.y1),
-            );
+            let strip = g.hbar_strip();
             let content = self.max_w_seen + self.cw();
             if let Some(t) = scrollbar::thumb(strip.w(), g.view_w, content, self.scroll_x, min) {
                 let grabbed = matches!(self.drag, super::Drag::HBar(_));

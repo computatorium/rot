@@ -1235,6 +1235,32 @@ impl Rot {
         }
     }
 
+    pub fn queue_redraw_showing(&mut self, root: &WlSurface) {
+        let Some(id) = self.c.window_id(root) else {
+            self.queue_redraw_all();
+            return;
+        };
+        let mut shown = false;
+        for i in 0..self.c.frames.len() {
+            let Some(oid) = self
+                .c
+                .frames
+                .get(i)
+                .filter(|f| f.id == id)
+                .map(|f| f.output)
+            else {
+                continue;
+            };
+            if let Some(o) = self.c.output_by_id(oid).cloned() {
+                self.queue_redraw(&o);
+                shown = true;
+            }
+        }
+        if !shown {
+            self.queue_redraw_all();
+        }
+    }
+
     pub fn queue_redraw_cursor(&mut self, old: Point<f64, Logical>, new: Point<f64, Logical>) {
         for i in 0..self.c.outputs.len() {
             let Some(o) = self.c.outputs.get(i).map(|e| e.output.clone()) else {

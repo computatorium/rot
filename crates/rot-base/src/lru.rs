@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
+use crate::hash::FastBuild;
+
 const NIL: u32 = u32::MAX;
 
 struct Entry<K, V> {
@@ -26,7 +28,7 @@ pub struct LruStats {
 pub struct Lru<K: Clone + Hash + Eq, V> {
     slab: Vec<Option<Entry<K, V>>>,
     free: Vec<u32>,
-    map: HashMap<K, u32>,
+    map: HashMap<K, u32, FastBuild>,
     head: u32,
     tail: u32,
     bytes: usize,
@@ -41,7 +43,7 @@ impl<K: Clone + Hash + Eq, V> Lru<K, V> {
         Lru {
             slab: Vec::new(),
             free: Vec::new(),
-            map: HashMap::new(),
+            map: HashMap::default(),
             head: NIL,
             tail: NIL,
             bytes: 0,

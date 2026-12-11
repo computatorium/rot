@@ -217,11 +217,23 @@ impl List {
     }
 
     fn set_selected(&mut self, cx: &mut Cx<'_>, i: usize) {
-        if self.selected != Some(i) {
+        let (was, offset) = (self.selected, self.offset);
+        if was != Some(i) {
             self.set_value(Some(i));
             cx.emit(Event::SelectionChanged(cx.id, i));
         }
-        cx.repaint();
+        if self.offset == offset {
+            self.repaint_rows(cx, [was, Some(i)]);
+        } else {
+            cx.repaint();
+        }
+    }
+
+    fn repaint_rows(&self, cx: &mut Cx<'_>, rows: [Option<usize>; 2]) {
+        for i in rows.into_iter().flatten() {
+            let y0 = cx.bounds.y0 + i as f32 * self.row_h - self.offset;
+            cx.repaint_rect(Bounds::new(cx.bounds.x0, y0, cx.bounds.x1, y0 + self.row_h));
+        }
     }
 }
 
@@ -316,20 +328,19 @@ impl Widget for List {
                 .sub
                 .as_deref()
                 .map(|d| cx.text.layout_cached(d, st_detail, None, s));
-            let whole = super::within(rp, s);
-            let half = whole.h() / 2.0;
-            let upper = Bounds::new(whole.x0, whole.y0, whole.x1, whole.y0 + half);
-            let lower = Bounds::new(whole.x0, whole.y0 + half, whole.x1, whole.y1);
+            let mid = rp.y0 + rp.h() / 2;
+            let upper = PxRect::new(rp.x0, rp.y0, rp.x1, mid);
+            let lower = PxRect::new(rp.x0, mid, rp.x1, rp.y1);
             let (tx, ty) = if sub.is_some() {
-                super::text_origin(upper, rp, lead, &title, s)
+                super::text_origin(upper, lead, &title)
             } else {
-                super::text_origin(whole, rp, lead, &title, s)
+                super::text_origin(rp, lead, &title)
             };
             let mut text_clip = list_clip.intersect(&rp);
             if let Some(d) = &detail {
                 let dw = (d.width() * s).ceil() as i32;
                 let dx = rp.x1 - pad - dw;
-                let (_, dy) = super::text_origin(super::within(rp, s), rp, 0, d, s);
+                let (_, dy) = super::text_origin(rp, 0, d);
                 cx.painter.text(cx.text, d, dx as f32, dy, muted);
                 text_clip.x1 = text_clip.x1.min(dx - pad);
             }
@@ -339,7 +350,7 @@ impl Widget for List {
                 super::paint_marks(cx, &title, (tx, ty), &row.marks, &look);
             }
             if let Some(l) = &sub {
-                let (sx, sy) = super::text_origin(lower, rp, lead, l, s);
+                let (sx, sy) = super::text_origin(lower, lead, l);
                 cx.painter.text(cx.text, l, sx, sy, muted);
             }
             if ring && selected {
@@ -429,14 +440,14 @@ impl Widget for List {
             Input::PointerMove { y, .. } => {
                 let r = self.row_at(*y);
                 if r != self.hover_row {
-                    self.hover_row = r;
-                    cx.repaint();
+                    let was = std::mem::replace(&mut self.hover_row, r);
+                    self.repaint_rows(cx, [was, r]);
                 }
                 false
             }
             Input::PointerLeave => {
-                self.hover_row = None;
-                cx.repaint();
+                let was = self.hover_row.take();
+                self.repaint_rows(cx, [was, None]);
                 false
             }
             Input::Press {

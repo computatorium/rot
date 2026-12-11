@@ -159,8 +159,7 @@ impl Widget for Ring {
                 .text
                 .layout_cached(&self.label, cx.theme.text_style(&look), None, cx.scale);
             let tw = px(l.width(), cx.scale);
-            let (x, y) =
-                super::text_origin(cx.bounds, cx.px, ((area.w() - tw) / 2).max(0), &l, cx.scale);
+            let (x, y) = super::text_origin(cx.px, ((area.w() - tw) / 2).max(0), &l);
             cx.painter.text(cx.text, &l, x, y, look.fg);
         }
     }

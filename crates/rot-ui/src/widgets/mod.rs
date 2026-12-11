@@ -108,25 +108,8 @@ pub(crate) fn centred_baseline(h: f32, l: &TextLayout) -> f32 {
     (h - l.height()) / 2.0 + l.first_baseline()
 }
 
-pub(crate) fn snap_baseline(y: f32, scale: f32) -> i32 {
-    crate::geom::px(
-        crate::geom::px(f64::from(y) * 1000.0, 1.0) as f32 / 1000.0,
-        scale,
-    )
-}
-
-pub(crate) fn text_origin(
-    bounds: crate::geom::Bounds,
-    px: PxRect,
-    pad_px: i32,
-    l: &TextLayout,
-    scale: f32,
-) -> (f32, f32) {
-    let row = snap_baseline(bounds.y0 + centred_baseline(bounds.h(), l), scale);
-    (
-        (px.x0 + pad_px) as f32,
-        row as f32 - l.first_baseline() * scale,
-    )
+pub(crate) fn text_origin(px: PxRect, pad_px: i32, l: &TextLayout) -> (f32, f32) {
+    ((px.x0 + pad_px) as f32, l.centred_top(px.y0, px.h()))
 }
 
 pub(crate) fn within(px: PxRect, scale: f32) -> crate::geom::Bounds {
@@ -155,16 +138,16 @@ pub(crate) fn paint_marks(
     }
     let clip = cx.painter.clip();
     for m in marks {
-        for r in layout.selection_rects(m.clone()) {
+        layout.selection_rects_with(m.clone(), |r| {
             let rp = rect_at(origin.0, origin.1, &r, cx.scale).intersect(&clip);
             if rp.is_empty() {
-                continue;
+                return;
             }
             cx.painter.set_clip(rp);
             cx.painter.fill(rp, look.selection);
             cx.painter
                 .text(cx.text, layout, origin.0, origin.1, look.selection_text);
-        }
+        });
     }
     cx.painter.set_clip(clip);
 }
@@ -262,13 +245,7 @@ pub(crate) fn bar_with_text(
     cx.painter.fill(bar.intersect(&inner), fill);
     let Some(l) = text else { return };
     let tw = crate::geom::px(l.width(), cx.scale);
-    let (x, y) = text_origin(
-        within(inner, cx.scale),
-        inner,
-        ((inner.w() - tw) / 2).max(0),
-        l,
-        cx.scale,
-    );
+    let (x, y) = text_origin(inner, ((inner.w() - tw) / 2).max(0), l);
     let clip = cx.painter.clip();
     cx.painter.set_clip(clip.intersect(&inner));
     cx.painter.text(cx.text, l, x, y, fg);

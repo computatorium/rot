@@ -588,6 +588,7 @@ impl Ui {
             tree.sync(root, size);
             if tree.stale(root) {
                 tree.layout_root(root, size);
+                self.relaid = true;
             }
         }
         drop(g);
@@ -605,7 +606,6 @@ impl Ui {
         if std::mem::take(&mut self.order_stale) {
             self.rebuild_order();
         }
-        self.relaid = true;
         stats::add(Stat::LayoutUs, started.elapsed().as_micros() as u64);
     }
 
@@ -652,7 +652,7 @@ impl Ui {
         let relisted = listed != !n.px.is_empty() || old_clip != clip;
         let new = n.px.intersect(&clip);
         let mut damage = (old != new && !quiet).then_some((old, new));
-        self.order_stale |= relisted;
+        self.order_stale |= relisted || old != new;
         let Some(n) = self.node_mut(id) else { return };
         let mut child_origin = (bounds.x0, bounds.y0);
         let mut child_clip = clip;

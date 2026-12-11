@@ -369,6 +369,7 @@ impl Rot {
         let Some(pos) = self.absolute_on_output::<I, _>(&event) else {
             return;
         };
+        let old = self.c.pointer_location();
         let under = self.surface_under(pos);
         let tool = self.c.seat.tablet_seat().get_tool(&event.tool());
         let time = event.time();
@@ -396,7 +397,7 @@ impl Rot {
             tool.frame(self, time);
         }
         p.frame(self);
-        self.queue_redraw_all();
+        self.queue_redraw_cursor(old, pos);
     }
 
     fn on_tablet_proximity<I: InputBackend>(&mut self, event: I::TabletToolProximityEvent) {

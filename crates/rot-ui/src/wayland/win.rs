@@ -130,6 +130,7 @@ pub(super) struct Win {
     pub(super) opened: Option<Instant>,
     pub(super) min: (u32, u32),
     pub(super) opaque: Option<(u32, u32)>,
+    pub(super) render: RenderConfig,
 }
 
 impl Win {
@@ -161,6 +162,26 @@ impl Win {
 }
 
 impl State {
+    pub(super) fn sync_render_config(&mut self, i: usize) {
+        let Some(win) = self.wins.get(i) else {
+            return;
+        };
+        let scale = win.scale();
+        let config = win
+            .output
+            .as_ref()
+            .and_then(|o| self.output_state.info(o))
+            .map_or_else(RenderConfig::default, |info| {
+                render_config(info.subpixel, info.transform, scale)
+            });
+        if let Some(win) = self.wins.get_mut(i)
+            && win.render != config
+        {
+            win.render = config;
+            win.ui.damage_all();
+        }
+    }
+
     pub(super) fn draw_all(&mut self, qh: &QueueHandle<State>) {
         for i in 0..self.wins.len() {
             self.draw_win(i, qh);
@@ -189,14 +210,6 @@ impl State {
             return;
         }
         let wl = win.surf.wl().clone();
-        let scale = win.scale();
-        let config = win
-            .output
-            .as_ref()
-            .and_then(|o| self.output_state.info(o))
-            .map_or_else(RenderConfig::default, |i| {
-                render_config(i.subpixel, i.transform, scale)
-            });
         let started = rot_base::stats::snapshot();
         win.ui.take_damage().take_into(&mut win.pending);
         if win.ui.take_relaid()
@@ -303,7 +316,7 @@ impl State {
             return;
         };
         let mut painter = Painter::new(canvas, w, h, rot_text::PixelOrder::Bgra);
-        win.ui.set_render_config(config);
+        win.ui.set_render_config(win.render);
         win.ui.paint(&mut painter, region.rects());
         for r in &frame {
             wl.damage_buffer(r.x0, r.y0, r.w(), r.h());
@@ -348,6 +361,7 @@ impl CompositorHandler for State {
         w.int_scale = factor.max(1);
         surface.set_buffer_scale(w.int_scale);
         w.apply_size();
+        self.sync_render_config(i);
         self.scale_notify(i);
     }
 
@@ -383,10 +397,11 @@ impl CompositorHandler for State {
         surface: &wl_surface::WlSurface,
         output: &wl_output::WlOutput,
     ) {
-        if let Some(w) = self.win_at(surface).and_then(|i| self.win_mut(i)) {
+        if let Some(i) = self.win_at(surface)
+            && let Some(w) = self.win_mut(i)
+        {
             w.output = Some(output.clone());
-
-            w.ui.damage_all();
+            self.sync_render_config(i);
         }
 
         if let Some(i) = self.win_at(surface)
@@ -412,10 +427,12 @@ impl CompositorHandler for State {
         surface: &wl_surface::WlSurface,
         output: &wl_output::WlOutput,
     ) {
-        if let Some(w) = self.win_at(surface).and_then(|i| self.win_mut(i))
+        if let Some(i) = self.win_at(surface)
+            && let Some(w) = self.win_mut(i)
             && w.output.as_ref() == Some(output)
         {
             w.output = None;
+            self.sync_render_config(i);
         }
     }
 }

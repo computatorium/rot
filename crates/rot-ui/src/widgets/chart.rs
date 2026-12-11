@@ -8,7 +8,7 @@ use crate::geom::{PxRect, px};
 use crate::theme::Tone;
 use crate::widget::{Access, PaintCx, Role, Widget};
 
-use super::{text_origin, trough, within};
+use super::{text_origin, trough};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct History {
@@ -364,7 +364,7 @@ impl Widget for LineChart {
             self.fmt_into(&mut lo, r.0);
             let face = cx.theme.text_style(&look);
             let l = cx.text.layout_cached(&hi, face, None, s);
-            let (x, _) = text_origin(within(inner, s), inner, pad, &l, s);
+            let (x, _) = text_origin(inner, pad, &l);
             cx.painter.text(cx.text, &l, x, inner.y0 as f32, c);
             let l = cx.text.layout_cached(&lo, face, None, s);
             let y = inner.y1 as f32 - crate::geom::px(l.height() * s, 1.0) as f32;

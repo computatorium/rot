@@ -143,6 +143,7 @@ pub struct State {
     a11y: Option<crate::a11y::A11y>,
 
     idle_pump: bool,
+    pump_ids: Vec<WinId>,
     exit: bool,
 
     input_at: Option<Instant>,
@@ -277,6 +278,7 @@ where
         #[cfg(feature = "accessibility")]
         a11y: None,
         idle_pump: false,
+        pump_ids: Vec::new(),
         exit: false,
         input_at: None,
         globals,
@@ -515,8 +517,10 @@ impl State {
 
     fn pump(&mut self, qh: &QueueHandle<State>) -> bool {
         let mut progressed = false;
-        let ids: Vec<WinId> = self.wins.iter().map(|w| w.id).collect();
-        for id in ids {
+        let mut ids = std::mem::take(&mut self.pump_ids);
+        ids.clear();
+        ids.extend(self.wins.iter().map(|w| w.id));
+        for &id in &ids {
             while let Some(i) = self.idx(id)
                 && let Some(e) = self.win_mut(i).and_then(|w| w.ui.next_event())
             {
@@ -561,6 +565,7 @@ impl State {
                 }
             }
         }
+        self.pump_ids = ids;
         progressed
     }
 

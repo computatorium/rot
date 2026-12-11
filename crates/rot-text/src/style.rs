@@ -1,4 +1,3 @@
-use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
@@ -112,7 +111,7 @@ impl TextStyle {
     }
 
     pub fn key(&self) -> u64 {
-        let mut h = DefaultHasher::new();
+        let mut h = rot_base::FastHasher::default();
         self.families.hash(&mut h);
         self.size.to_bits().hash(&mut h);
         self.weight.to_bits().hash(&mut h);

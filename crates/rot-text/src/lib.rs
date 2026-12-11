@@ -16,7 +16,7 @@ pub use cache::{CacheStats, GlyphCache};
 pub use fonts::{Face, FacePin, Family};
 pub use layout::{LineInfo, Motion, TextLayout};
 pub use paragraph::Paragraph;
-pub use raster::{Canvas, PixelOrder};
+pub use raster::{Canvas, PixelOrder, mul255};
 pub use rot_base::LruStats;
 pub use segment::{is_grapheme_boundary, next_grapheme, next_word, prev_grapheme, prev_word};
 pub use style::{Align, Span, TextStyle};

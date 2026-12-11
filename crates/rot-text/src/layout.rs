@@ -147,6 +147,12 @@ impl TextLayout {
         self.inner.first_baseline().unwrap_or(0.0) / self.scale
     }
 
+    pub fn centred_top(&self, top: i32, height: i32) -> f32 {
+        let baseline = self.inner.first_baseline().unwrap_or(0.0);
+        let lead = (height as f32 - self.inner.height()) / 2.0 + baseline;
+        (top + rot_base::px(lead, 1.0)) as f32 - baseline
+    }
+
     pub fn text_len(&self) -> usize {
         self.text_len
     }
@@ -182,12 +188,6 @@ impl TextLayout {
             Cursor::from_byte_index(&self.inner, index.min(self.text_len), Affinity::Downstream);
         let b = c.geometry(&self.inner, self.scale);
         self.rect(b)
-    }
-
-    pub fn selection_rects(&self, range: Range<usize>) -> Vec<Rect> {
-        let mut rects = Vec::new();
-        self.selection_rects_with(range, |r| rects.push(r));
-        rects
     }
 
     pub fn selection_rects_with(&self, range: Range<usize>, mut f: impl FnMut(Rect)) {

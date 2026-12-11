@@ -52,7 +52,7 @@ impl<'a> Canvas<'a> {
 }
 
 #[inline]
-fn mul255(a: u32, b: u32) -> u32 {
+pub fn mul255(a: u32, b: u32) -> u32 {
     let t = a * b + 128;
     (t + (t >> 8)) >> 8
 }
@@ -69,9 +69,17 @@ impl TextSystem {
         if cx0 >= cx1 || cy0 >= cy1 {
             return;
         }
-
+        let shown = |m: &parley::LineMetrics| {
+            let reach = m.block_max_coord - m.block_min_coord;
+            let top = rot_base::px(origin.1 + m.block_min_coord - reach, 1.0);
+            let bottom = rot_base::px(origin.1 + m.block_max_coord + reach, 1.0);
+            bottom > cy0 && top < cy1
+        };
         for line in layout.inner.lines() {
             let m = line.metrics();
+            if !shown(m) {
+                continue;
+            }
             let (top, bottom) = (origin.1 + m.block_min_coord, origin.1 + m.block_max_coord);
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
@@ -91,6 +99,9 @@ impl TextSystem {
         let mode = self.config.antialias;
         let hint_max = self.config.hint_max_px;
         for line in layout.inner.lines() {
+            if !shown(line.metrics()) {
+                continue;
+            }
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else {
                     continue;
@@ -103,24 +114,21 @@ impl TextSystem {
                 let coords = r.normalized_coords();
                 let synth = r.synthesis();
                 let hinted = size <= hint_max;
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                for c in coords {
-                    c.to_bits().hash(&mut h);
-                }
-                synth.embolden().hash(&mut h);
-                synth.skew().map(f32::to_bits).hash(&mut h);
                 let variant = if coords.is_empty() && !synth.any() {
                     0
                 } else {
+                    let mut h = rot_base::FastHasher::default();
+                    for c in coords {
+                        c.to_bits().hash(&mut h);
+                    }
+                    synth.embolden().hash(&mut h);
+                    synth.skew().map(f32::to_bits).hash(&mut h);
                     h.finish()
                 };
-                let Some(fref) = FontRef::from_index(font.data.data(), font.index as usize) else {
-                    continue;
-                };
                 let baseline_y = rot_base::px(origin.1 + run.baseline(), 1.0);
+                let size_64 = rot_base::px(size * 64.0, 1.0) as u32;
 
                 self.placed.clear();
-                let mut misses = 0;
                 for g in run.positioned_glyphs() {
                     let gx = origin.0 + g.x;
                     let mut px = gx.floor();
@@ -135,19 +143,21 @@ impl TextSystem {
                         font: font.data.id(),
                         font_index: font.index,
                         glyph: g.id,
-                        size_64: rot_base::px(size * 64.0, 1.0) as u32,
+                        size_64,
                         x_bucket: bucket,
                         mode: mode as u8,
                         hinted,
                         variant,
                     };
-                    if self.cache.get(&key).is_none() {
-                        misses += 1;
+                    match self.cache.get(&key) {
+                        Some(m) => blit(canvas, m, px as i32, gy, col),
+                        None => self.placed.push((key, px as i32, gy)),
                     }
-                    self.placed.push((key, px as i32, gy));
                 }
 
-                if misses > 0 {
+                if !self.placed.is_empty()
+                    && let Some(fref) = FontRef::from_index(font.data.data(), font.index as usize)
+                {
                     let mut scaler = self
                         .scx
                         .builder(fref)
@@ -155,24 +165,21 @@ impl TextSystem {
                         .hint(hinted)
                         .normalized_coords(coords.iter().map(|c| c.to_bits()))
                         .build();
-                    for (key, _, _) in &self.placed {
-                        if self.cache.peek(key).is_none() {
-                            let m = rasterize(
-                                &mut scaler,
-                                key.glyph,
-                                key.x_bucket,
-                                mode,
-                                synth.embolden(),
-                                synth.skew(),
-                            );
-                            self.cache.insert(*key, m);
+                    for &(key, x, y) in &self.placed {
+                        if let Some(m) = self.cache.peek(&key) {
+                            blit(canvas, m, x, y, col);
+                            continue;
                         }
-                    }
-                }
-
-                for (key, x, y) in &self.placed {
-                    if let Some(m) = self.cache.peek(key) {
-                        blit(canvas, m, *x, *y, col);
+                        let m = rasterize(
+                            &mut scaler,
+                            key.glyph,
+                            key.x_bucket,
+                            mode,
+                            synth.embolden(),
+                            synth.skew(),
+                        );
+                        blit(canvas, &m, x, y, col);
+                        self.cache.insert(key, m);
                     }
                 }
 
@@ -315,7 +322,7 @@ fn blit(c: &mut Canvas<'_>, m: &GlyphMask, x: i32, y: i32, color: Rgba) {
     let sy0 = (cy0 - y0).max(0);
     let sx1 = (cx1 - x0).min(m.width as i32);
     let sy1 = (cy1 - y0).min(m.height as i32);
-    if sx0 >= sx1 || sy0 >= sy1 {
+    if sx0 >= sx1 || sy0 >= sy1 || x0 + sx0 < 0 || y0 + sy0 < 0 {
         return;
     }
     let (r, b) = match c.order {
@@ -323,73 +330,55 @@ fn blit(c: &mut Canvas<'_>, m: &GlyphMask, x: i32, y: i32, color: Rgba) {
         PixelOrder::Bgra => (u32::from(color.b), u32::from(color.r)),
     };
     let (g, ca) = (u32::from(color.g), u32::from(color.a));
+    let bgra = c.order == PixelOrder::Bgra;
     let stride = c.width as usize * 4;
-    let w = m.width as usize;
+    let depth = if m.kind == MaskKind::Alpha { 1 } else { 4 };
+    let pitch = m.width as usize * depth;
+    let dst_x = (x0 + sx0) as usize * 4..(x0 + sx1) as usize * 4;
+    let src_x = sx0 as usize * depth..sx1 as usize * depth;
     for sy in sy0..sy1 {
         let row = (y0 + sy) as usize * stride;
-        for sx in sx0..sx1 {
-            let di = row + (x0 + sx) as usize * 4;
-
-            let Some(d) = c
-                .data
-                .get_mut(di..di + 4)
-                .and_then(|d| <&mut [u8; 4]>::try_from(d).ok())
-            else {
-                continue;
-            };
-            match m.kind {
-                MaskKind::Alpha => {
-                    let Some(&cov) = m.data.get(sy as usize * w + sx as usize) else {
-                        continue;
-                    };
-                    let cov = u32::from(cov);
-                    if cov == 0 {
-                        continue;
+        let at = sy as usize * pitch;
+        let (Some(dst), Some(src)) = (
+            c.data.get_mut(row + dst_x.start..row + dst_x.end),
+            m.data.get(at + src_x.start..at + src_x.end),
+        ) else {
+            continue;
+        };
+        let dst = dst.as_chunks_mut::<4>().0;
+        match m.kind {
+            MaskKind::Alpha => {
+                for (d, &cov) in dst.iter_mut().zip(src) {
+                    if cov != 0 {
+                        blend_px(d, r, g, b, mul255(u32::from(cov), ca));
                     }
-                    blend_px(d, r, g, b, mul255(cov, ca));
                 }
-                MaskKind::Subpixel => {
-                    let si = (sy as usize * w + sx as usize) * 4;
-                    let Some(&[c0, c1, c2, _]) = m
-                        .data
-                        .get(si..si + 4)
-                        .and_then(|s| <&[u8; 4]>::try_from(s).ok())
-                    else {
-                        continue;
-                    };
-                    let mut cov = [u32::from(c0), u32::from(c1), u32::from(c2)];
-                    if c.order == PixelOrder::Bgra {
+            }
+            MaskKind::Subpixel => {
+                for (d, s) in dst.iter_mut().zip(src.as_chunks::<4>().0) {
+                    let mut cov = [u32::from(s[0]), u32::from(s[1]), u32::from(s[2])];
+                    if bgra {
                         cov.swap(0, 2);
                     }
                     if cov == [0, 0, 0] {
                         continue;
                     }
-                    let src = [r, g, b];
                     let mut amax = 0;
-                    for ((dst, &cv), &sv) in d.iter_mut().zip(&cov).zip(&src) {
+                    for ((dst, &cv), sv) in d.iter_mut().zip(&cov).zip([r, g, b]) {
                         let a = mul255(cv, ca);
                         amax = amax.max(a);
                         *dst = (mul255(sv, a) + mul255(u32::from(*dst), 255 - a)) as u8;
                     }
                     d[3] = (amax + mul255(u32::from(d[3]), 255 - amax)) as u8;
                 }
-                MaskKind::Color => {
-                    let si = (sy as usize * w + sx as usize) * 4;
-                    let Some(s) = m
-                        .data
-                        .get(si..si + 4)
-                        .and_then(|s| <&[u8; 4]>::try_from(s).ok())
-                    else {
-                        continue;
-                    };
+            }
+            MaskKind::Color => {
+                for (d, s) in dst.iter_mut().zip(src.as_chunks::<4>().0) {
                     let a = mul255(u32::from(s[3]), ca);
                     if a == 0 {
                         continue;
                     }
-                    let (sr, sb) = match c.order {
-                        PixelOrder::Rgba => (s[0], s[2]),
-                        PixelOrder::Bgra => (s[2], s[0]),
-                    };
+                    let (sr, sb) = if bgra { (s[2], s[0]) } else { (s[0], s[2]) };
                     let inv = 255 - a;
                     d[0] = (mul255(u32::from(sr), ca) + mul255(u32::from(d[0]), inv)) as u8;
                     d[1] = (mul255(u32::from(s[1]), ca) + mul255(u32::from(d[1]), inv)) as u8;

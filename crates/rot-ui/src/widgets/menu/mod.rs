@@ -10,7 +10,7 @@ use crate::widget::{
     Access, BUTTON_LEFT, BUTTON_RIGHT, Cx, Event, Input, Key, KeyPress, PaintCx, Role, Widget,
 };
 
-use super::{text_origin, within};
+use super::text_origin;
 
 mod bar;
 mod context;

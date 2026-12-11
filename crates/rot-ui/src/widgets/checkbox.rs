@@ -78,7 +78,7 @@ impl Widget for Checkbox {
             return;
         };
         let pad = bs + crate::geom::px(look.pad_x, cx.scale);
-        let (x, y) = super::text_origin(cx.bounds, cx.px, pad, l, cx.scale);
+        let (x, y) = super::text_origin(cx.px, pad, l);
 
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
