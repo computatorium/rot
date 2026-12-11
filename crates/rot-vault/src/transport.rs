@@ -61,7 +61,8 @@ fn number(bytes: &[u8]) -> Result<U1024> {
 }
 
 fn bytes_of(n: &U1024) -> Zeroizing<Vec<u8>> {
-    Zeroizing::new(Encoding::to_be_bytes(n).as_ref().to_vec())
+    let raw = Zeroizing::new(Encoding::to_be_bytes(n));
+    Zeroizing::new(raw.as_ref().to_vec())
 }
 
 fn random<const N: usize>() -> Result<Zeroizing<[u8; N]>> {
@@ -90,12 +91,11 @@ impl Transport {
             return Err(invalid("the session public key is out of range"));
         }
         let private_bytes = random::<GROUP_BYTES>()?;
-        let private = number(private_bytes.as_slice())?;
+        let private = Zeroizing::new(number(private_bytes.as_slice())?);
         let generator = FixedMontyForm::new(&U1024::from_u8(2), &params);
         let public = generator.pow(&private).retrieve();
-        let shared = FixedMontyForm::new(&theirs, &params)
-            .pow(&private)
-            .retrieve();
+        let agreed = Zeroizing::new(FixedMontyForm::new(&theirs, &params).pow(&private));
+        let shared = Zeroizing::new(agreed.retrieve());
         let ikm = bytes_of(&shared);
         let mut key = Zeroizing::new([0u8; KEY_BYTES]);
         Hkdf::<Sha256>::new(None, &ikm)

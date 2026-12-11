@@ -11,7 +11,7 @@ publish.workspace = true
 [dependencies]
 aes = "0.9"
 cbc = { version = "0.2", features = ["alloc", "block-padding", "zeroize"] }
-crypto-bigint = "0.7"
+crypto-bigint = { version = "0.7", features = ["zeroize"] }
 data-encoding = "2"
 getrandom = "0.3"
 hkdf = "0.13"

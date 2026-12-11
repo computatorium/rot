@@ -57,25 +57,21 @@ pub fn view(entry: &Entry) -> Option<PasskeyView> {
     })
 }
 
-pub fn of(entry: &Entry) -> Option<Passkey> {
-    let view = view(entry)?;
-    Some(Passkey {
-        relying_party: view.relying_party,
-        username: view.username,
-        credential_id: view.credential_id,
-        user_handle: text(entry, USER_HANDLE).to_string(),
-        private_key: Secret::new(text(entry, PRIVATE_KEY).to_string()),
-    })
-}
+const PEM_BEGIN: &str = "-----BEGIN PRIVATE KEY-----\n";
+const PEM_END: &str = "-----END PRIVATE KEY-----\n";
 
 pub fn pem_of_der(der: &[u8]) -> Secret {
     let body = Zeroizing::new(BASE64.encode(der));
-    let mut pem = String::from("-----BEGIN PRIVATE KEY-----\n");
-    for chunk in body.as_bytes().chunks(PEM_LINE) {
-        pem.push_str(&String::from_utf8_lossy(chunk));
+    let lines = body.len().div_ceil(PEM_LINE);
+    let mut pem = String::with_capacity(PEM_BEGIN.len() + body.len() + lines + PEM_END.len());
+    pem.push_str(PEM_BEGIN);
+    for line in body.as_bytes().chunks(PEM_LINE) {
+        for &b in line {
+            pem.push(char::from(b));
+        }
         pem.push('\n');
     }
-    pem.push_str("-----END PRIVATE KEY-----\n");
+    pem.push_str(PEM_END);
     Secret::new(pem)
 }
 

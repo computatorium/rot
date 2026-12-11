@@ -6,8 +6,8 @@ use rot_kdbx::{Value, keeagent};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_sys::secret::Secret;
+use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
-use serde_json::{Map, Value as Json};
 use zeroize::Zeroizing;
 
 use super::{ARCHIVE_OUTPUT, Record, run, tool_error};
@@ -28,6 +28,108 @@ const MAX_FIELDS: usize = 2_000;
 const MAX_HISTORY: usize = 200;
 const MAX_FILES: usize = 100_000;
 const MAX_ATTACHMENTS: usize = 256;
+const MAX_ATTACHMENT_BYTES: usize = 512 << 20;
+const FILE_SEPARATOR: &str = "__";
+
+#[derive(Default)]
+enum Node {
+    #[default]
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Text(Zeroizing<String>),
+    List,
+    Object(Vec<(String, Node)>),
+}
+
+struct NodeVisitor;
+
+impl<'de> Visitor<'de> for NodeVisitor {
+    type Value = Node;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("a JSON value")
+    }
+
+    fn visit_bool<E>(self, v: bool) -> std::result::Result<Node, E> {
+        Ok(Node::Bool(v))
+    }
+
+    fn visit_i64<E>(self, v: i64) -> std::result::Result<Node, E> {
+        Ok(Node::Int(v))
+    }
+
+    fn visit_u64<E>(self, v: u64) -> std::result::Result<Node, E> {
+        Ok(i64::try_from(v).map_or_else(|_| Node::Text(Zeroizing::new(v.to_string())), Node::Int))
+    }
+
+    fn visit_f64<E>(self, v: f64) -> std::result::Result<Node, E> {
+        Ok(Node::Float(v))
+    }
+
+    fn visit_str<E>(self, v: &str) -> std::result::Result<Node, E> {
+        Ok(Node::Text(Zeroizing::new(v.to_string())))
+    }
+
+    fn visit_string<E>(self, v: String) -> std::result::Result<Node, E> {
+        Ok(Node::Text(Zeroizing::new(v)))
+    }
+
+    fn visit_unit<E>(self) -> std::result::Result<Node, E> {
+        Ok(Node::Null)
+    }
+
+    fn visit_none<E>(self) -> std::result::Result<Node, E> {
+        Ok(Node::Null)
+    }
+
+    fn visit_some<D: Deserializer<'de>>(self, d: D) -> std::result::Result<Node, D::Error> {
+        Node::deserialize(d)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Node, A::Error> {
+        while seq.next_element::<Node>()?.is_some() {}
+        Ok(Node::List)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Node, A::Error> {
+        let mut out = Vec::new();
+        while let Some((k, v)) = map.next_entry::<String, Node>()? {
+            out.push((k, v));
+        }
+        Ok(Node::Object(out))
+    }
+}
+
+impl<'de> Deserialize<'de> for Node {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Node, D::Error> {
+        d.deserialize_any(NodeVisitor)
+    }
+}
+
+impl Node {
+    fn field(&self, key: &str) -> Option<&Node> {
+        match self {
+            Node::Object(entries) => entries.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    fn first(&self) -> Option<(&str, &Node)> {
+        match self {
+            Node::Object(entries) => entries.first().map(|(k, v)| (k.as_str(), v)),
+            _ => None,
+        }
+    }
+
+    fn text(&self) -> Option<&str> {
+        match self {
+            Node::Text(t) => Some(t.as_str()),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -70,25 +172,25 @@ struct Item {
 #[serde(default, rename_all = "camelCase")]
 struct Details {
     login_fields: Vec<LoginField>,
-    notes_plain: Option<String>,
-    password: Option<String>,
+    notes_plain: Option<Zeroizing<String>>,
+    password: Option<Zeroizing<String>>,
     sections: Vec<Section>,
     password_history: Vec<OldPassword>,
     document_attributes: Option<Document>,
-    passkey: Option<Map<String, Json>>,
+    passkey: Option<Node>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct OldPassword {
-    value: String,
+    value: Zeroizing<String>,
     time: i64,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct LoginField {
-    value: Json,
+    value: Node,
     name: String,
     designation: String,
     #[serde(rename = "fieldType")]
@@ -114,7 +216,7 @@ struct Section {
 struct SectionField {
     title: String,
     id: String,
-    value: Map<String, Json>,
+    value: Node,
 }
 
 #[derive(Deserialize, Default)]
@@ -164,12 +266,13 @@ fn kind_field(kind: Kind, id: &str) -> Option<&'static str> {
     Some(name)
 }
 
-fn scalar(value: &Json) -> String {
+fn scalar(value: &Node) -> String {
     match value {
-        Json::String(s) => s.clone(),
-        Json::Number(n) => n.to_string(),
-        Json::Bool(b) => b.to_string(),
-        Json::Object(map) => map
+        Node::Text(s) => s.to_string(),
+        Node::Int(n) => n.to_string(),
+        Node::Float(n) => n.to_string(),
+        Node::Bool(b) => b.to_string(),
+        Node::Object(map) => map
             .iter()
             .filter_map(|(k, v)| {
                 let text = scalar(v);
@@ -177,7 +280,7 @@ fn scalar(value: &Json) -> String {
             })
             .collect::<Vec<_>>()
             .join(", "),
-        Json::Array(_) | Json::Null => String::new(),
+        Node::List | Node::Null => String::new(),
     }
 }
 
@@ -186,24 +289,21 @@ fn date(secs: i64) -> String {
     format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
 }
 
-fn typed(kind: &str, value: &Json) -> (String, bool) {
+fn typed(kind: &str, value: &Node) -> (String, bool) {
     match (kind, value) {
         ("concealed" | "creditCardNumber", v) => (scalar(v), true),
-        ("date", Json::Number(n)) => (n.as_i64().map(date).unwrap_or_default(), false),
-        ("monthYear", Json::Number(n)) => {
-            let n = n.as_i64().unwrap_or(0);
-            (format!("{:04}-{:02}", n / 100, n % 100), false)
-        }
-        ("email", Json::Object(map)) => (
-            map.get("email_address").map(scalar).unwrap_or_default(),
+        ("date", Node::Int(n)) => (date(*n), false),
+        ("monthYear", Node::Int(n)) => (format!("{:04}-{:02}", n / 100, n % 100), false),
+        ("email", Node::Object(_)) => (
+            value.field("email_address").map(scalar).unwrap_or_default(),
             false,
         ),
         (_, v) => (scalar(v), false),
     }
 }
 
-fn get<'a>(map: &'a Map<String, Json>, key: &str) -> &'a str {
-    map.get(key).and_then(Json::as_str).unwrap_or_default()
+fn get<'a>(map: &'a Node, key: &str) -> &'a str {
+    map.field(key).and_then(Node::text).unwrap_or_default()
 }
 
 fn clean_tag(tag: &str) -> String {
@@ -214,16 +314,18 @@ struct Archive<'a> {
     path: &'a Path,
     cancel: &'a CancelToken,
     names: Vec<String>,
+    used: std::cell::Cell<usize>,
 }
 
 impl Archive<'_> {
     fn attachment(&self, id: &str, name: &str) -> Option<(String, Zeroizing<Vec<u8>>)> {
-        if id.is_empty() {
+        if id.is_empty() || self.used.get() >= MAX_ATTACHMENT_BYTES {
             return None;
         }
         let stored = self.names.iter().find(|n| {
             n.strip_prefix(FILES)
-                .is_some_and(|rest| rest.starts_with(id))
+                .and_then(|rest| rest.strip_prefix(id))
+                .is_some_and(|rest| rest.starts_with(FILE_SEPARATOR))
         })?;
         let cmd = Cmd::tool("bsdtar")
             .ok()?
@@ -233,6 +335,12 @@ impl Archive<'_> {
             .arg(stored)
             .max_output(ARCHIVE_OUTPUT);
         let data = run(&cmd, self.cancel, "bsdtar").ok()?;
+        let used = self.used.get().saturating_add(data.len());
+        if used > MAX_ATTACHMENT_BYTES {
+            self.used.set(MAX_ATTACHMENT_BYTES);
+            return None;
+        }
+        self.used.set(used);
         let name = if name.is_empty() {
             stored.rsplit('/').next().unwrap_or(stored).to_string()
         } else {
@@ -275,14 +383,10 @@ impl Builder<'_> {
         }
     }
 
-    fn address(&mut self, map: &Map<String, Json>) {
+    fn address(&mut self, map: &Node) {
         let kind = self.draft.kind;
         if kind != Kind::Identity {
-            self.custom(
-                "Address".to_string(),
-                scalar(&Json::Object(map.clone())),
-                false,
-            );
+            self.custom("Address".to_string(), scalar(map), false);
             return;
         }
         for (key, name) in [
@@ -299,14 +403,13 @@ impl Builder<'_> {
         }
     }
 
-    fn ssh_key(&mut self, map: &Map<String, Json>, title: &str) {
+    fn ssh_key(&mut self, map: &Node, title: &str) {
         let private = get(map, "privateKey");
         if private.is_empty() {
             return;
         }
         let public = map
-            .get("metadata")
-            .and_then(Json::as_object)
+            .field("metadata")
             .map(|m| get(m, "publicKey"))
             .unwrap_or_default();
         if !public.is_empty() {
@@ -327,12 +430,12 @@ impl Builder<'_> {
         } else {
             file
         };
-        let mut key = private.to_string();
-        if !key.ends_with('\n') {
-            key.push('\n');
+        let mut key = Zeroizing::new(Vec::with_capacity(private.len() + 1));
+        key.extend_from_slice(private.as_bytes());
+        if !private.ends_with('\n') {
+            key.push(b'\n');
         }
-        self.attachments
-            .push((file.clone(), Zeroizing::new(key.into_bytes())));
+        self.attachments.push((file.clone(), key));
         self.attachments.push((
             SETTINGS_ATTACHMENT.to_string(),
             keeagent::write(&default_settings(&file)),
@@ -340,11 +443,11 @@ impl Builder<'_> {
     }
 
     fn field(&mut self, section: &str, field: &SectionField, title: &str) {
-        let Some((kind, value)) = field.value.iter().next() else {
+        let Some((kind, value)) = field.value.first() else {
             return;
         };
-        match (kind.as_str(), value) {
-            ("file", Json::Object(map)) => {
+        match (kind, value) {
+            ("file", map @ Node::Object(_)) => {
                 let id = [get(map, "attachmentId"), get(map, "documentId")]
                     .into_iter()
                     .find(|i| !i.is_empty())
@@ -353,8 +456,8 @@ impl Builder<'_> {
                 self.attach(found);
                 return;
             }
-            ("address", Json::Object(map)) => return self.address(map),
-            ("sshKey", Json::Object(map)) => return self.ssh_key(map, title),
+            ("address", map @ Node::Object(_)) => return self.address(map),
+            ("sshKey", map @ Node::Object(_)) => return self.ssh_key(map, title),
             _ => {}
         }
         let (text, protected) = typed(kind, value);
@@ -384,7 +487,7 @@ impl Builder<'_> {
         }
     }
 
-    fn passkey(&mut self, map: &Map<String, Json>) {
+    fn passkey(&mut self, map: &Node) {
         let relying_party = get(map, "rpId");
         let credential = passkey::normalise_id(get(map, "credentialId"));
         let private = get(map, "privateKey");
@@ -445,7 +548,10 @@ fn record(item: Item, mut folder: Vec<String>, archive: &Archive) -> (Record, Ve
     let title = item.overview.title.clone();
     let mut draft = kind.template();
     draft.title = item.overview.title;
-    draft.notes = details.notes_plain.unwrap_or_default();
+    draft.notes = details
+        .notes_plain
+        .map(|n| n.to_string())
+        .unwrap_or_default();
     draft.favourite = item.fav_index > 0;
     draft.tags = item
         .overview
@@ -478,7 +584,7 @@ fn record(item: Item, mut folder: Vec<String>, archive: &Archive) -> (Record, Ve
         }
     }
     if draft.password.is_empty() {
-        draft.password = Secret::new(details.password.unwrap_or_default());
+        draft.password = Secret::new(details.password.map(|p| p.to_string()).unwrap_or_default());
     }
     let mut urls: Vec<String> = Vec::new();
     urls.push(item.overview.url);
@@ -529,7 +635,7 @@ fn record(item: Item, mut folder: Vec<String>, archive: &Archive) -> (Record, Ve
         .into_iter()
         .filter(|p| !p.value.is_empty())
         .take(MAX_HISTORY)
-        .map(|p| (p.time, Secret::new(p.value)))
+        .map(|p| (p.time, Secret::new(p.value.to_string())))
         .collect();
     let notes = builder
         .notes
@@ -570,6 +676,7 @@ pub(crate) fn import(path: &Path, cancel: &CancelToken) -> Result<(Vec<Record>, 
         path,
         cancel,
         names,
+        used: std::cell::Cell::new(0),
     };
     let parsed: Data = serde_json::from_slice(&data)
         .map_err(|e| VaultError::Invalid(format!("not a 1Password export: {e}")))?;
