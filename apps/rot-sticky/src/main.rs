@@ -10,17 +10,19 @@ use rot_ui::standard;
 use crate::instance::Request;
 
 const USAGE: &str = "\
-Usage: rot-sticky [new|list]
+Usage: rot-sticky [new|list|login]
 
 Notes that stay on the desktop. One process owns every note; running
 rot-sticky again asks it to act.
 
   new             Open a new note.
   list            Show the list of notes.
+  login           Open the notes at login; exits at once when there are none.
   --version       Show the version.
   -h, --help      Show this help.
 
-Notes are files under ~/.local/share/rot/sticky.";
+Notes are files under $XDG_DATA_HOME/rot/sticky; deleted notes are kept
+for 30 days under $XDG_STATE_HOME/rot/sticky-trash.";
 
 enum Cli {
     Run(Request),
@@ -33,6 +35,7 @@ fn parse(args: &[String]) -> Result<Cli, String> {
         [a] if a == "-h" || a == "--help" => Ok(Cli::Help),
         [a] if a == "new" => Ok(Cli::Run(Request::New)),
         [a] if a == "list" => Ok(Cli::Run(Request::List)),
+        [a] if a == "login" => Ok(Cli::Run(Request::Login)),
         [o, ..] => Err(format!("unknown argument {o:?}")),
     }
 }
@@ -57,9 +60,13 @@ fn main() {
 }
 
 fn run(r: Request) -> Result<()> {
-    if instance::forward(r)? {
+    if r == Request::Login && !store::Store::any_notes() {
         return Ok(());
     }
+    let lock = match instance::claim(r)? {
+        instance::Claim::Owner(lock) => lock,
+        instance::Claim::Forwarded => return Ok(()),
+    };
     let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
     rot_ui::check_display()?;
     let tokens = rot_ui::theme::load_tokens_or_builtin();
@@ -68,6 +75,6 @@ fn run(r: Request) -> Result<()> {
         "org.rot.Sticky",
         &tokens,
         read,
-        |loaded, component| app::Sticky::new(loaded, component, &tokens, r),
+        |loaded, component| app::Sticky::new(loaded, component, &tokens, r, lock),
     )
 }

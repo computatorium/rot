@@ -19,14 +19,6 @@ keywords = ["colour", "color", "background"]
 help = "The paper colour of a new note. Each note keeps its own colour."
 
 [[key]]
-path = "sticky.float"
-group = "notes"
-type = "bool"
-default = false
-label = "Float on top"
-help = "New notes stay above windows. Otherwise they sit on the desktop beneath them."
-
-[[key]]
 path = "sticky.translucent"
 group = "notes"
 type = "bool"
@@ -47,20 +39,6 @@ name = "notes_list"
 chord = "Ctrl+L"
 scope = "global"
 label = "Show all notes"
-menu = "Note"
-
-[[command]]
-name = "collapse_note"
-chord = "Ctrl+M"
-scope = "global"
-label = "Collapse or expand"
-menu = "Note"
-
-[[command]]
-name = "float_note"
-chord = "Ctrl+Alt+F"
-scope = "global"
-label = "Float on top"
 menu = "Note"
 
 [[command]]

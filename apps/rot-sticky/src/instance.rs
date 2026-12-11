@@ -4,7 +4,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
+use rot_sys::lock::Lock;
 use rot_ui::Waker;
 
 const MAX_LINE: u64 = 64;
@@ -15,6 +16,7 @@ pub enum Request {
     Show,
     New,
     List,
+    Login,
 }
 
 impl Request {
@@ -23,6 +25,7 @@ impl Request {
             Request::Show => "show",
             Request::New => "new",
             Request::List => "list",
+            Request::Login => "login",
         }
     }
 
@@ -31,33 +34,42 @@ impl Request {
             "show" => Some(Request::Show),
             "new" => Some(Request::New),
             "list" => Some(Request::List),
+            "login" => Some(Request::Login),
             _ => None,
         }
     }
 }
 
-fn socket_path() -> Result<PathBuf> {
+fn runtime_path(name: &str) -> Result<PathBuf> {
     let dir = rot_sys::fsutil::xdg_runtime_dir().context("XDG_RUNTIME_DIR is not set")?;
-    Ok(dir.join("rot-sticky.sock"))
+    Ok(dir.join(name))
 }
 
-pub fn forward(r: Request) -> Result<bool> {
-    let path = socket_path()?;
-    let Ok(mut s) = UnixStream::connect(&path) else {
-        return Ok(false);
-    };
+pub enum Claim {
+    Owner(Lock),
+    Forwarded,
+}
+
+pub fn claim(r: Request) -> Result<Claim> {
+    if let Ok(lock) = Lock::try_acquire(&runtime_path("rot-sticky.lock")?) {
+        return Ok(Claim::Owner(lock));
+    }
+    let path = runtime_path("rot-sticky.sock")?;
+    let mut s = UnixStream::connect(&path).with_context(|| {
+        format!(
+            "rot-sticky is starting; {} is not ready yet",
+            path.display()
+        )
+    })?;
     s.set_write_timeout(Some(TIMEOUT))?;
     writeln!(s, "{}", r.word()).with_context(|| format!("writing to {}", path.display()))?;
-    Ok(true)
+    Ok(Claim::Forwarded)
 }
 
-pub fn serve(waker: Waker) -> Result<()> {
-    let path = socket_path()?;
+pub fn serve(_owner: &Lock, waker: Waker) -> Result<()> {
+    let path = runtime_path("rot-sticky.sock")?;
     if path.exists() {
-        if UnixStream::connect(&path).is_ok() {
-            bail!("another rot-sticky already listens on {}", path.display());
-        }
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
     }
     let listener =
         UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;

@@ -2,10 +2,9 @@
 Description=Rot Sticky: desktop notes
 PartOf=rot-session.target
 After=rot-session.target
-ConditionDirectoryNotEmpty=%h/.local/share/rot/sticky
 
 [Service]
-ExecStart=/usr/bin/rot-sticky
+ExecStart=/usr/bin/rot-sticky login
 Slice=app.slice
 Restart=on-failure
 RestartSec=2s

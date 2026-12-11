@@ -5229,6 +5229,7 @@ dependencies = [
  "getrandom 0.3.4",
  "rot-base",
  "rot-core",
+ "rot-desktop",
  "rot-sys",
  "rot-ui",
  "serde",

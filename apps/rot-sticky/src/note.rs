@@ -1,84 +1,30 @@
 use rot_ui::{
-    Align, Anchor, Container, Edge, Elide, Extent, FormatBar, Id, KeyboardMode, Label, Layer,
-    LayerSpec, Layout, LookOverride, Metrics, Paper, PointerArea, Space, SurfaceId, TextArea,
-    TextRole, Tokens, Tone, Ui, WidgetId, WindowSpec,
+    Align, Container, Edge, FormatBar, Id, Layout, LookOverride, Metrics, Paper, PointerArea,
+    Space, SurfaceId, TextArea, Tokens, Ui, WidgetId, WindowSpec,
 };
 
-use crate::store::{Note, Place};
+use crate::store::Note;
 
 pub const TAG_STRIP: u64 = 1;
 pub const TAG_GRIP: u64 = 2;
 
-const NAMESPACE: &str = "rot-sticky";
-
 pub struct View {
     pub surface: SurfaceId,
-    pub output: String,
-    pub place: Place,
     pub text: Id<TextArea>,
     pub bar: FormatBar,
     pub bar_shown: bool,
     strip: Id<Container>,
-    title: Id<Label>,
-    body: Id<Container>,
 }
 
 pub struct Parts {
     text: Id<TextArea>,
     bar: FormatBar,
     strip: Id<Container>,
-    title: Id<Label>,
-    body: Id<Container>,
 }
 
-pub fn strip_px(m: &Metrics) -> u32 {
-    rot_base::px(m.bar_h, 1.0).max(1) as u32
-}
-
-pub fn default_place(m: &Metrics, index: usize) -> Place {
-    let step = rot_base::px(m.bar_h, 1.0) * i32::try_from(index % 8).unwrap_or_default();
-    let edge = rot_base::px(m.xxl, 1.0);
-    Place {
-        x: edge + step,
-        y: edge + step,
-        w: rot_base::px(m.note.0, 1.0).max(1) as u32,
-        h: rot_base::px(m.note.1, 1.0).max(1) as u32,
-    }
-}
-
-pub fn min_size(m: &Metrics) -> (u32, u32) {
-    let side = rot_base::px(m.control_h * 3.0, 1.0).max(1) as u32;
-    (side, side + strip_px(m))
-}
-
-pub fn layer(m: &Metrics, note: &Note, place: Place) -> LayerSpec {
-    LayerSpec {
-        namespace: NAMESPACE.into(),
-        layer: if note.float {
-            Layer::Top
-        } else {
-            Layer::Bottom
-        },
-        anchor: Anchor {
-            top: true,
-            left: true,
-            bottom: false,
-            right: false,
-        },
-        width: Extent::Px(place.w),
-        height: Extent::Px(if note.collapsed { strip_px(m) } else { place.h }),
-        margin_top: Extent::Px(u32::try_from(place.y).unwrap_or_default()),
-        margin_right: 0,
-        margin_bottom: 0,
-        margin_left: place.x,
-        keyboard: KeyboardMode::OnDemand,
-        exclusive_zone: 0,
-        opaque: false,
-    }
-}
-
-pub fn window(m: &Metrics, note: &Note, place: Place) -> WindowSpec {
-    WindowSpec::layer("Note", layer(m, note, place))
+pub fn window(m: &Metrics, note: &Note, app_id: &str) -> WindowSpec {
+    let px = |v: f32| u32::try_from(rot_base::px(v, 1.0).max(1)).unwrap_or(1);
+    WindowSpec::toplevel("Note", app_id, px(m.note.0), px(m.note.1)).tagged(note.tag())
 }
 
 pub fn build(tokens: &Tokens, note: &Note) -> (Ui, Parts) {
@@ -98,18 +44,6 @@ pub fn build(tokens: &Tokens, note: &Note) -> (Ui, Parts) {
             .grow(1.0)
             .align(Align::Center)
             .pad_xy(Space::Sm, Space::None),
-    );
-    let title = ui.add(
-        strip,
-        Label::new(note.title()).elide(Elide::End).tone(Tone::Muted),
-        Layout::default().grow(1.0),
-    );
-    ui.set_look(
-        title,
-        LookOverride {
-            text: Some(TextRole::Caption),
-            ..LookOverride::default()
-        },
     );
     let body = ui.add(root, Container::new(), Layout::column().grow(1.0));
     let text = ui.add(
@@ -135,30 +69,17 @@ pub fn build(tokens: &Tokens, note: &Note) -> (Ui, Parts) {
         Layout::default().width(strip_h),
     );
     ui.set_focus(Some(text.into()));
-    (
-        ui,
-        Parts {
-            text,
-            bar,
-            strip,
-            title,
-            body,
-        },
-    )
+    (ui, Parts { text, bar, strip })
 }
 
 impl Parts {
-    pub fn into_view(self, surface: SurfaceId, output: String, place: Place) -> View {
+    pub fn into_view(self, surface: SurfaceId) -> View {
         View {
             surface,
-            output,
-            place,
             text: self.text,
             bar: self.bar,
             bar_shown: false,
             strip: self.strip,
-            title: self.title,
-            body: self.body,
         }
     }
 }
@@ -199,13 +120,6 @@ pub fn style(ui: &mut Ui, v: &View, paper: Paper, translucent: bool) {
 }
 
 impl View {
-    pub fn show_state(&self, ui: &mut Ui, note: &Note) {
-        ui.set_hidden(self.body, note.collapsed);
-        ui.set_hidden(self.title, !note.collapsed);
-        let title = note.title();
-        ui.update(self.title, |l| l.set_text(title));
-    }
-
     pub fn set_bar(&mut self, ui: &mut Ui, shown: bool) {
         self.bar_shown = shown;
         ui.set_hidden(self.bar.id(), !shown);

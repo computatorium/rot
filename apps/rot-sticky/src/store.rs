@@ -1,18 +1,19 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
 
 use rot_ui::Paper;
-use rot_ui::{HtmlError, RichDocument, RichText, from_html, to_html};
+use rot_ui::{HtmlError, RichDocument, RichText, from_html, import_html, to_html};
 
 const EXT: &str = "html";
 const MAX_NOTE: u64 = 16 * 1024 * 1024;
 const TITLE_CHARS: usize = 60;
 
 const PAPER: &str = "rot:paper";
-const FLOAT: &str = "rot:float";
-const COLLAPSED: &str = "rot:collapsed";
 const TRANSLUCENT: &str = "rot:translucent";
-const PLACE: &str = "rot:place";
+const TAG_PREFIX: &str = "note-";
+const KEPT: &str = ".unreadable";
+const KEEP_DELETED_SECS: i64 = 30 * 24 * 60 * 60;
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -75,52 +76,20 @@ impl fmt::Display for NoteId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Place {
-    pub x: i32,
-    pub y: i32,
-    pub w: u32,
-    pub h: u32,
-}
-
-impl Place {
-    fn parse(s: &str) -> Option<(String, Place)> {
-        let mut it = s.splitn(5, ' ');
-        let mut num = || it.next()?.parse::<i64>().ok();
-        let (x, y, w, h) = (num()?, num()?, num()?, num()?);
-        let output = it.next()?.to_string();
-        Some((
-            output,
-            Place {
-                x: i32::try_from(x).ok()?,
-                y: i32::try_from(y).ok()?,
-                w: u32::try_from(w).ok()?,
-                h: u32::try_from(h).ok()?,
-            },
-        ))
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
     pub id: NoteId,
     pub paper: Paper,
-    pub float: bool,
-    pub collapsed: bool,
     pub translucent: bool,
-    pub places: Vec<(String, Place)>,
     pub body: RichText,
 }
 
 impl Note {
-    pub fn new(paper: Paper, float: bool, translucent: bool) -> Note {
+    pub fn new(id: NoteId, paper: Paper, translucent: bool) -> Note {
         Note {
-            id: NoteId::fresh(),
+            id,
             paper,
-            float,
-            collapsed: false,
             translucent,
-            places: Vec::new(),
             body: RichText::plain(""),
         }
     }
@@ -140,60 +109,53 @@ impl Note {
         t
     }
 
-    pub fn place_on(&self, output: &str) -> Option<Place> {
-        self.places
-            .iter()
-            .find(|(o, _)| o == output)
-            .map(|(_, p)| *p)
-    }
-
-    pub fn set_place(&mut self, output: &str, p: Place) {
-        match self.places.iter_mut().find(|(o, _)| o == output) {
-            Some((_, q)) => *q = p,
-            None => self.places.push((output.to_string(), p)),
-        }
+    pub fn tag(&self) -> String {
+        format!("{TAG_PREFIX}{}", self.id)
     }
 
     pub fn document(&self) -> RichDocument {
         let flag = |b: bool| if b { "true" } else { "false" }.to_string();
-        let mut meta = vec![
-            (PAPER.to_string(), self.paper.as_str().to_string()),
-            (FLOAT.to_string(), flag(self.float)),
-            (COLLAPSED.to_string(), flag(self.collapsed)),
-            (TRANSLUCENT.to_string(), flag(self.translucent)),
-        ];
-        meta.extend(self.places.iter().map(|(o, p)| {
-            (
-                PLACE.to_string(),
-                format!("{} {} {} {} {o}", p.x, p.y, p.w, p.h),
-            )
-        }));
         RichDocument {
             title: self.title(),
-            meta,
+            meta: vec![
+                (PAPER.to_string(), self.paper.as_str().to_string()),
+                (TRANSLUCENT.to_string(), flag(self.translucent)),
+            ],
             body: self.body.clone(),
         }
     }
 
     fn from_document(id: NoteId, doc: RichDocument) -> Note {
-        let flag = |k: &str| doc.meta(k).next() == Some("true");
         let paper = doc
             .meta(PAPER)
             .next()
             .and_then(|p| p.parse().ok())
             .unwrap_or_default();
-        let (float, collapsed, translucent) = (flag(FLOAT), flag(COLLAPSED), flag(TRANSLUCENT));
-        let places = doc.meta(PLACE).filter_map(Place::parse).collect();
+        let translucent = doc.meta(TRANSLUCENT).next() == Some("true");
         Note {
             id,
             paper,
-            float,
-            collapsed,
             translucent,
-            places,
             body: doc.body,
         }
     }
+}
+
+#[derive(Debug)]
+pub struct Unreadable {
+    pub path: PathBuf,
+    pub error: StoreError,
+}
+
+pub struct Deleted {
+    pub id: NoteId,
+    pub title: String,
+    pub when: i64,
+}
+
+pub struct Loaded {
+    pub notes: Vec<Note>,
+    pub unreadable: Vec<Unreadable>,
 }
 
 pub struct Store {
@@ -201,11 +163,34 @@ pub struct Store {
     trash: PathBuf,
 }
 
+fn note_dir() -> Result<PathBuf, StoreError> {
+    Ok(rot_sys::fsutil::xdg_data_home()
+        .map_err(StoreError::NoDir)?
+        .join("rot/sticky"))
+}
+
+fn note_files(dir: &Path) -> std::io::Result<impl Iterator<Item = (NoteId, PathBuf)> + use<>> {
+    Ok(std::fs::read_dir(dir)?.flatten().filter_map(|e| {
+        let path = e.path();
+        let id = path
+            .extension()
+            .filter(|e| *e == EXT)
+            .and_then(|_| path.file_stem()?.to_str())
+            .and_then(NoteId::parse)?;
+        Some((id, path))
+    }))
+}
+
 impl Store {
+    pub fn any_notes() -> bool {
+        note_dir()
+            .ok()
+            .and_then(|d| note_files(&d).ok())
+            .is_some_and(|mut it| it.next().is_some())
+    }
+
     pub fn open() -> Result<Store, StoreError> {
-        let dir = rot_sys::fsutil::xdg_data_home()
-            .map_err(StoreError::NoDir)?
-            .join("rot/sticky");
+        let dir = note_dir()?;
         let trash = rot_sys::fsutil::xdg_state_home()
             .map_err(StoreError::NoDir)?
             .join("rot/sticky-trash");
@@ -228,27 +213,29 @@ impl Store {
         Ok(Note::from_document(id, doc))
     }
 
-    pub fn load_all(&self) -> (Vec<Note>, Vec<StoreError>) {
-        let (mut notes, mut errors) = (Vec::new(), Vec::new());
-        let entries = match std::fs::read_dir(&self.dir) {
-            Ok(e) => e,
-            Err(e) => return (notes, vec![io(&self.dir)(e)]),
+    pub fn load_all(&self) -> Result<Loaded, StoreError> {
+        let mut out = Loaded {
+            notes: Vec::new(),
+            unreadable: Vec::new(),
         };
-        for path in entries.flatten().map(|e| e.path()) {
-            let id = path
-                .extension()
-                .filter(|e| *e == EXT)
-                .and_then(|_| path.file_stem()?.to_str())
-                .and_then(NoteId::parse);
-            if let Some(id) = id {
-                match Store::read(&path, id) {
-                    Ok(n) => notes.push(n),
-                    Err(e) => errors.push(e),
-                }
+        for (id, path) in note_files(&self.dir).map_err(io(&self.dir))? {
+            match Store::read(&path, id) {
+                Ok(n) => out.notes.push(n),
+                Err(error) => out.unreadable.push(Unreadable { path, error }),
             }
         }
-        notes.sort_by_key(|n| n.id.0);
-        (notes, errors)
+        out.notes.sort_by_key(|n| n.id.0);
+        out.unreadable.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(out)
+    }
+
+    pub fn fresh_id(&self) -> NoteId {
+        loop {
+            let id = NoteId::fresh();
+            if !id.file(&self.dir).exists() && !id.file(&self.trash).exists() {
+                return id;
+            }
+        }
     }
 
     pub fn save(&self, note: &Note) -> Result<(), StoreError> {
@@ -257,28 +244,68 @@ impl Store {
             .map_err(|source| StoreError::Write { path, source })
     }
 
+    pub fn recover(&self, bad: &Unreadable) -> Result<Note, StoreError> {
+        let bytes =
+            rot_sys::fsutil::read_bytes_capped(&bad.path, MAX_NOTE).map_err(io(&bad.path))?;
+        let mut note = Note::new(self.fresh_id(), Paper::default(), false);
+        note.body = import_html(&String::from_utf8_lossy(&bytes));
+        self.save(&note)?;
+        let mut kept = bad.path.clone().into_os_string();
+        kept.push(KEPT);
+        rot_sys::fsutil::rename_noreplace(&bad.path, Path::new(&kept)).map_err(io(&bad.path))?;
+        Ok(note)
+    }
+
     pub fn trash(&self, id: NoteId) -> Result<(), StoreError> {
-        let from = id.file(&self.dir);
-        std::fs::rename(&from, id.file(&self.trash)).map_err(io(&from))
+        let (from, to) = (id.file(&self.dir), id.file(&self.trash));
+        std::fs::rename(&from, &to).map_err(io(&from))?;
+        let now = UNIX_EPOCH + Duration::from_secs(rot_core::fmt::now().unsigned_abs());
+        std::fs::File::options()
+            .write(true)
+            .open(&to)
+            .and_then(|f| f.set_modified(now))
+            .map_err(io(&to))
     }
 
     pub fn restore(&self, id: NoteId) -> Result<Note, StoreError> {
-        let from = id.file(&self.trash);
-        let to = id.file(&self.dir);
-        std::fs::rename(&from, &to).map_err(io(&from))?;
-        Store::read(&to, id)
+        let (from, to) = (id.file(&self.trash), id.file(&self.dir));
+        let note = Store::read(&from, id)?;
+        rot_sys::fsutil::rename_noreplace(&from, &to).map_err(io(&from))?;
+        Ok(note)
     }
 
-    pub fn empty_trash(&self) -> Vec<StoreError> {
-        let Ok(entries) = std::fs::read_dir(&self.trash) else {
+    pub fn deleted(&self) -> Result<Vec<Deleted>, StoreError> {
+        let mut out = Vec::new();
+        for (id, path) in note_files(&self.trash).map_err(io(&self.trash))? {
+            let when = deleted_at(&path);
+            let title = Store::read(&path, id)
+                .map(|n| n.title())
+                .unwrap_or_default();
+            out.push(Deleted { id, title, when });
+        }
+        out.sort_by_key(|d| std::cmp::Reverse(d.when));
+        Ok(out)
+    }
+
+    pub fn expire(&self) -> Vec<StoreError> {
+        let cutoff = rot_core::fmt::now() - KEEP_DELETED_SECS;
+        let Ok(files) = note_files(&self.trash) else {
             return Vec::new();
         };
-        entries
-            .flatten()
-            .map(|e| e.path())
-            .filter_map(|p| std::fs::remove_file(&p).err().map(|e| io(&p)(e)))
+        files
+            .filter(|(_, p)| deleted_at(p) < cutoff)
+            .filter_map(|(_, p)| std::fs::remove_file(&p).err().map(|e| io(&p)(e)))
             .collect()
     }
+}
+
+fn deleted_at(path: &Path) -> i64 {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -15,6 +15,5 @@ pub struct Config {
 #[serde(deny_unknown_fields, default)]
 pub struct Sticky {
     pub paper: Paper,
-    pub float: bool,
     pub translucent: bool,
 }

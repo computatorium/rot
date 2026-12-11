@@ -1,20 +1,24 @@
 use std::time::Duration;
 
 use rot_core::config::{LayerTexts, Loaded};
+use rot_sys::lock::Lock;
 use rot_ui::standard::{Component, MenuSpec, problem_line, standard_menu_bar};
 use rot_ui::{
-    About, BUTTON_LEFT, BUTTON_RIGHT, DialogId, DialogResult, Event, FileDialog, Host, Id, Layer,
-    Layout, List, ListRow, Menu, MenuBar, MenuItem, Message, Metrics, MultiApp, OutputEvent, Paper,
-    Point, PointerEvent, SearchField, StatusBar, StatusReport, SurfaceId, TextArea, Tokens,
-    ToolStrip, Ui, Waker, WidgetId, WindowSize, WindowSpec, about_dialog,
+    About, BUTTON_LEFT, BUTTON_RIGHT, DialogId, DialogResult, Event, FileDialog, Host, Id, Label,
+    Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, Message, MessageDialog,
+    Metrics, MultiApp, Paper, Point, PointerEvent, SearchField, Space, StatusBar, StatusReport,
+    SurfaceId, TextArea, TextRole, Tokens, ToolStrip, Ui, Waker, WidgetId, WindowSize, WindowSpec,
+    about_dialog,
 };
 
 use crate::config::Config;
 use crate::instance::{self, Request};
 use crate::note::{self, TAG_GRIP, TAG_STRIP, View};
-use crate::store::{Export, Note, NoteId, Place, Store};
+use crate::store::{Deleted, Export, Note, NoteId, Store, Unreadable};
 
 const SAVE_DELAY: Duration = Duration::from_millis(400);
+
+const SAFE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
 pub const ABOUT: About = rot_ui::about!("Sticky", "text-x-generic");
 
@@ -22,7 +26,13 @@ const APP_ID: &str = "org.rot.Sticky";
 
 struct Flush;
 
-struct Reopen;
+struct Terminate;
+
+struct LinkFailed(String);
+
+enum Tag {
+    Link(String),
+}
 
 struct Entry {
     note: Note,
@@ -31,19 +41,9 @@ struct Entry {
 }
 
 #[derive(Clone, Copy)]
-enum Drag {
-    Move {
-        surface: SurfaceId,
-        x: f32,
-        y: f32,
-    },
-    Resize {
-        surface: SurfaceId,
-        x: f32,
-        y: f32,
-        w: u32,
-        h: u32,
-    },
+enum Row {
+    Note(NoteId),
+    Unreadable(usize),
 }
 
 struct ListWin {
@@ -51,8 +51,10 @@ struct ListWin {
     menu: Id<MenuBar>,
     search: Id<SearchField>,
     list: Id<List>,
+    trash_title: Id<Label>,
+    trash: Id<List>,
     status: Id<StatusBar>,
-    rows: Vec<NoteId>,
+    rows: Vec<Row>,
 }
 
 impl StatusReport for ListWin {
@@ -74,13 +76,14 @@ pub struct Sticky {
     tokens: Tokens,
     store: Option<Store>,
     entries: Vec<Entry>,
+    unreadable: Vec<Unreadable>,
+    deleted: Vec<Deleted>,
+    undo: Vec<NoteId>,
     list: Option<ListWin>,
-    deleted: Vec<NoteId>,
     exports: Vec<Pending>,
-    drag: Option<Drag>,
-    raised: Option<NoteId>,
     waker: Option<Waker>,
     first: Request,
+    owner: Lock,
 }
 
 fn paper_command(c: &str) -> Option<Paper> {
@@ -100,9 +103,7 @@ fn note_menu(note: &Note, bar: bool) -> Menu {
         MenuItem::new("Show all notes", "notes_list"),
         MenuItem::separator(),
         MenuItem::submenu("Paper", Menu::new(papers)),
-        MenuItem::new("Float on top", "float_note").checkable(note.float),
         MenuItem::new("Translucent", "translucent_note").checkable(note.translucent),
-        MenuItem::new("Collapse", "collapse_note").checkable(note.collapsed),
         MenuItem::new("Formatting bar", "format_bar").checkable(bar),
         MenuItem::separator(),
         MenuItem::new("Export as text\u{2026}", "export_text"),
@@ -116,16 +117,10 @@ fn note_menu(note: &Note, bar: bool) -> Menu {
     ])
 }
 
-fn clamp_place(p: Place, size: Option<(i32, i32)>, strip: u32) -> Place {
-    let Some((ow, oh)) = size else { return p };
-    let w = i32::try_from(p.w).unwrap_or(i32::MAX).min(ow.max(1));
-    let strip = i32::try_from(strip).unwrap_or_default();
-    Place {
-        x: p.x.clamp(0, (ow - w).max(0)),
-        y: p.y.clamp(0, (oh - strip).max(0)),
-        w: u32::try_from(w).unwrap_or(p.w),
-        h: p.h,
-    }
+fn scheme(url: &str) -> String {
+    url.split_once(':')
+        .map(|(s, _)| s.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 impl Sticky {
@@ -134,6 +129,7 @@ impl Sticky {
         component: Component,
         tokens: &Tokens,
         first: Request,
+        owner: Lock,
     ) -> Sticky {
         let s = Sticky {
             cfg: loaded.value,
@@ -141,13 +137,14 @@ impl Sticky {
             tokens: tokens.clone(),
             store: None,
             entries: Vec::new(),
-            list: None,
+            unreadable: Vec::new(),
             deleted: Vec::new(),
+            undo: Vec::new(),
+            list: None,
             exports: Vec::new(),
-            drag: None,
-            raised: None,
             waker: None,
             first,
+            owner,
         };
         if let Some(p) = problem_line(&loaded.problems) {
             s.report_quiet(&p);
@@ -203,52 +200,27 @@ impl Sticky {
 
     fn open(&mut self, host: &mut Host<'_>, i: usize) {
         let m = self.metrics();
-        let outputs = host.outputs().to_vec();
         let Some(entry) = self.entries.get(i) else {
             return;
         };
         if entry.view.is_some() {
             return;
         }
-        let keyed = |o: &&rot_ui::OutputInfo| o.key().is_some();
-        let Some(out) = outputs
-            .iter()
-            .filter(keyed)
-            .find(|o| o.key().is_some_and(|k| entry.note.place_on(k).is_some()))
-            .or_else(|| outputs.iter().find(keyed))
-        else {
-            return;
-        };
-        let key = out.key().unwrap_or_default().to_string();
-        let place = clamp_place(
-            entry
-                .note
-                .place_on(&key)
-                .unwrap_or_else(|| note::default_place(&m, i)),
-            out.logical_size,
-            note::strip_px(&m),
-        );
         let (ui, parts) = note::build(&self.tokens, &entry.note);
-        let spec = note::window(&m, &entry.note, place);
-        let surface = match host.open(spec, Some(out.id), ui) {
+        let spec = note::window(&m, &entry.note, APP_ID);
+        let surface = match host.open(spec, None, ui) {
             Ok(s) => s,
             Err(e) => {
                 self.report(host, format!("cannot open a note: {e:#}"));
                 return;
             }
         };
-        let view = parts.into_view(surface, key.clone(), place);
+        let view = parts.into_view(surface);
         if let Some(ui) = host.ui(surface) {
             note::style(ui, &view, entry.note.paper, entry.note.translucent);
-            view.show_state(ui, &entry.note);
         }
-        let fresh = entry.note.place_on(&key) != Some(place);
         if let Some(e) = self.entries.get_mut(i) {
-            e.note.set_place(&key, place);
             e.view = Some(view);
-        }
-        if fresh {
-            self.mark(i);
         }
         self.bind(host, surface);
     }
@@ -271,8 +243,10 @@ impl Sticky {
         }
     }
 
-    fn flush(&mut self, host: &mut Host<'_>) {
-        let Some(store) = &self.store else { return };
+    fn save_dirty(&mut self) -> Vec<String> {
+        let Some(store) = &self.store else {
+            return Vec::new();
+        };
         let mut errors = Vec::new();
         for e in self.entries.iter_mut().filter(|e| e.dirty) {
             e.dirty = false;
@@ -280,24 +254,42 @@ impl Sticky {
                 errors.push(err.to_string());
             }
         }
-        for err in errors {
+        errors
+    }
+
+    fn flush(&mut self, host: &mut Host<'_>) {
+        for err in self.save_dirty() {
             self.report(host, err);
         }
     }
 
-    fn new_note(&mut self, host: &mut Host<'_>) {
-        let s = &self.cfg.sticky;
-        let note = Note::new(s.paper, s.float, s.translucent);
+    fn adopt(&mut self, host: &mut Host<'_>, note: Note) {
         self.entries.push(Entry {
             note,
             view: None,
             dirty: false,
         });
-        let i = self.entries.len() - 1;
-        self.mark(i);
-        self.open(host, i);
+        self.open(host, self.entries.len().saturating_sub(1));
+    }
+
+    fn new_note(&mut self, host: &mut Host<'_>) {
+        let id = self
+            .store
+            .as_ref()
+            .map_or_else(NoteId::fresh, Store::fresh_id);
+        let s = &self.cfg.sticky;
+        self.adopt(host, Note::new(id, s.paper, s.translucent));
+        self.mark(self.entries.len().saturating_sub(1));
         self.flush(host);
         self.refill(host);
+    }
+
+    fn reload_deleted(&mut self, host: &mut Host<'_>) {
+        let Some(store) = &self.store else { return };
+        match store.deleted() {
+            Ok(d) => self.deleted = d,
+            Err(e) => self.report(host, e.to_string()),
+        }
     }
 
     fn delete(&mut self, host: &mut Host<'_>, i: usize) {
@@ -309,48 +301,54 @@ impl Sticky {
         if let Some(v) = &e.view {
             host.close(v.surface);
         }
-        if self.raised == Some(e.note.id) {
-            self.raised = None;
-        }
         let Some(store) = &self.store else { return };
         match store.trash(e.note.id) {
             Ok(()) => {
-                self.deleted.push(e.note.id);
-                self.say(host, "Note deleted.");
+                self.undo.push(e.note.id);
+                self.say(host, "Note moved to Recently deleted.");
             }
             Err(err) => self.report(host, err.to_string()),
         }
+        self.reload_deleted(host);
+        self.refill(host);
+    }
+
+    fn restore(&mut self, host: &mut Host<'_>, id: NoteId) {
+        self.undo.retain(|u| *u != id);
+        let Some(store) = &self.store else { return };
+        match store.restore(id) {
+            Ok(note) => self.adopt(host, note),
+            Err(err) => self.report(host, err.to_string()),
+        }
+        self.reload_deleted(host);
         self.refill(host);
     }
 
     fn undo_delete(&mut self, host: &mut Host<'_>) {
-        let Some(id) = self.deleted.pop() else {
-            self.say(host, "Nothing to undo.");
-            return;
-        };
-        let Some(store) = &self.store else { return };
-        match store.restore(id) {
-            Ok(note) => {
-                self.entries.push(Entry {
-                    note,
-                    view: None,
-                    dirty: false,
-                });
-                self.open(host, self.entries.len() - 1);
-                self.refill(host);
-            }
-            Err(err) => self.report(host, err.to_string()),
+        match self.undo.pop() {
+            Some(id) => self.restore(host, id),
+            None => self.say(host, "Nothing to undo."),
         }
     }
 
-    fn relayer(&self, host: &mut Host<'_>, i: usize) {
-        let Some(e) = self.entries.get(i) else { return };
-        let Some(v) = &e.view else { return };
-        let mut spec = note::layer(&self.metrics(), &e.note, v.place);
-        if self.raised == Some(e.note.id) {
-            spec.layer = Layer::Top;
+    fn recover(&mut self, host: &mut Host<'_>, k: usize) {
+        let Some(store) = &self.store else { return };
+        let Some(bad) = self.unreadable.get(k) else {
+            return;
+        };
+        match store.recover(bad) {
+            Ok(note) => {
+                let name = bad.path.display().to_string();
+                self.unreadable.remove(k);
+                self.adopt(host, note);
+                self.say(
+                    host,
+                    &format!("Recovered as a new note; the original is kept as {name}.unreadable."),
+                );
+            }
+            Err(err) => self.report(host, err.to_string()),
         }
-        host.set_layer(v.surface, spec);
+        self.refill(host);
     }
 
     fn restyle(&self, host: &mut Host<'_>, i: usize) {
@@ -358,7 +356,6 @@ impl Sticky {
         let Some(v) = &e.view else { return };
         if let Some(ui) = host.ui(v.surface) {
             note::style(ui, v, e.note.paper, e.note.translucent);
-            v.show_state(ui, &e.note);
         }
     }
 
@@ -368,7 +365,6 @@ impl Sticky {
         };
         f(&mut e.note);
         self.restyle(host, i);
-        self.relayer(host, i);
         self.mark(i);
         self.refill(host);
     }
@@ -424,6 +420,38 @@ impl Sticky {
         true
     }
 
+    fn link(&mut self, host: &mut Host<'_>, surface: SurfaceId, url: String) {
+        if SAFE_SCHEMES.contains(&scheme(&url).as_str()) {
+            self.launch(url);
+            return;
+        }
+        let spec = MessageDialog::confirm(
+            "Open link",
+            "This link does not open a web page or an email. Open it anyway?",
+            "Open",
+        )
+        .change(url.clone())
+        .spec();
+        if let Some(ui) = host.ui(surface) {
+            ui.open_dialog_tagged(spec, Tag::Link(url));
+        }
+    }
+
+    fn launch(&self, url: String) {
+        let Some(w) = &self.waker else { return };
+        let job = w.spawn_job("rot-sticky-open", move || {
+            LinkFailed(
+                rot_desktop::launch::open_uri(&url)
+                    .err()
+                    .map(|e| format!("{e:#}"))
+                    .unwrap_or_default(),
+            )
+        });
+        if let Err(e) = job {
+            self.report_quiet(&format!("cannot open the link: {e}"));
+        }
+    }
+
     fn open_list(&mut self, host: &mut Host<'_>) {
         if self.list.is_some() {
             return;
@@ -450,6 +478,25 @@ impl Sticky {
             List::new(Vec::new()).activate_on_click(true),
             Layout::default().grow(1.0),
         );
+        let trash_title = ui.add(
+            root,
+            Label::new("Recently deleted"),
+            Layout::default().pad_xy(Space::Md, Space::Sm),
+        );
+        ui.set_look(
+            trash_title,
+            rot_ui::LookOverride {
+                text: Some(TextRole::Caption),
+                ..rot_ui::LookOverride::default()
+            },
+        );
+        let trash = ui.add(
+            root,
+            List::new(Vec::new())
+                .activate_on_click(true)
+                .visible_rows(4),
+            Layout::default(),
+        );
         let status = ui.add(root, StatusBar::new(), Layout::default());
         ui.set_focus(Some(search.into()));
         let spec = WindowSpec::sized(&ui, "Notes", APP_ID, WindowSize::Compact);
@@ -460,10 +507,13 @@ impl Sticky {
                     menu,
                     search,
                     list,
+                    trash_title,
+                    trash,
                     status,
                     rows: Vec::new(),
                 });
                 self.bind(host, surface);
+                self.reload_deleted(host);
                 self.refill(host);
             }
             Err(e) => self.report_quiet(&format!("cannot open the notes list: {e:#}")),
@@ -490,31 +540,49 @@ impl Sticky {
                 title
             };
             rows.push(ListRow::new(text).detail(e.note.paper.label()));
-            l.rows.push(e.note.id);
+            l.rows.push(Row::Note(e.note.id));
+        }
+        for (k, bad) in self.unreadable.iter().enumerate() {
+            let name = bad
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            rows.push(
+                ListRow::new(format!("Unreadable note {name}"))
+                    .icon("dialog-warning")
+                    .caption(format!("{}. Open to recover its text.", bad.error)),
+            );
+            l.rows.push(Row::Unreadable(k));
         }
         ui.update(l.list, |w| w.set_rows(rows));
+        let now = rot_core::fmt::now();
+        let trash: Vec<ListRow> = self
+            .deleted
+            .iter()
+            .map(|d| {
+                let title = if d.title.is_empty() {
+                    "Empty note"
+                } else {
+                    &d.title
+                };
+                ListRow::new(title).detail(rot_core::fmt::ago(d.when, now))
+            })
+            .collect();
+        let none = trash.is_empty();
+        ui.set_hidden(l.trash_title, none);
+        ui.set_hidden(l.trash, none);
+        ui.update(l.trash, |w| w.set_rows(trash));
     }
 
     fn raise(&mut self, host: &mut Host<'_>, id: NoteId) {
-        let before = self.raised.replace(id);
-        if let Some(prev) = before.and_then(|p| self.index_by_id(p)) {
-            self.raised = None;
-            self.relayer(host, prev);
-            self.raised = Some(id);
-        }
         let Some(i) = self.index_by_id(id) else {
             return;
         };
-        if self.entries.get(i).is_some_and(|e| e.note.collapsed) {
-            self.change(host, i, |n| n.collapsed = false);
+        if let Some(v) = self.entries.get_mut(i).and_then(|e| e.view.take()) {
+            host.close(v.surface);
         }
-        self.relayer(host, i);
-    }
-
-    fn lower(&mut self, host: &mut Host<'_>) {
-        if let Some(i) = self.raised.take().and_then(|id| self.index_by_id(id)) {
-            self.relayer(host, i);
-        }
+        self.open(host, i);
     }
 
     fn request(&mut self, host: &mut Host<'_>, r: Request, remote: bool) {
@@ -523,8 +591,13 @@ impl Sticky {
             Request::List => self.open_list(host),
             Request::Show if self.entries.is_empty() => self.new_note(host),
             Request::Show if remote => self.open_list(host),
-            Request::Show => {}
+            Request::Show | Request::Login => {}
         }
+    }
+
+    fn quit(&mut self, host: &mut Host<'_>) {
+        self.flush(host);
+        host.quit();
     }
 
     fn command(&mut self, host: &mut Host<'_>, surface: SurfaceId, c: &str) {
@@ -539,21 +612,19 @@ impl Sticky {
             ("new_note", _) => self.new_note(host),
             ("notes_list", _) => self.open_list(host),
             ("undo_delete", _) => self.undo_delete(host),
-            ("quit", _) => {
-                self.flush(host);
-                host.quit();
-            }
+            ("quit", _) => self.quit(host),
             ("close", None) => {
                 if let Some(l) = self.list.take() {
                     host.close(l.surface);
-                    self.lower(host);
+                }
+            }
+            ("close", Some(i)) => {
+                self.flush(host);
+                if let Some(v) = self.entries.get_mut(i).and_then(|e| e.view.take()) {
+                    host.close(v.surface);
                 }
             }
             ("delete_note", Some(i)) => self.delete(host, i),
-            ("collapse_note" | "close", Some(i)) => {
-                self.change(host, i, |n| n.collapsed = !n.collapsed)
-            }
-            ("float_note", Some(i)) => self.change(host, i, |n| n.float = !n.float),
             ("translucent_note", Some(i)) => {
                 self.change(host, i, |n| n.translucent = !n.translucent);
             }
@@ -596,17 +667,13 @@ impl Sticky {
         let Some(i) = self.index_of(surface) else {
             return;
         };
-        match (tag, ev, self.drag) {
-            (TAG_STRIP, PointerEvent::Press { button, count, .. }, _)
-                if button == BUTTON_LEFT && count >= 2 =>
-            {
-                self.drag = None;
-                self.change(host, i, |n| n.collapsed = !n.collapsed);
-            }
-            (TAG_STRIP, PointerEvent::Press { button, x, y, .. }, _) if button == BUTTON_LEFT => {
-                self.drag = Some(Drag::Move { surface, x, y });
-            }
-            (TAG_STRIP, PointerEvent::Press { button, x, y, .. }, _) if button == BUTTON_RIGHT => {
+        let PointerEvent::Press { button, x, y, .. } = ev else {
+            return;
+        };
+        match (tag, button) {
+            (TAG_STRIP, BUTTON_LEFT) => host.begin_move(surface),
+            (TAG_GRIP, BUTTON_LEFT) => host.begin_resize(surface),
+            (TAG_STRIP, BUTTON_RIGHT) => {
                 let Some(e) = self.entries.get(i) else { return };
                 let bar = e.view.as_ref().is_some_and(|v| v.bar_shown);
                 let menu = note_menu(&e.note, bar);
@@ -614,75 +681,8 @@ impl Sticky {
                     ui.open_menu_at(Point { x, y }, menu, false);
                 }
             }
-            (TAG_GRIP, PointerEvent::Press { button, x, y, .. }, _) if button == BUTTON_LEFT => {
-                if let Some(v) = self.entries.get(i).and_then(|e| e.view.as_ref()) {
-                    self.drag = Some(Drag::Resize {
-                        surface,
-                        x,
-                        y,
-                        w: v.place.w,
-                        h: v.place.h,
-                    });
-                }
-            }
-            (_, PointerEvent::Move { x, y }, Some(d)) => self.dragged(host, i, d, x, y),
-            (_, PointerEvent::Release { .. }, Some(_)) => {
-                self.drag = None;
-                self.mark(i);
-            }
             _ => {}
         }
-    }
-
-    fn dragged(&mut self, host: &mut Host<'_>, i: usize, d: Drag, x: f32, y: f32) {
-        let m = self.metrics();
-        let (min_w, min_h) = note::min_size(&m);
-        let size = self
-            .entries
-            .get(i)
-            .and_then(|e| e.view.as_ref())
-            .and_then(|v| {
-                let out = host.output_of(v.surface)?;
-                host.output(out)?.logical_size
-            });
-        let Some(e) = self.entries.get_mut(i) else {
-            return;
-        };
-        let Some(v) = e.view.as_mut() else { return };
-        let mut p = v.place;
-        match d {
-            Drag::Move {
-                surface,
-                x: x0,
-                y: y0,
-            } if surface == v.surface => {
-                p.x += rot_base::px(x - x0, 1.0);
-                p.y += rot_base::px(y - y0, 1.0);
-            }
-            Drag::Resize {
-                surface,
-                x: x0,
-                y: y0,
-                w,
-                h,
-            } if surface == v.surface => {
-                let grow = |base: u32, by: f32, min: u32| {
-                    let v = i64::from(base) + i64::from(rot_base::px(by, 1.0));
-                    u32::try_from(v.max(i64::from(min))).unwrap_or(min)
-                };
-                p.w = grow(w, x - x0, min_w);
-                p.h = grow(h, y - y0, min_h);
-            }
-            _ => return,
-        }
-        let p = clamp_place(p, size, note::strip_px(&m));
-        if p == v.place {
-            return;
-        }
-        v.place = p;
-        let key = v.output.clone();
-        e.note.set_place(&key, p);
-        self.relayer(host, i);
     }
 
     fn note_event(&mut self, host: &mut Host<'_>, surface: SurfaceId, i: usize, e: &Event) -> bool {
@@ -709,6 +709,10 @@ impl Sticky {
                 v.sync_bar(ui);
                 true
             }
+            Event::LinkActivated(w, url) if v.owns(*w) => {
+                self.link(host, surface, url.clone());
+                true
+            }
             _ => false,
         }
     }
@@ -727,7 +731,6 @@ impl Sticky {
             return;
         }
         en.note.body = body;
-        v.show_state(ui, &en.note);
         self.mark(i);
         self.refill(host);
     }
@@ -740,51 +743,92 @@ impl Sticky {
                 true
             }
             Event::Activated(w, row) if w == WidgetId::from(l.list) => {
-                if let Some(id) = l.rows.get(row).copied() {
-                    self.raise(host, id);
+                match l.rows.get(row).copied() {
+                    Some(Row::Note(id)) => self.raise(host, id),
+                    Some(Row::Unreadable(k)) => self.recover(host, k),
+                    None => {}
+                }
+                true
+            }
+            Event::Activated(w, row) if w == WidgetId::from(l.trash) => {
+                if let Some(id) = self.deleted.get(row).map(|d| d.id) {
+                    self.restore(host, id);
                 }
                 true
             }
             _ => false,
         }
     }
+
+    fn dialog_closed(
+        &mut self,
+        host: &mut Host<'_>,
+        surface: SurfaceId,
+        id: DialogId,
+        r: &DialogResult,
+    ) {
+        if self.exported(host, surface, id, r) {
+            return;
+        }
+        let tag = host
+            .ui(surface)
+            .and_then(|ui| ui.take_dialog_tag::<Tag>(id));
+        if let Some(Tag::Link(url)) = tag
+            && r.is(MESSAGE_CONFIRM)
+        {
+            self.launch(url);
+        }
+    }
 }
 
 impl MultiApp for Sticky {
     fn start(&mut self, host: &mut Host<'_>, waker: Waker) {
-        if let Err(e) = instance::serve(waker.clone()) {
+        if let Err(e) = instance::serve(&self.owner, waker.clone()) {
             self.report_quiet(&format!("{e:#}"));
+            host.quit();
+            return;
+        }
+        let w = waker.clone();
+        if let Err(e) = rot_sys::signal::on_terminate(move || {
+            w.send(Terminate);
+        }) {
+            self.report_quiet(&format!("cannot watch for shutdown: {e}"));
         }
         self.waker = Some(waker);
         match Store::open() {
             Ok(store) => {
-                for err in store.empty_trash() {
+                for err in store.expire() {
                     self.report_quiet(&err.to_string());
                 }
-                let (notes, errors) = store.load_all();
-                for err in errors {
-                    self.report_quiet(&err.to_string());
+                match store.load_all() {
+                    Ok(loaded) => {
+                        self.entries = loaded
+                            .notes
+                            .into_iter()
+                            .map(|note| Entry {
+                                note,
+                                view: None,
+                                dirty: false,
+                            })
+                            .collect();
+                        self.unreadable = loaded.unreadable;
+                    }
+                    Err(e) => self.report_quiet(&e.to_string()),
                 }
-                self.entries = notes
-                    .into_iter()
-                    .map(|note| Entry {
-                        note,
-                        view: None,
-                        dirty: false,
-                    })
-                    .collect();
                 self.store = Some(store);
             }
             Err(e) => self.report_quiet(&e.to_string()),
         }
         self.open_all(host);
-        self.request(host, self.first, false);
-    }
-
-    fn output(&mut self, host: &mut Host<'_>, ev: OutputEvent) {
-        if let OutputEvent::Added(_) | OutputEvent::Removed(_) = ev {
-            self.open_all(host);
+        if !self.unreadable.is_empty() {
+            self.open_list(host);
+            let n = rot_core::fmt::count(self.unreadable.len(), "note", "notes");
+            self.report(
+                host,
+                format!("{n} could not be read and are listed here; the files are left untouched."),
+            );
         }
+        self.request(host, self.first, false);
     }
 
     fn event(&mut self, host: &mut Host<'_>, surface: SurfaceId, e: Event) {
@@ -799,9 +843,7 @@ impl MultiApp for Sticky {
         match e {
             Event::Command(c) => self.command(host, surface, &c),
             Event::Pointer(_, tag, ev) => self.pointer(host, surface, tag, ev),
-            Event::DialogClosed(id, r) => {
-                self.exported(host, surface, id, &r);
-            }
+            Event::DialogClosed(id, r) => self.dialog_closed(host, surface, id, &r),
             _ => {}
         }
     }
@@ -811,32 +853,33 @@ impl MultiApp for Sticky {
             Ok(r) => return self.request(host, *r, true),
             Err(m) => m,
         };
+        let msg = match msg.downcast::<LinkFailed>() {
+            Ok(f) if f.0.is_empty() => return,
+            Ok(f) => return self.report(host, f.0),
+            Err(m) => m,
+        };
         if msg.is::<Flush>() {
             self.flush(host);
-        } else if msg.is::<Reopen>() {
-            self.open_all(host);
+        } else if msg.is::<Terminate>() {
+            self.quit(host);
         }
     }
 
     fn surface_closed(&mut self, host: &mut Host<'_>, surface: SurfaceId) {
         if self.list.as_ref().is_some_and(|l| l.surface == surface) {
             self.list = None;
-            self.lower(host);
             return;
         }
         if let Some(e) = self.index_of(surface).and_then(|i| self.entries.get_mut(i)) {
             e.view = None;
-            if let Some(w) = &self.waker {
-                w.send(Reopen);
-            }
         }
+        self.flush(host);
     }
 
     fn theme_changed(&mut self, host: &mut Host<'_>, tokens: &Tokens) {
         self.tokens = tokens.clone();
         for i in 0..self.entries.len() {
             self.restyle(host, i);
-            self.relayer(host, i);
         }
     }
 
@@ -857,6 +900,14 @@ impl MultiApp for Sticky {
             .collect();
         for s in surfaces {
             self.bind(host, s);
+        }
+    }
+}
+
+impl Drop for Sticky {
+    fn drop(&mut self) {
+        for err in self.save_dirty() {
+            self.report_quiet(&err);
         }
     }
 }
