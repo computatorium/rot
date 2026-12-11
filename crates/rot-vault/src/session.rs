@@ -10,6 +10,7 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
 use zeroize::Zeroizing;
 
+use crate::agent::{self, Key, SshEntry};
 use crate::autotype::{self, Step};
 use crate::edit::{self, Applied, Edit, EntryDraft, VaultSettings};
 use crate::error::{Result, VaultError};
@@ -20,7 +21,6 @@ use crate::paths;
 use crate::pwned;
 use crate::refs;
 use crate::search::{self, Index};
-use crate::sshagent::{self, Askpass, SshEntry};
 use crate::unlock::{self, KdfKind, Security};
 use crate::view::{
     self, EntryDetail, EntrySummary, GroupSummary, HealthFlags, VaultInfo, trash_id,
@@ -380,47 +380,33 @@ impl Session {
             if trash.is_some_and(|t| chain.iter().any(|g| g.uuid == t)) {
                 return;
             }
-            if let Some(settings) = sshagent::settings_of(entry) {
+            if let Some(settings) = agent::settings_of(entry) {
                 let names = paths::chain_names(chain);
                 let title = view::text(entry, view::TITLE);
                 let path = paths::path_of(&names, title);
-                found.push(sshagent::describe(entry.uuid, path, entry, settings));
+                found.push(agent::describe(entry.uuid, path, entry, settings));
             }
         });
         found
     }
 
-    pub fn ssh_add(&self, id: Uuid, askpass: &Askpass) -> Result<()> {
+    pub fn ssh_key(&self, id: Uuid) -> Result<Key> {
         let (_, entry) = self.db.find_entry(id).ok_or(VaultError::NoEntry)?;
-        sshagent::add(entry, askpass)
+        Key::from_entry(id, entry)
     }
 
-    pub fn ssh_remove(&self, id: Uuid) -> Result<()> {
-        let (_, entry) = self.db.find_entry(id).ok_or(VaultError::NoEntry)?;
-        sshagent::remove(entry)
-    }
-
-    pub fn ssh_load_at_open(&self, askpass: &Askpass) -> Vec<(Uuid, VaultError)> {
-        self.ssh_each(|s| s.add_at_open, |entry| sshagent::add(entry, askpass))
-    }
-
-    pub fn ssh_unload_at_close(&self) -> Vec<(Uuid, VaultError)> {
-        self.ssh_each(|s| s.remove_at_close, sshagent::remove)
-    }
-
-    fn ssh_each(
-        &self,
-        wanted: impl Fn(&rot_kdbx::keeagent::Settings) -> bool,
-        act: impl Fn(&rot_kdbx::Entry) -> Result<()>,
-    ) -> Vec<(Uuid, VaultError)> {
-        let mut failed = Vec::new();
-        self.db.walk_entries(&mut |_, entry| {
-            let selected = sshagent::settings_of(entry).is_some_and(|s| s.allow_use && wanted(&s));
-            if let Some(error) = selected.then(|| act(entry)).and_then(Result::err) {
-                failed.push((entry.uuid, error));
+    pub fn ssh_keys_at_open(&self) -> Vec<Result<Key>> {
+        let trash = trash_id(&self.db);
+        let mut found = Vec::new();
+        self.db.walk_entries(&mut |chain, entry| {
+            if trash.is_some_and(|t| chain.iter().any(|g| g.uuid == t)) {
+                return;
+            }
+            if agent::settings_of(entry).is_some_and(|s| s.allow_use && s.add_at_open) {
+                found.push(Key::from_entry(entry.uuid, entry));
             }
         });
-        failed
+        found
     }
 
     pub fn generator_history(&self) -> Vec<genhistory::Item> {

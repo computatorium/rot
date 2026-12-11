@@ -10,6 +10,12 @@ pub struct Peer {
     pub uid: u32,
 }
 
+impl Peer {
+    pub fn exe(&self) -> Option<std::path::PathBuf> {
+        std::fs::read_link(format!("/proc/{}/exe", self.pid)).ok()
+    }
+}
+
 pub fn peer_uid(s: &UnixStream) -> io::Result<u32> {
     peer(s).map(|p| p.uid)
 }

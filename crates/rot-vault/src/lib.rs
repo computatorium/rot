@@ -1,3 +1,4 @@
+pub mod agent;
 pub mod autotype;
 pub mod edit;
 mod error;
@@ -13,7 +14,6 @@ pub mod pwned;
 pub mod refs;
 pub mod search;
 pub mod session;
-pub mod sshagent;
 pub mod strength;
 pub mod transport;
 pub mod unlock;

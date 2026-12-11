@@ -126,9 +126,6 @@ package_rot-defaults() {
   install -d "$pkgdir/usr/share/rot/xdg"
   cp -r --no-preserve=ownership arch/defaults/xdg/. "$pkgdir/usr/share/rot/xdg/"
   install -Dm644 arch/defaults/user-tmpfiles.d/rot-theme.conf -t "$pkgdir/usr/lib/user-tmpfiles.d"
-  install -Dm644 arch/defaults/environment.d/50-rot-ssh-agent.conf -t "$pkgdir/usr/lib/environment.d"
-  install -d "$pkgdir/usr/lib/systemd/user/sockets.target.wants"
-  ln -s ../ssh-agent.socket "$pkgdir/usr/lib/systemd/user/sockets.target.wants/ssh-agent.socket"
 }
 
 package_rot-services() {
@@ -437,6 +434,7 @@ package_rot-secrets() {
   install -d "$pkgdir/usr/lib/systemd/user/rot-session.target.wants"
   ln -s ../rot-secrets.service "$pkgdir/usr/lib/systemd/user/rot-session.target.wants/rot-secrets.service"
   install -Dm644 apps/rot-secrets/data/org.rot.Secrets.service -t "$pkgdir/usr/share/dbus-1/services"
+  install -Dm644 apps/rot-secrets/data/50-rot-secrets-ssh-agent.conf -t "$pkgdir/usr/lib/environment.d"
 }
 
 package_rot-keyring() {

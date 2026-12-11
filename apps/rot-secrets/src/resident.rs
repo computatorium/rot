@@ -145,6 +145,7 @@ pub struct Resident {
     hub: Hub,
     events: Option<async_channel::Receiver<Change>>,
     worker: Option<Worker>,
+    agent: Option<service::agent::Handle>,
     waker: Option<Waker>,
     window: Option<(SurfaceId, Secrets)>,
     first: Option<Show>,
@@ -169,12 +170,20 @@ impl Resident {
             hub,
             events: Some(events),
             worker: None,
+            agent: None,
             waker: None,
             window: None,
             first,
             open: false,
             activity: Instant::now(),
             prompting: false,
+        }
+    }
+
+    fn policy(&self) -> service::agent::Policy {
+        service::agent::Policy {
+            every_key: self.config.ssh.approve != "confirmed",
+            remember: Duration::from_secs(u64::from(self.config.ssh.remember_minutes) * 60),
         }
     }
 
@@ -306,7 +315,12 @@ impl Resident {
 
 impl MultiApp for Resident {
     fn start(&mut self, host: &mut Host<'_>, waker: Waker) {
-        let worker = match Worker::start(waker.clone(), self.hub.clone()) {
+        let keys = rot_vault::agent::Agent::default();
+        match service::agent::start(keys.clone(), self.policy()) {
+            Ok(handle) => self.agent = Some(handle),
+            Err(e) => eprintln!("rot-secrets: {e}"),
+        }
+        let worker = match Worker::start(waker.clone(), self.hub.clone(), keys) {
             Ok(w) => w,
             Err(e) => {
                 eprintln!("rot-secrets: {e}");
@@ -405,6 +419,9 @@ impl MultiApp for Resident {
             let after = self.root();
             if before != after {
                 self.hub.send(Change::Root(after));
+            }
+            if let Some(agent) = &self.agent {
+                agent.set_policy(self.policy());
             }
         }
         self.app(host, |app, ui| app.config_changed(ui, text));

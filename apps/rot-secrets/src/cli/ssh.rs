@@ -2,12 +2,11 @@ use anyhow::{Result, anyhow};
 use clap::{Args, Subcommand};
 use rot_core::cli::emit;
 use rot_kdbx::keeagent::Location;
+use rot_vault::agent::Client;
 use rot_vault::paths;
-use rot_vault::sshagent::{self, Askpass};
 use serde::Serialize;
 
 use super::{Ctx, Target, entry_id};
-use crate::app::keys::backend::ASKPASS_ENV;
 
 #[derive(Args)]
 pub struct Ssh {
@@ -44,7 +43,9 @@ pub fn run(ctx: &Ctx, a: &Ssh) -> Result<()> {
     let session = ctx.session()?;
     match &a.command {
         Sub::List => {
-            let loaded = sshagent::loaded().unwrap_or_default();
+            let loaded = Client::connect()
+                .and_then(|mut c| c.fingerprints())
+                .unwrap_or_default();
             let rows: Vec<Row> = session
                 .ssh_entries()
                 .into_iter()
@@ -79,21 +80,20 @@ pub fn run(ctx: &Ctx, a: &Ssh) -> Result<()> {
         }
         Sub::Add(target) => {
             let id = entry_id(&session, &target.reference())?;
-            let exe =
-                std::env::current_exe().map_err(|e| anyhow!("cannot find rot-secrets: {e}"))?;
-            session.ssh_add(
-                id,
-                &Askpass {
-                    program: &exe,
-                    marker: ASKPASS_ENV,
-                },
-            )?;
+            let key = session.ssh_key(id)?;
+            Client::connect()?.add(&key)?;
             eprintln!("Loaded the key into the SSH agent");
             Ok(())
         }
         Sub::Remove(target) => {
             let id = entry_id(&session, &target.reference())?;
-            session.ssh_remove(id)?;
+            let public = session
+                .ssh_entries()
+                .into_iter()
+                .find(|e| e.id == id)
+                .and_then(|e| e.public)
+                .ok_or_else(|| anyhow!("the entry's key cannot be read"))?;
+            Client::connect()?.remove(&public)?;
             eprintln!("Removed the key from the SSH agent");
             Ok(())
         }

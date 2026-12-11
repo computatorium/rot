@@ -9,15 +9,14 @@ use rot_sys::fsutil;
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
 
-use crate::app::keys::backend::ASKPASS_ENV;
 use crate::service::{Event, Fdo, Hub, Reply};
+use rot_vault::agent::{Agent, SshEntry};
 use rot_vault::edit::{Applied, Edit, EntryDraft, VaultSettings};
 use rot_vault::genhistory;
 use rot_vault::health::{HealthOptions, HealthReport};
 use rot_vault::interchange::{self, Format, ImportReport};
 use rot_vault::otp::TotpCode;
 use rot_vault::session::Synced;
-use rot_vault::sshagent::{self, Askpass, SshEntry};
 use rot_vault::unlock::{self, Credentials, Security};
 use rot_vault::view::{EntryDetail, EntrySummary, GroupSummary, VaultInfo};
 use rot_vault::{CompositeKey, NewVault, Session, Uuid, VaultError, autotype, conflicts};
@@ -63,7 +62,6 @@ pub struct SettingsView {
 pub struct SshView {
     pub entries: Vec<SshEntry>,
     pub loaded: HashSet<String>,
-    pub agent_error: Option<String>,
 }
 
 pub struct Note {
@@ -254,11 +252,11 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn start(waker: Waker, hub: Hub) -> Result<Worker, String> {
+    pub fn start(waker: Waker, hub: Hub, agent: Agent) -> Result<Worker, String> {
         let (tx, rx) = mpsc::channel();
         thread::Builder::new()
             .name("secrets-vault".into())
-            .spawn(move || run(&rx, &waker, &hub))
+            .spawn(move || run(&rx, &waker, &hub, agent))
             .map_err(|e| format!("cannot start the vault worker: {e}"))?;
         Ok(Worker { tx })
     }
@@ -279,20 +277,27 @@ impl Worker {
     }
 }
 
-#[derive(Default)]
 struct State {
     session: Option<Session>,
     opened: Vec<PathBuf>,
-    unload_at_close: bool,
+    agent: Agent,
 }
 
 impl State {
-    fn unload_agent(&mut self) {
-        if std::mem::take(&mut self.unload_at_close)
-            && let Some(s) = &self.session
-        {
-            let _ = s.ssh_unload_at_close();
+    fn unload_agent(&self) {
+        if self.session.is_some() {
+            self.agent.vault_closed();
         }
+    }
+
+    fn load_agent(&self, s: &Session) -> usize {
+        let mut failed = 0;
+        for key in s.ssh_keys_at_open() {
+            if key.and_then(|k| self.agent.add(k)).is_err() {
+                failed += 1;
+            }
+        }
+        failed
     }
 
     fn forget_opened(&mut self) {
@@ -305,8 +310,12 @@ impl State {
     }
 }
 
-fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub) {
-    let mut state = State::default();
+fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub, agent: Agent) {
+    let mut state = State {
+        session: None,
+        opened: Vec::new(),
+        agent,
+    };
     for req in rx {
         let was_open = state.session.is_some();
         let changes = req.changes();
@@ -510,18 +519,6 @@ fn saved(
     }
 }
 
-fn askpass_program() -> Result<PathBuf, String> {
-    std::env::current_exe().map_err(|e| format!("cannot find rot-secrets: {e}"))
-}
-
-fn with_askpass<T>(act: impl FnOnce(&Askpass) -> T) -> Result<T, String> {
-    let program = askpass_program()?;
-    Ok(act(&Askpass {
-        program: &program,
-        marker: ASKPASS_ENV,
-    }))
-}
-
 fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
     match req {
         Req::Open {
@@ -531,14 +528,9 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             agent,
         } => match open(&path, &credentials, &backup) {
             Ok(s) => {
-                let agent_failed = if agent {
-                    with_askpass(|a| s.ssh_load_at_open(a).len()).unwrap_or(0)
-                } else {
-                    0
-                };
+                let agent_failed = if agent { state.load_agent(&s) } else { 0 };
                 let l = listing(&s);
                 state.session = Some(s);
-                state.unload_at_close = agent;
                 Msg::Opened {
                     how: How::Unlocked,
                     listing: l,
@@ -557,7 +549,6 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             Ok(s) => {
                 let l = listing(&s);
                 state.session = Some(s);
-                state.unload_at_close = false;
                 Msg::Opened {
                     how: How::Created,
                     listing: l,
@@ -591,7 +582,7 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             None => Msg::Failed("The vault is locked.".to_string()),
         },
         other => match state.session.as_mut() {
-            Some(s) => unlocked(s, other, waker),
+            Some(s) => unlocked(s, other, waker, &state.agent),
             None => Msg::Failed("The vault is locked.".to_string()),
         },
     }
@@ -641,7 +632,7 @@ fn configure(s: &mut Session, c: Configure) -> Msg {
     }
 }
 
-fn unlocked(s: &mut Session, req: Req, waker: &Waker) -> Msg {
+fn unlocked(s: &mut Session, req: Req, waker: &Waker, agent: &Agent) -> Msg {
     match req {
         Req::Sync => match s.sync() {
             Ok(Synced::Unchanged) => Msg::Unchanged,
@@ -715,16 +706,15 @@ fn unlocked(s: &mut Session, req: Req, waker: &Waker) -> Msg {
             cancel,
         } => import(s, &path, &format, into, &cancel, waker),
         Req::Verify(credentials) => verify(s, &credentials),
-        Req::SshList => ssh_view(s),
-        Req::SshAdd(id) => match with_askpass(|a| s.ssh_add(id, a)) {
-            Ok(Ok(())) => ssh_view(s),
-            Ok(Err(e)) => Msg::Failed(explain(&e)),
-            Err(e) => Msg::Failed(e),
-        },
-        Req::SshRemove(id) => match s.ssh_remove(id) {
-            Ok(()) => ssh_view(s),
+        Req::SshList => ssh_view(s, agent),
+        Req::SshAdd(id) => match s.ssh_key(id).and_then(|k| agent.add(k)) {
+            Ok(()) => ssh_view(s, agent),
             Err(e) => Msg::Failed(explain(&e)),
         },
+        Req::SshRemove(id) => {
+            agent.remove_entry(id);
+            ssh_view(s, agent)
+        }
         Req::AutoType { id, delay } => autotype_run(s, id, delay, waker),
         Req::Export { path, format } => match interchange::export(s, &format, &path) {
             Ok(()) => Msg::Note(format!("Exported to {}.", path.display())),
@@ -777,15 +767,10 @@ fn verify(s: &Session, credentials: &Credentials) -> Msg {
     }
 }
 
-fn ssh_view(s: &Session) -> Msg {
-    let (loaded, agent_error) = match sshagent::loaded() {
-        Ok(set) => (set, None),
-        Err(e) => (HashSet::new(), Some(explain(&e))),
-    };
+fn ssh_view(s: &Session, agent: &Agent) -> Msg {
     Msg::Ssh(Box::new(SshView {
         entries: s.ssh_entries(),
-        loaded,
-        agent_error,
+        loaded: agent.fingerprints(),
     }))
 }
 

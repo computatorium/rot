@@ -208,6 +208,8 @@ pub struct Ssh {
     pub agent_seconds: u32,
     pub agent_on_generate: bool,
     pub agent_from_vault: bool,
+    pub approve: String,
+    pub remember_minutes: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

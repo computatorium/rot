@@ -7,9 +7,9 @@ use rot_core::fmt::now;
 use rot_core::usage;
 use rot_kdbx::Value;
 use rot_kdbx::keeagent;
+use rot_vault::agent;
 use rot_vault::edit::{Applied, Edit as Change, EntryDraft};
 use rot_vault::kinds::{Control, Kind};
-use rot_vault::sshagent;
 use rot_vault::view::PASSWORD;
 use rot_vault::{Resolve, Session, Uuid, paths};
 use serde::Serialize;
@@ -228,8 +228,8 @@ fn attach(session: &mut Session, id: Uuid, kind: Kind, files: &[PathBuf]) -> Res
             session.apply(
                 Change::AddAttachment {
                     id,
-                    name: sshagent::SETTINGS_ATTACHMENT.to_string(),
-                    data: keeagent::write(&sshagent::default_settings(&name)),
+                    name: agent::SETTINGS_ATTACHMENT.to_string(),
+                    data: keeagent::write(&agent::default_settings(&name)),
                 },
                 now(),
             )?;
