@@ -148,7 +148,7 @@ package_rot-tuning() {
 }
 
 package_rot-network() {
-  pkgdesc='Rot network defaults: NetworkManager with iwd, systemd-resolved with opportunistic DNS over TLS'
+  pkgdesc='Rot network defaults: NetworkManager with iwd, systemd-resolved'
   arch=(any)
   depends=(networkmanager iwd systemd)
   install=rot-network.install
