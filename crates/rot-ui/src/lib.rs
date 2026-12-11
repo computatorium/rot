@@ -84,7 +84,7 @@ pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
 pub use textarea::{
     Case, CharStyle, Format, FormatState, HTML_MIME, Highlighter, HtmlError, ListKind, Mark,
     PASTE_MIMES, Para, RICH_MIME, RichDocument, RichText, SizeStep, SortOpts, TextArea,
-    TextAreaOptions, from_html, to_html,
+    TextAreaOptions, from_html, import_html, to_html,
 };
 pub use theme::SynRole;
 pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone, WidthClass};

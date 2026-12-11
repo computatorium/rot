@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ops::{BitAnd, BitOr, BitXor};
 
 use crate::floating::{Position, Snap, clamp_visible, place};
@@ -153,6 +154,8 @@ pub struct WindowProps {
 
     pub title: String,
 
+    pub tag: String,
+
     pub kind: WindowKind,
 
     pub parent: Option<WindowId>,
@@ -203,10 +206,26 @@ pub struct Window {
     pub kind: WindowKind,
 
     pub parent: Option<WindowId>,
+
+    pub tag: String,
+
+    pub skip_switcher: bool,
+
+    remember: Option<String>,
     desktop_hidden: bool,
     scratch_shown: bool,
     focus_serial: u64,
     stack_serial: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct Remembered {
+    pub output: String,
+
+    pub rect: Rect,
+
+    pub above: bool,
 }
 
 impl Window {
@@ -248,6 +267,7 @@ pub struct State {
     marks: Vec<(String, WindowId)>,
     tag_count: u8,
     serial: u64,
+    places: HashMap<String, Remembered>,
 
     pub header_height: f64,
 }
@@ -267,6 +287,7 @@ impl State {
             marks: Vec::new(),
             tag_count: tag_count.clamp(1, 32),
             serial: 0,
+            places: HashMap::new(),
             header_height: TreeParams::default().header_height,
         }
     }
@@ -705,14 +726,22 @@ impl State {
             &Subject {
                 app_id: &props.app_id,
                 title: &props.title,
+                tag: &props.tag,
                 kind: props.kind,
                 transient: props.parent.is_some(),
             },
         );
-        let output = act
-            .output
-            .as_deref()
-            .and_then(|n| self.outputs.iter().find(|o| o.name == n).map(|o| o.id))
+        let remember = (act.remember == Some(true) && !props.tag.is_empty())
+            .then(|| format!("{}\t{}", props.app_id, props.tag));
+        let saved = remember.as_ref().and_then(|k| self.places.get(k)).cloned();
+        let output = saved
+            .as_ref()
+            .and_then(|s| self.outputs.iter().find(|o| o.name == s.output))
+            .map(|o| o.id)
+            .or(act
+                .output
+                .as_deref()
+                .and_then(|n| self.outputs.iter().find(|o| o.name == n).map(|o| o.id)))
             .or(parent.and_then(|p| p.output))
             .or(self.current_output());
         let out = output.and_then(|o| self.output(o));
@@ -726,6 +755,16 @@ impl State {
         let scratch = act.scratchpad.clone();
         let floating = act.floating.unwrap_or(false) || scratch.is_some();
         let float_rect = match out {
+            Some(o) if floating && let Some(s) = &saved => Some(clamp_visible(
+                Rect::new(
+                    o.area.x + s.rect.x,
+                    o.area.y + s.rect.y,
+                    s.rect.w.min(o.area.w),
+                    s.rect.h.min(o.area.h),
+                ),
+                o.area,
+                MIN_VISIBLE,
+            )),
             Some(o) if floating => {
                 let size = act
                     .size
@@ -768,7 +807,11 @@ impl State {
             sticky: act.sticky.unwrap_or(false),
             no_focus: act.no_focus.unwrap_or(false),
             scratchpad: scratch,
-            above: act.above.unwrap_or(false),
+            above: saved
+                .as_ref()
+                .map(|s| s.above)
+                .or(act.above)
+                .unwrap_or(false),
             maximized: act.maximized.unwrap_or(false),
             minimized: None,
             no_border: act.no_border.unwrap_or(false),
@@ -778,6 +821,9 @@ impl State {
             title: props.title,
             kind: props.kind,
             parent: props.parent,
+            tag: props.tag,
+            skip_switcher: act.skip_switcher.unwrap_or(false),
+            remember,
             desktop_hidden: false,
             scratch_shown: false,
             focus_serial: 0,
@@ -792,6 +838,38 @@ impl State {
             self.raise_focus(i);
         }
         true
+    }
+
+    pub fn places(&self) -> &HashMap<String, Remembered> {
+        &self.places
+    }
+
+    pub fn set_places(&mut self, places: HashMap<String, Remembered>) {
+        self.places = places;
+    }
+
+    pub fn remember(&mut self) -> bool {
+        let mut changed = false;
+        for w in &self.windows {
+            let (Some(key), Some(r), Some(o)) = (
+                &w.remember,
+                w.float_rect,
+                w.output
+                    .and_then(|o| self.outputs.iter().find(|x| x.id == o)),
+            ) else {
+                continue;
+            };
+            let now = Remembered {
+                output: o.name.clone(),
+                rect: Rect::new(r.x - o.area.x, r.y - o.area.y, r.w, r.h),
+                above: w.above,
+            };
+            if self.places.get(key) != Some(&now) {
+                self.places.insert(key.clone(), now);
+                changed = true;
+            }
+        }
+        changed
     }
 
     pub fn remove_window(&mut self, id: WindowId) -> bool {

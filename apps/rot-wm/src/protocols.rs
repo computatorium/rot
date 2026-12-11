@@ -25,6 +25,7 @@ use smithay::wayland::virtual_keyboard::{
 };
 use smithay::wayland::xdg_foreign::{XdgForeignHandler, XdgForeignState};
 use smithay::wayland::xdg_toplevel_icon::XdgToplevelIconHandler;
+use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagHandler;
 use smithay::xwayland::XWaylandClientData;
 use tracing::{info, warn};
 
@@ -247,6 +248,8 @@ impl XdgDialogHandler for Rot {
 }
 
 impl XdgToplevelIconHandler for Rot {}
+
+impl XdgToplevelTagHandler for Rot {}
 
 impl SecurityContextHandler for Rot {
     fn context_created(&mut self, source: SecurityContextListenerSource, ctx: SecurityContext) {

@@ -28,7 +28,7 @@ use crate::widget::{Access, CursorShape, Cx, ImeState, Input, PaintCx, Role, Wid
 use doc::Doc;
 pub use doc::Highlighter;
 pub use format::{Format, FormatState, PASTE_MIMES};
-pub use html::{HTML_MIME, HtmlError, RICH_MIME, RichDocument, from_html, to_html};
+pub use html::{HTML_MIME, HtmlError, RICH_MIME, RichDocument, from_html, import_html, to_html};
 use lines::{Line, SynStyles};
 use ops::Edit;
 pub use ops::{Case, SortOpts};

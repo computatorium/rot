@@ -77,6 +77,8 @@ pub struct Subject<'a> {
 
     pub title: &'a str,
 
+    pub tag: &'a str,
+
     pub kind: WindowKind,
 
     pub transient: bool,
@@ -90,6 +92,8 @@ pub struct RuleMatch {
 
     pub title: Option<Pattern>,
 
+    pub tag: Option<Pattern>,
+
     pub kind: Option<WindowKind>,
 
     pub transient: Option<bool>,
@@ -99,6 +103,7 @@ impl RuleMatch {
     pub fn matches(&self, s: &Subject<'_>) -> bool {
         self.app_id.as_ref().is_none_or(|p| p.matches(s.app_id))
             && self.title.as_ref().is_none_or(|p| p.matches(s.title))
+            && self.tag.as_ref().is_none_or(|p| p.matches(s.tag))
             && self.kind.is_none_or(|k| k == s.kind)
             && self.transient.is_none_or(|t| t == s.transient)
     }
@@ -133,6 +138,10 @@ pub struct RuleActions {
     pub no_border: Option<bool>,
 
     pub opacity: Option<f32>,
+
+    pub remember: Option<bool>,
+
+    pub skip_switcher: Option<bool>,
 }
 
 impl RuleActions {
@@ -155,6 +164,8 @@ impl RuleActions {
         set(&mut self.maximized, &later.maximized);
         set(&mut self.no_border, &later.no_border);
         set(&mut self.opacity, &later.opacity);
+        set(&mut self.remember, &later.remember);
+        set(&mut self.skip_switcher, &later.skip_switcher);
     }
 }
 

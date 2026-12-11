@@ -165,7 +165,10 @@ impl Rot {
                 let st = &self.c.wm.state;
                 st.focus_history(o)
                     .into_iter()
-                    .filter(|id| st.window(*id).is_some_and(|w| w.scratchpad.is_none()))
+                    .filter(|id| {
+                        st.window(*id)
+                            .is_some_and(|w| w.scratchpad.is_none() && !w.skip_switcher)
+                    })
                     .collect()
             };
             if list.len() < 2 {
