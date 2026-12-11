@@ -166,8 +166,11 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
         .insert_source(socket, |stream, _, rot| {
             let trusted =
                 protocols::is_trusted_peer(&stream, &rot.c.config.raw.privacy.trusted_clients);
+            let locker = rot.c.lock.locker_pid().is_some()
+                && protocols::peer_pid(&stream) == rot.c.lock.locker_pid();
             let client = state::ClientState {
                 trusted,
+                locker,
                 ..state::ClientState::default()
             };
             if let Err(e) = rot.c.dh.insert_client(stream, Arc::new(client)) {

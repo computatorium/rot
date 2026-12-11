@@ -43,6 +43,14 @@ pub fn trusted(client: &Client) -> bool {
     client.get_data::<ClientState>().is_some_and(|s| s.trusted)
 }
 
+pub fn locker(client: &Client) -> bool {
+    client.get_data::<ClientState>().is_some_and(|s| s.locker)
+}
+
+pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
+    rot_sys::ipc::peer(stream).ok().map(|p| p.pid)
+}
+
 pub fn is_trusted_peer(stream: &UnixStream, allowed: &[String]) -> bool {
     let Ok(peer) = rot_sys::ipc::peer(stream) else {
         return false;

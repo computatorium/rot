@@ -301,7 +301,7 @@ default = "rot-lock"
 label = "Lock command"
 keywords = ["screensaver", "locker"]
 advanced = true
-help = "The command that locks the screen."
+help = "The lock screen rot-wm starts on the lock binding, after lock_after, before sleep and for loginctl lock-session. The screen goes dark and input stops at once; only the process started from this command may then show the lock screen, so it must stay in the foreground (no daemonizing option such as swaylock -f). If it exits while locked, rot-wm starts it again."
 
 [[key]]
 path = "idle.lock_before_sleep"

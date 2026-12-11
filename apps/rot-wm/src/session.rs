@@ -6,7 +6,7 @@ use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
 use tracing::{info, warn};
 
 use crate::config::OnScreenKeyboard;
-use crate::idle::{Idle, SLEEP_LOCK_WAIT, SleepLock, Step};
+use crate::idle::{Idle, SleepLock, Step};
 use crate::logind::{self, Logind};
 use crate::spawn::{self, EnvInputs};
 use crate::state::Rot;
@@ -33,7 +33,6 @@ pub struct Startup {
     idle: Idle,
     idle_timer: Option<RegistrationToken>,
     sleep: SleepLock,
-    sleep_timer: Option<RegistrationToken>,
     relock_timer: Option<RegistrationToken>,
     logind: Option<Logind>,
     reader_pid: Option<u32>,
@@ -176,8 +175,11 @@ impl Rot {
 
     pub fn child_exited(&mut self, exited: Reaped) {
         let pid = exited.pid;
-        if self.c.lock.is_locked() {
-            self.arm_relock();
+        if self.c.lock.locker_pid() == Some(pid) {
+            self.c.lock.set_locker_pid(None);
+            if self.c.lock.is_locked() {
+                self.arm_relock();
+            }
         }
         if self.c.startup.greeter_pid == Some(pid) {
             info!(success = exited.success, "greeter exited");
@@ -307,18 +309,30 @@ impl Rot {
     }
 
     pub fn spawn_lock(&mut self) {
-        if !self.c.lock.may_spawn_locker() {
+        let locked = self.c.lock.is_locked();
+        if self.c.lock.locker_pid().is_some() {
+            self.hold_lock();
             return;
         }
-        if self.c.lock.is_locked() {
-            info!("the session is locked without a locker; starting a new one");
+        if self.c.lock.has_live_locker() {
+            return;
+        }
+        if locked {
+            info!("the session is locked without a lock screen; starting one");
         } else {
             info!("locking the session");
         }
-        spawn::spawn(&self.c.config.lock_command, &self.c.child_env);
+        match spawn::spawn(&self.c.config.lock_command, &self.c.child_env) {
+            Some(pid) => {
+                self.c.lock.set_locker_pid(Some(pid));
+                self.hold_lock();
+            }
+            None if locked => self.arm_relock(),
+            None => warn!("the lock command did not start; the session stays unlocked"),
+        }
     }
 
-    fn arm_relock(&mut self) {
+    pub fn arm_relock(&mut self) {
         if self.c.startup.relock_timer.is_some() {
             return;
         }
@@ -393,28 +407,10 @@ impl Rot {
         if step.spawn {
             self.spawn_lock();
         }
-        if step.arm_timeout {
-            if let Some(t) = self.c.startup.sleep_timer.take() {
-                self.c.handle.remove(t);
-            }
-            self.c.startup.sleep_timer = self
-                .c
-                .handle
-                .insert_source(Timer::from_duration(SLEEP_LOCK_WAIT), |_, _, rot| {
-                    rot.c.startup.sleep_timer = None;
-                    let step = rot.c.startup.sleep.timeout();
-                    rot.sleep_step(step);
-                    TimeoutAction::Drop
-                })
-                .ok();
-        }
-        if step.release {
-            if let Some(t) = self.c.startup.sleep_timer.take() {
-                self.c.handle.remove(t);
-            }
-            if let Some(l) = &self.c.startup.logind {
-                l.release();
-            }
+        if step.release
+            && let Some(l) = &self.c.startup.logind
+        {
+            l.release();
         }
     }
 

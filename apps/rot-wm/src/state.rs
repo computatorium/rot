@@ -47,6 +47,8 @@ pub struct ClientState {
     pub security_context: Option<smithay::wayland::security_context::SecurityContext>,
 
     pub trusted: bool,
+
+    pub locker: bool,
 }
 
 impl ClientData for ClientState {
@@ -82,7 +84,7 @@ pub struct Lock {
 
     ping: Option<smithay::reexports::calloop::ping::Ping>,
 
-    last_spawn: Option<std::time::Instant>,
+    locker_pid: Option<u32>,
 }
 
 #[derive(Default)]
@@ -91,7 +93,7 @@ enum LockPhase {
     Unlocked,
 
     Pending {
-        locker: SessionLocker,
+        locker: Option<SessionLocker>,
         remaining: Vec<Output>,
     },
     Locked,
@@ -110,19 +112,12 @@ impl Lock {
         self.lock_obj.as_ref().is_some_and(|o| o.is_alive())
     }
 
-    pub fn may_spawn_locker(&mut self) -> bool {
-        if self.has_live_locker() {
-            return false;
-        }
-        let now = std::time::Instant::now();
-        if self
-            .last_spawn
-            .is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(2))
-        {
-            return false;
-        }
-        self.last_spawn = Some(now);
-        true
+    pub fn locker_pid(&self) -> Option<u32> {
+        self.locker_pid
+    }
+
+    pub fn set_locker_pid(&mut self, pid: Option<u32>) {
+        self.locker_pid = pid;
     }
 
     pub fn is_confirmed(&self) -> bool {
@@ -136,7 +131,7 @@ impl Lock {
     fn reset(&mut self) {
         *self = Lock {
             ping: self.ping.take(),
-            last_spawn: self.last_spawn,
+            locker_pid: self.locker_pid,
             ..Lock::default()
         };
     }
@@ -160,7 +155,9 @@ impl Lock {
             && let LockPhase::Pending { locker, .. } =
                 std::mem::replace(&mut self.phase, LockPhase::Locked)
         {
-            locker.lock();
+            if let Some(l) = locker {
+                l.lock();
+            }
             info!("session locked");
             if let Some(p) = &self.ping {
                 p.ping();
@@ -636,7 +633,7 @@ impl Rot {
         let primary_selection_state = PrimarySelectionState::new::<Rot>(&dh);
         let xdg_activation_state = XdgActivationState::new::<Rot>(&dh);
         let session_lock_state =
-            SessionLockManagerState::new::<Rot, _>(&dh, crate::protocols::unrestricted);
+            SessionLockManagerState::new::<Rot, _>(&dh, crate::protocols::locker);
         let idle_notifier = IdleNotifierState::new(&dh, handle.clone());
         ViewporterState::new::<Rot>(&dh);
         FractionalScaleManagerState::new::<Rot>(&dh);
@@ -1394,13 +1391,28 @@ impl Rot {
             return;
         }
         self.c.lock.lock_obj = Some(locker.ext_session_lock().clone());
-        self.sync_lock_hint();
-        if matches!(self.c.lock.phase, LockPhase::Locked) {
-            locker.lock();
-            info!("new locker took over the session lock");
-            return;
+        self.c.lock.surfaces.clear();
+        match &mut self.c.lock.phase {
+            LockPhase::Locked => {
+                locker.lock();
+                info!("the lock screen took over the session lock");
+            }
+            LockPhase::Pending { locker: slot, .. } => {
+                *slot = Some(locker);
+                self.c.lock.confirm_if_done();
+            }
+            LockPhase::Unlocked => self.engage_lock(Some(locker)),
         }
+        self.sync_lock_hint();
+    }
 
+    pub fn hold_lock(&mut self) {
+        if !self.c.lock.is_locked() {
+            self.engage_lock(None);
+        }
+    }
+
+    fn engage_lock(&mut self, locker: Option<SessionLocker>) {
         let remaining: Vec<Output> = if self.c.dpms_off {
             Vec::new()
         } else {
@@ -1409,6 +1421,7 @@ impl Rot {
         self.c.lock.phase = LockPhase::Pending { locker, remaining };
         self.c.lock.surfaces.clear();
         self.c.lock.confirm_if_done();
+        self.sync_lock_hint();
 
         if let Some(p) = self.c.seat.get_pointer() {
             p.unset_grab(
