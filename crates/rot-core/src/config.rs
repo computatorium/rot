@@ -296,9 +296,13 @@ pub fn component_from_layers<T: serde::de::DeserializeOwned + Default>(
 ) -> Loaded<T> {
     let mut merged = Table::new();
     let mut problems = Vec::new();
+    let machine = machine_file(schema.component());
     for (file, text) in layers {
         match parse_layer_with(schema, migrations, text) {
-            Ok((t, ds)) => {
+            Ok((mut t, mut ds)) => {
+                if file.is_some_and(|f| f != machine) {
+                    ds.extend(schema.without_machine_keys(&mut t));
+                }
                 problems.extend(ds.into_iter().map(|d| with_file(*file, d)));
                 merge(&mut merged, t);
             }

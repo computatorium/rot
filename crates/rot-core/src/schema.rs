@@ -138,6 +138,7 @@ pub struct Key {
     pub never: Option<f64>,
     pub applies: Applies,
     pub advanced: bool,
+    pub machine: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -383,6 +384,8 @@ struct RawKey {
     applies: Option<String>,
     #[serde(default)]
     advanced: bool,
+    #[serde(default)]
+    machine: bool,
     min: Option<Value>,
     max: Option<Value>,
     kind: Option<String>,
@@ -745,6 +748,7 @@ fn build_key(r: &RawKey) -> Result<Key, String> {
         never: never_of(r)?,
         applies: applies_of(r)?,
         advanced: r.advanced,
+        machine: r.machine,
     })
 }
 
@@ -975,6 +979,16 @@ fn get_path<'a>(t: &'a Table, path: &str) -> Option<&'a Value> {
         cur = v.as_table()?;
     }
     None
+}
+
+fn remove_path(t: &mut Table, path: &str) -> Option<Value> {
+    match path.split_once('.') {
+        None => t.remove(path),
+        Some((head, rest)) => match t.get_mut(head) {
+            Some(Value::Table(n)) => remove_path(n, rest),
+            _ => None,
+        },
+    }
 }
 
 fn insert_path(t: &mut Table, path: &str, v: Value) {
@@ -1292,6 +1306,23 @@ impl Schema {
 
     pub fn groups(&self) -> &[Group] {
         &self.groups
+    }
+
+    pub fn without_machine_keys(&self, t: &mut Table) -> Vec<Diagnostic> {
+        self.keys
+            .iter()
+            .filter(|k| k.machine)
+            .filter_map(|k| remove_path(t, &k.path).map(|_| k))
+            .map(|k| {
+                diag(
+                    &k.path,
+                    format!(
+                        "is machine policy: set it in /etc/rot/{}.toml; ignored here",
+                        self.component()
+                    ),
+                )
+            })
+            .collect()
     }
 
     pub fn keys(&self) -> &[Key] {

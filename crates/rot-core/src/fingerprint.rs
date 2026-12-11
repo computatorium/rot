@@ -7,14 +7,11 @@ pub const KEY: &str = "lock.fingerprint";
 const SCHEMA: i64 = 1;
 
 pub fn lock_enabled() -> bool {
-    let mut merged = Table::new();
-    for (_, text) in config::read_layers(COMPONENT).layers {
-        if let Ok(t) = toml::from_str::<Table>(&text) {
-            config::merge(&mut merged, t);
-        }
-    }
-    config::lookup(&merged, KEY)
-        .and_then(Value::as_bool)
+    rot_sys::fsutil::read_opt(&config::machine_file(COMPONENT))
+        .ok()
+        .flatten()
+        .and_then(|t| toml::from_str::<Table>(&t).ok())
+        .and_then(|t| config::lookup(&t, KEY).and_then(Value::as_bool))
         .unwrap_or(false)
 }
 

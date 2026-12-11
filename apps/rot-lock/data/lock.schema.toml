@@ -13,8 +13,9 @@ group = "lock"
 type = "bool"
 default = false
 label = "Unlock with a fingerprint"
+machine = true
 keywords = ["biometric", "fprintd", "finger", "touch"]
-help = "While the screen is locked, an enrolled finger on the reader unlocks it. The password field stays ready the whole time. Needs fprintd and an enrolled finger."
+help = "While the screen is locked, an enrolled finger on the reader unlocks it. The password field stays ready the whole time. Needs fprintd and an enrolled finger. This is machine policy: it is read only from /etc/rot/lock.toml, which Settings writes with administrator rights."
 
 [[key]]
 path = "lock.animation"

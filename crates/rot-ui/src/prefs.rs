@@ -114,6 +114,7 @@ fn plain_key(path: &str, label: &str, ty: Ty) -> Key {
         never: None,
         applies: Applies::Live,
         advanced: false,
+        machine: false,
     }
 }
 
@@ -778,7 +779,7 @@ impl DialogLogic for PrefsLogic {
         let groups: Vec<_> = schema
             .groups()
             .iter()
-            .filter(|g| schema.keys().iter().any(|k| k.group == g.id))
+            .filter(|g| schema.keys().iter().any(|k| k.group == g.id && !k.machine))
             .collect();
         let mut titles: Vec<String> = groups.iter().map(|g| g.title.clone()).collect();
         let shortcuts = !schema.commands().is_empty();
@@ -789,7 +790,11 @@ impl DialogLogic for PrefsLogic {
         self.stack = Some(stack);
         for g in &groups {
             let (grid, page) = self.add_page(ui, stack);
-            if schema.keys().iter().any(|k| k.group == g.id && k.advanced) {
+            if schema
+                .keys()
+                .iter()
+                .any(|k| k.group == g.id && k.advanced && !k.machine)
+            {
                 let show = ui.add(
                     grid,
                     Checkbox::new("Show advanced settings", false),
@@ -797,7 +802,11 @@ impl DialogLogic for PrefsLogic {
                 );
                 self.advanced.push((show, page));
             }
-            for k in schema.keys().iter().filter(|k| k.group == g.id) {
+            for k in schema
+                .keys()
+                .iter()
+                .filter(|k| k.group == g.id && !k.machine)
+            {
                 self.add_entry(ui, grid, page, k, config::lookup(&eff, &k.path), &cx);
             }
         }

@@ -120,7 +120,7 @@ pub fn group_items(schema: &'static Schema, group: &str) -> Vec<Item> {
     schema
         .keys()
         .iter()
-        .filter(|k| k.group == group)
+        .filter(|k| k.group == group && !k.machine)
         .filter_map(|k| item(schema, &k.path))
         .collect()
 }
@@ -181,7 +181,7 @@ pub fn pages(covered: &HashSet<(&'static str, String)>) -> Vec<Page> {
             let items: Vec<Item> = schema
                 .keys()
                 .iter()
-                .filter(|k| k.group == g.id)
+                .filter(|k| k.group == g.id && !k.machine)
                 .filter(|k| !covered.contains(&(component, k.path.clone())))
                 .filter_map(|k| item(schema, &k.path))
                 .collect();
