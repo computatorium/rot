@@ -17,6 +17,7 @@ pub mod geom;
 mod image;
 mod keys_window;
 pub mod layout;
+pub mod marks;
 mod paint;
 mod popup;
 pub mod prefs;
