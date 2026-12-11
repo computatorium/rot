@@ -1,0 +1,22 @@
+_rot_fingerprint_line='^auth[[:space:]]\+include[[:space:]]\+rot-fingerprint[[:space:]]*$'
+
+_rot_lock_migrate() {
+  [ -f etc/pam.d/swaylock ] || return 0
+  usr/bin/grep -q "$_rot_fingerprint_line" etc/pam.d/swaylock || return 0
+  usr/bin/sed -i "/$_rot_fingerprint_line/d" etc/pam.d/swaylock
+  if [ -e etc/rot/lock.toml ]; then
+    echo "rot-lock: fingerprint unlock was on for swaylock; set lock.fingerprint = true in /etc/rot/lock.toml to keep it"
+    return 0
+  fi
+  usr/bin/install -d -m 755 etc/rot
+  printf 'schema = 1\n\n[lock]\nfingerprint = true\n' > etc/rot/lock.toml
+  usr/bin/chmod 644 etc/rot/lock.toml
+}
+
+post_install() {
+  _rot_lock_migrate
+}
+
+post_upgrade() {
+  _rot_lock_migrate
+}

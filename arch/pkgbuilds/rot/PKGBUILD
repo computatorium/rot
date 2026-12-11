@@ -209,6 +209,7 @@ package_rot-wm() {
 
 package_rot-lock() {
   pkgdesc='Rot lock screen: ext-session-lock with password and parallel fingerprint unlock through PAM'
+  install=rot-lock.install
   depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font libpam.so dbus liblcms2.so libheif.so)
   optdepends=('fprintd: fingerprint unlock (lock.fingerprint)'
               'upower: battery level on the lock screen')
