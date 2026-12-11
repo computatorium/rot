@@ -24,9 +24,16 @@ pub enum ArtRef {
     Remote { path: String },
 }
 
+pub type Remote = Box<dyn FnOnce() -> Result<String, String> + Send>;
+
 pub trait Source {
     fn playable(&self, lib: &Library, id: TrackId) -> Option<Playable>;
     fn art(&self, lib: &Library, id: TrackId) -> Option<ArtRef>;
+    fn icon(&self) -> &'static str;
+    fn writable(&self) -> bool;
+    fn session(&self) -> Option<&Session>;
+    fn rate(&self, keys: Vec<RatingKey>, tenths: u32) -> Option<Remote>;
+    fn scrobble(&self, origin: &Origin) -> Option<Remote>;
 }
 
 pub struct LocalSource;
@@ -49,6 +56,26 @@ impl Source for LocalSource {
             Art::Embedded => Some(ArtRef::Embedded(file)),
             Art::Folder => file.parent().map(|d| ArtRef::Folder(d.to_path_buf())),
         }
+    }
+
+    fn icon(&self) -> &'static str {
+        "folder-music"
+    }
+
+    fn writable(&self) -> bool {
+        true
+    }
+
+    fn session(&self) -> Option<&Session> {
+        None
+    }
+
+    fn rate(&self, _keys: Vec<RatingKey>, _tenths: u32) -> Option<Remote> {
+        None
+    }
+
+    fn scrobble(&self, _origin: &Origin) -> Option<Remote> {
+        None
     }
 }
 
@@ -117,6 +144,53 @@ impl Source for PlexSource {
         let t = lib.track(id)?;
         let p = t.text(t.rec.art_ref);
         (!p.is_empty()).then(|| ArtRef::Remote { path: p.to_owned() })
+    }
+
+    fn icon(&self) -> &'static str {
+        "network-server"
+    }
+
+    fn writable(&self) -> bool {
+        false
+    }
+
+    fn session(&self) -> Option<&Session> {
+        Some(&self.session)
+    }
+
+    fn rate(&self, keys: Vec<RatingKey>, tenths: u32) -> Option<Remote> {
+        let session = self.session.clone();
+        Some(Box::new(move || {
+            let rating = u8::try_from(tenths)
+                .ok()
+                .filter(|t| *t > 0)
+                .and_then(rot_plex::model::Rating::new);
+            let failed = keys
+                .iter()
+                .filter(|k| session.rate(k, rating).is_err())
+                .count();
+            if failed == 0 {
+                Ok(String::new())
+            } else {
+                Err(format!(
+                    "{} could not be rated on the server.",
+                    rot_core::fmt::count(failed, "track", "tracks")
+                ))
+            }
+        }))
+    }
+
+    fn scrobble(&self, origin: &Origin) -> Option<Remote> {
+        let Origin::Plex { key, .. } = origin else {
+            return None;
+        };
+        let (session, key) = (self.session.clone(), key.clone());
+        Some(Box::new(move || {
+            session
+                .scrobble(&key, true)
+                .map(|()| String::new())
+                .map_err(|e| e.to_string())
+        }))
     }
 }
 

@@ -253,7 +253,10 @@ impl Music {
 
     fn selected_ids_local(&self, ui: &Ui) -> (usize, Vec<u32>) {
         let (corpus, ids) = (self.browse.corpus, self.selected_ids(ui));
-        let local = self.corpora.get(corpus).is_some_and(|c| c.plex.is_none());
+        let local = self
+            .corpora
+            .get(corpus)
+            .is_some_and(|c| c.source.writable());
         (corpus, if local { ids } else { Vec::new() })
     }
 

@@ -10,7 +10,6 @@ use rot_ui::{DeviceCode, DialogId, Ui, Waker};
 
 use super::{Corpus, Music, Pending, Place, PlexInfo, Scope};
 use crate::library::TrackId;
-use crate::models::QueueItem;
 use crate::msg::{
     PlexCached, PlexConnected, PlexDownloaded, PlexFetched, PlexPlaylistItems, PlexPlaylists,
     PlexQueue, PlexServers, PlexSimilar, PlexToken, Said,
@@ -23,13 +22,6 @@ const PRODUCT: &str = "Rot Music";
 const SIMILAR_LIMIT: u32 = 100;
 const SERVER_LIMIT: usize = 16;
 const DOWNLOAD_MAX: u64 = 4 << 30;
-
-fn rating_of(tenths: u32) -> Option<rot_plex::model::Rating> {
-    u8::try_from(tenths)
-        .ok()
-        .filter(|t| *t > 0)
-        .and_then(rot_plex::model::Rating::new)
-}
 
 impl Music {
     pub(super) fn start_plex(&mut self, ui: &mut Ui, waker: &Waker) {
@@ -158,7 +150,7 @@ impl Music {
                     .map_err(|e| e.to_string()),
             )
         });
-        self.corpora.retain(|c| c.plex.is_none());
+        self.corpora.retain(|c| c.source.writable());
         self.plex_playlists.clear();
         self.entry = 0;
         self.rebuild_nav(ui);
@@ -246,7 +238,7 @@ impl Music {
         self.corpora
             .retain(|x| x.plex.as_ref().is_none_or(|p| p.machine != machine));
         self.plex_playlists
-            .retain(|(i, _)| self.corpora.get(*i).is_some_and(|c| c.plex.is_none()));
+            .retain(|(i, _)| self.corpora.get(*i).is_some_and(|c| c.source.writable()));
         let first = self.corpora.len();
         for lib in libs {
             let title = format!("{} / {}", session.name(), lib.title);
@@ -373,7 +365,7 @@ impl Music {
     fn plex_selection(&self, ui: &Ui) -> Option<(usize, Vec<RatingKey>)> {
         let (corpus, ids) = self.scoped(ui);
         let c = self.corpora.get(corpus)?;
-        c.plex.as_ref()?;
+        c.source.session()?;
         let keys: Vec<RatingKey> = ids
             .iter()
             .filter_map(|i| c.lib.track(TrackId(*i)))
@@ -383,11 +375,7 @@ impl Music {
     }
 
     fn session_of(&self, corpus: usize) -> Option<Session> {
-        self.corpora
-            .get(corpus)?
-            .plex
-            .as_ref()
-            .map(|p| p.session.clone())
+        self.corpora.get(corpus)?.source.session().cloned()
     }
 
     pub(super) fn plex_radio(&mut self, ui: &mut Ui) {
@@ -630,48 +618,10 @@ impl Music {
         self.say(ui, "Downloading for offline listening.");
     }
 
-    pub(super) fn rate_on_server(
-        &mut self,
-        session: Option<Session>,
-        keys: Vec<String>,
-        tenths: u32,
-    ) {
-        let (Some(session), Some(w)) = (session, self.waker.clone()) else {
-            return;
-        };
-        let _ = w.spawn_job("plex-rate", move || {
-            let rating = rating_of(tenths);
-            let failed = keys
-                .iter()
-                .filter(|k| session.rate(&RatingKey((*k).clone()), rating).is_err())
-                .count();
-            Said(if failed == 0 {
-                Ok(String::new())
-            } else {
-                Err(format!(
-                    "{} could not be rated on the server.",
-                    count(failed, "track", "tracks")
-                ))
-            })
-        });
-    }
-
-    pub(super) fn scrobble_on_server(&mut self, item: &QueueItem) {
-        let Origin::Plex { key, .. } = &item.origin else {
-            return;
-        };
-        let (Some(session), Some(w)) = (self.session_of(item.corpus), self.waker.clone()) else {
-            return;
-        };
-        let key = key.clone();
-        let _ = w.spawn_job("plex-scrobble", move || {
-            Said(
-                session
-                    .scrobble(&key, true)
-                    .map(|()| String::new())
-                    .map_err(|e| e.to_string()),
-            )
-        });
+    pub(super) fn run_remote(&mut self, name: &str, job: crate::source::Remote) {
+        if let Some(w) = self.waker.clone() {
+            let _ = w.spawn_job(name, move || Said(job()));
+        }
     }
 
     pub(super) fn report(&mut self, ui: &mut Ui, force: bool) {

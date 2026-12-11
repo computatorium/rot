@@ -466,16 +466,21 @@ impl Music {
             }
         }
         let shared = c.lib.clone();
-        let is_plex = c.plex.is_some();
-        let session = c.plex.as_ref().map(|p| p.session.clone());
+        let remote = c.source.rate(
+            paths
+                .iter()
+                .map(|p| rot_plex::RatingKey(p.1.clone()))
+                .collect(),
+            rating,
+        );
         ui.update(self.ids.tracks, |t| {
             t.update(|m| {
                 let rows = std::mem::take(&mut m.rows);
                 m.set(shared, rows);
             })
         });
-        if is_plex {
-            self.rate_on_server(session, paths.into_iter().map(|p| p.1).collect(), rating);
+        if let Some(job) = remote {
+            self.run_remote("plex-rate", job);
         } else {
             for (loc, _) in &paths {
                 let mut s: Stats = self.user.get(loc);
@@ -526,9 +531,8 @@ impl Music {
         r.last_played = now;
         let (plays, last, loc) = (r.plays, r.last_played, r.location);
         let location = lib.strings.get(loc).to_owned();
-        let plex = c.plex.is_some();
-        if plex {
-            self.scrobble_on_server(&item);
+        if let Some(job) = c.source.scrobble(&item.origin) {
+            self.run_remote("plex-scrobble", job);
         } else {
             let mut s = self.user.get(&location);
             s.plays = plays;

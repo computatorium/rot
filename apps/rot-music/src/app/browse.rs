@@ -269,14 +269,9 @@ impl Music {
         let mut entries: Vec<Entry> = Vec::new();
         let mut rows: Vec<ListRow> = Vec::new();
         for (i, c) in self.corpora.iter().enumerate() {
-            let icon = if c.plex.is_some() {
-                "network-server"
-            } else {
-                "folder-music"
-            };
             rows.push(
                 ListRow::new(c.name.clone())
-                    .icon(icon)
+                    .icon(c.source.icon())
                     .detail(c.lib.len().to_string()),
             );
             entries.push(Entry::Library(i));
