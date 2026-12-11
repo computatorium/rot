@@ -7,6 +7,7 @@ use rot_core::{fmt, usage};
 use rot_desktop::abus::block_on_bus;
 use rot_desktop::nm::{self, NetState, Security, VpnState};
 use rot_desktop::nm_eap::{Draft, Kind, Phase2, Validation};
+use rot_desktop::nm_vpn;
 use rot_sys::secret::Secret;
 use rot_desktop::store::{Layers, Scope, Target};
 use serde::Serialize;
@@ -245,6 +246,66 @@ pub enum WifiCmd {
     },
 }
 
+#[derive(Args)]
+pub struct VpnAdd {
+    #[arg(help = "wireguard, openvpn, openconnect or ipsec")]
+    kind: nm_vpn::Kind,
+
+    #[arg(help = "A name for the connection")]
+    name: String,
+
+    #[arg(long, help = "Server host name or address (WireGuard: the endpoint)")]
+    server: String,
+
+    #[arg(long, help = "Server port")]
+    port: Option<String>,
+
+    #[arg(long, help = "WireGuard: tunnel address with prefix, such as 10.0.0.2/24 (comma separated)")]
+    address: Option<String>,
+
+    #[arg(long, help = "WireGuard: DNS servers, comma separated")]
+    dns: Option<String>,
+
+    #[arg(long, help = "WireGuard: the server's public key")]
+    peer_key: Option<String>,
+
+    #[arg(long, help = "WireGuard: networks sent through the tunnel (default: all)")]
+    allowed_ips: Option<String>,
+
+    #[arg(long, help = "WireGuard: MTU")]
+    mtu: Option<String>,
+
+    #[arg(long, help = "WireGuard: also ask for a preshared key")]
+    preshared: bool,
+
+    #[arg(long, value_name = "FD", help = "WireGuard: read the private key from this file descriptor")]
+    private_key_fd: Option<u32>,
+
+    #[arg(long, value_name = "FD", help = "WireGuard: read the preshared key from this file descriptor")]
+    preshared_key_fd: Option<u32>,
+
+    #[arg(long, help = "OpenVPN: use TCP")]
+    tcp: bool,
+
+    #[arg(long, help = "OpenVPN: password, certificate or both; IPsec: eap or key")]
+    auth: Option<String>,
+
+    #[arg(long, help = "OpenConnect: anyconnect, globalprotect or pulse")]
+    protocol: Option<nm_vpn::Protocol>,
+
+    #[arg(long, help = "User name")]
+    username: Option<String>,
+
+    #[arg(long, help = "CA certificate file")]
+    ca_cert: Option<std::path::PathBuf>,
+
+    #[arg(long, help = "Client certificate file")]
+    client_cert: Option<std::path::PathBuf>,
+
+    #[arg(long, help = "Private key file")]
+    private_key: Option<std::path::PathBuf>,
+}
+
 #[derive(Subcommand)]
 pub enum VpnCmd {
     #[command(about = "List the VPN connections")]
@@ -258,6 +319,13 @@ pub enum VpnCmd {
         #[arg(help = "Full path to the .ovpn or .conf file")]
         file: String,
     },
+
+    #[command(
+        about = "Create a VPN connection",
+        long_about = "Create a WireGuard, OpenVPN, OpenConnect (AnyConnect, GlobalProtect, Pulse) or IPsec/IKEv2 connection. OpenVPN, OpenConnect and IPsec need their NetworkManager plugin; if it is missing the error names the optional group to install. Passwords and one-time codes are asked for when you connect (and can be kept in the Secrets vault). A WireGuard private key is asked for with no echo, or read from --private-key-fd; it is never an argument.",
+        after_help = "Examples:\n  rot network vpn add wireguard home --server vpn.example.com --port 51820 --address 10.0.0.2/24 --peer-key KEY= --dns 10.0.0.1\n  rot network vpn add openvpn work --server vpn.example.com --auth password --username me --ca-cert /home/me/ca.pem\n  rot network vpn add openconnect campus --server vpn.example.edu --protocol anyconnect --username me"
+    )]
+    Add(Box<VpnAdd>),
 
     #[command(about = "Delete a VPN connection")]
     Remove {
@@ -377,6 +445,53 @@ fn dns_over_tls(json: bool, mode: Option<String>) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn vpn_add(a: VpnAdd) -> Result<()> {
+    let ask = |label: &str, fd| {
+        rot_sys::term::prompt_secret(label, fd).map_err(|e| anyhow!("{e}"))
+    };
+    let mut d = nm_vpn::Draft::new(a.kind);
+    d.name = a.name;
+    d.server = a.server;
+    d.port = a.port.unwrap_or_default();
+    d.addresses = a.address.unwrap_or_default();
+    d.dns = a.dns.unwrap_or_default();
+    d.peer_key = a.peer_key.unwrap_or_default();
+    if let Some(ips) = a.allowed_ips {
+        d.allowed_ips = ips;
+    }
+    d.mtu = a.mtu.unwrap_or_default();
+    d.tcp = a.tcp;
+    if let Some(p) = a.protocol {
+        d.protocol = p;
+    }
+    if let Some(auth) = &a.auth {
+        match a.kind {
+            nm_vpn::Kind::OpenVpn => d.openvpn_auth = auth.parse().map_err(|e| anyhow!("{e}"))?,
+            nm_vpn::Kind::Ipsec => d.ipsec_auth = auth.parse().map_err(|e| anyhow!("{e}"))?,
+            _ => usage!("--auth applies to OpenVPN and IPsec only"),
+        }
+    }
+    d.username = a.username.unwrap_or_default();
+    let path = |p: &Option<std::path::PathBuf>| {
+        p.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+    };
+    d.ca = path(&a.ca_cert);
+    d.cert = path(&a.client_cert);
+    d.key = path(&a.private_key);
+    if a.kind == nm_vpn::Kind::WireGuard {
+        d.private_key = ask("WireGuard private key: ", a.private_key_fd)?;
+        if a.preshared {
+            d.preshared_key = ask("Preshared key: ", a.preshared_key_fd)?;
+        }
+    }
+    let spec = d.build().map_err(|e| anyhow!("{e}"))?;
+    done_bus(block_on_bus(true, async |c| nm_vpn::add(c, &spec).await))
+}
+
+fn done_bus(r: Result<(), String>) -> Result<()> {
+    r.map_err(|e| anyhow!(e))
 }
 
 fn wifi_connect(
@@ -572,6 +687,9 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
         NetworkCmd::Vpn {
             cmd: Some(VpnCmd::Import { file }),
         } => done(nm::vpn_import(&file)),
+        NetworkCmd::Vpn {
+            cmd: Some(VpnCmd::Add(add)),
+        } => vpn_add(*add),
         NetworkCmd::Vpn {
             cmd: Some(VpnCmd::Remove { name }),
         } => {

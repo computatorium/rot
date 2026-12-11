@@ -14,6 +14,7 @@ pub mod mime;
 pub mod mpris;
 pub mod nm;
 pub mod nm_eap;
+pub mod nm_vpn;
 pub mod notify;
 pub mod outputs;
 pub mod power;

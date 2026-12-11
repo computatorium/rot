@@ -1,5 +1,6 @@
 use rot_core::schema::{PathKind, Ty};
 use rot_desktop::nm::Security;
+use rot_desktop::nm_vpn as vpn;
 use rot_desktop::nm_eap::{Draft, Eap, Kind, Phase2, Validation};
 use rot_sys::secret::Secret;
 use rot_ui::{DialogBody, DialogResult, DialogSpec};
@@ -276,4 +277,148 @@ pub fn read_details(r: &mut DialogResult, draft: &mut Draft) {
     draft.key_password = r
         .take_text(KEY_PASSWORD)
         .map_or_else(Secret::default, Secret::new);
+}
+
+pub enum VpnNext {
+    Ask(Box<VpnFlow>),
+    Run(Box<Op>),
+}
+
+pub struct VpnFlow {
+    draft: vpn::Draft,
+    chosen: bool,
+    error: Option<String>,
+}
+
+fn tags<T: Copy>(all: &[T], name: fn(T) -> &'static str, label: fn(T) -> &'static str) -> Ty {
+    choice(all, name, label)
+}
+
+impl VpnFlow {
+    pub fn start() -> Box<VpnFlow> {
+        Box::new(VpnFlow {
+            draft: vpn::Draft::new(vpn::Kind::WireGuard),
+            chosen: false,
+            error: None,
+        })
+    }
+
+    pub fn spec(&self) -> DialogSpec {
+        let d = &self.draft;
+        let note = |text: &str| match &self.error {
+            Some(e) => format!("{e}\n\n{text}"),
+            None => text.to_string(),
+        };
+        if !self.chosen {
+            let s = DialogSpec::new(
+                "Add a VPN",
+                DialogBody::Text(note("Choose the kind of VPN your provider or employer uses.")),
+            )
+            .pick_field(
+                "vpn-kind",
+                "Type",
+                tags(vpn::Kind::ALL, vpn::Kind::name, vpn::Kind::label),
+                d.kind.name(),
+            );
+            return dialogs::with_buttons(s, "Next");
+        }
+        let mut s = DialogSpec::new(
+            d.kind.label(),
+            DialogBody::Text(note(
+                "Passwords and one-time codes are asked for when you connect, and can be kept in the Secrets vault.",
+            )),
+        )
+        .text_field("name", "Connection name", d.name.clone())
+        .text_field("server", "Server", d.server.clone());
+        s = match d.kind {
+            vpn::Kind::WireGuard => s
+                .text_field("port", "Server port", d.port.clone())
+                .text_field("addresses", "Tunnel address (such as 10.0.0.2/24)", d.addresses.clone())
+                .text_field("dns", "DNS servers (optional)", d.dns.clone())
+                .password_field("private-key", "Your private key")
+                .text_field("peer-key", "Server public key", d.peer_key.clone())
+                .password_field("preshared-key", "Preshared key (optional)")
+                .text_field("allowed-ips", "Send through the tunnel", d.allowed_ips.clone())
+                .text_field("mtu", "MTU (optional)", d.mtu.clone()),
+            vpn::Kind::OpenVpn => s
+                .text_field("port", "Port (optional)", d.port.clone())
+                .check_field("tcp", "Use TCP instead of UDP", d.tcp)
+                .pick_field(
+                    "auth",
+                    "Authentication",
+                    tags(vpn::OpenVpnAuth::ALL, vpn::OpenVpnAuth::name, vpn::OpenVpnAuth::label),
+                    d.openvpn_auth.name(),
+                )
+                .text_field("username", "User name", d.username.clone())
+                .pick_field("ca", "CA certificate (optional)", certificate(CERT_FILES), d.ca.clone())
+                .pick_field("cert", "Client certificate", certificate(CERT_FILES), d.cert.clone())
+                .pick_field("key", "Private key", certificate(KEY_FILES), d.key.clone()),
+            vpn::Kind::OpenConnect => s
+                .pick_field(
+                    "protocol",
+                    "Protocol",
+                    tags(vpn::Protocol::ALL, vpn::Protocol::name, vpn::Protocol::label),
+                    d.protocol.name(),
+                )
+                .text_field("username", "User name (optional)", d.username.clone()),
+            vpn::Kind::Ipsec => s
+                .pick_field(
+                    "auth",
+                    "Authentication",
+                    tags(vpn::IpsecAuth::ALL, vpn::IpsecAuth::name, vpn::IpsecAuth::label),
+                    d.ipsec_auth.name(),
+                )
+                .text_field("username", "User name", d.username.clone())
+                .pick_field("ca", "CA certificate (optional)", certificate(CERT_FILES), d.ca.clone())
+                .pick_field("cert", "Client certificate (certificate login)", certificate(CERT_FILES), d.cert.clone())
+                .pick_field("key", "Private key (certificate login)", certificate(KEY_FILES), d.key.clone()),
+        };
+        dialogs::with_buttons(s, "Add")
+    }
+
+    pub fn answer(mut self: Box<VpnFlow>, mut r: DialogResult) -> VpnNext {
+        self.error = None;
+        let text = |r: &DialogResult, k: &str| r.text(k).unwrap_or_default().trim().to_string();
+        if !self.chosen {
+            if let Some(k) = r.text("vpn-kind").and_then(|t| t.parse::<vpn::Kind>().ok()) {
+                self.draft = vpn::Draft::new(k);
+            }
+            self.chosen = true;
+            if let Err(e) = self.draft.kind.require_plugin() {
+                self.error = Some(e.to_string());
+                self.chosen = false;
+            }
+            return VpnNext::Ask(self);
+        }
+        let d = &mut self.draft;
+        d.name = text(&r, "name");
+        d.server = text(&r, "server");
+        d.port = text(&r, "port");
+        d.addresses = text(&r, "addresses");
+        d.dns = text(&r, "dns");
+        d.peer_key = text(&r, "peer-key");
+        d.allowed_ips = text(&r, "allowed-ips");
+        d.mtu = text(&r, "mtu");
+        d.username = text(&r, "username");
+        d.ca = text(&r, "ca");
+        d.cert = text(&r, "cert");
+        d.key = text(&r, "key");
+        d.tcp = r.bool("tcp").unwrap_or(false);
+        if let Some(a) = r.text("auth") {
+            d.openvpn_auth = a.parse().unwrap_or(d.openvpn_auth);
+            d.ipsec_auth = a.parse().unwrap_or(d.ipsec_auth);
+        }
+        if let Some(p) = r.text("protocol").and_then(|t| t.parse().ok()) {
+            d.protocol = p;
+        }
+        d.private_key = r.take_text("private-key").map_or_else(Secret::default, Secret::new);
+        d.preshared_key = r.take_text("preshared-key").map_or_else(Secret::default, Secret::new);
+        match self.draft.clone().build() {
+            Ok(spec) => VpnNext::Run(Box::new(Op::VpnAdd { spec: Box::new(spec) })),
+            Err(e) => {
+                self.error = Some(e.to_string());
+                VpnNext::Ask(self)
+            }
+        }
+    }
 }

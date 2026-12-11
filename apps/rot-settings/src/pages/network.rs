@@ -2,6 +2,7 @@ use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
 use rot_desktop::nm::{Ap, DevKind, DevState, Device, NetState};
 use rot_desktop::nm::{Vpn, VpnState};
+use rot_desktop::nm_vpn;
 
 pub const ID: &str = "network";
 
@@ -269,6 +270,35 @@ fn vpn_items(vpns: &[Vpn]) -> Vec<Item> {
             "network.vpn.none",
             "VPN",
             Kind::Value("No VPN connections are set up.".into()),
+        ));
+    }
+    items.push(
+        Item::new(
+            "network.vpn.add",
+            "Add a connection",
+            Kind::Do {
+                button: "Add\u{2026}".into(),
+                op: Op::AskVpnAdd,
+                extra: None,
+                enabled: true,
+            },
+        )
+        .describe("WireGuard, OpenVPN, OpenConnect or IPsec.")
+        .keywords(["vpn", "wireguard", "openvpn", "openconnect", "ipsec", "anyconnect"]),
+    );
+    let missing: Vec<String> = nm_vpn::Kind::ALL
+        .iter()
+        .filter(|k| !k.installed())
+        .filter_map(|k| Some(format!("{} (group {})", k.label(), k.group()?)))
+        .collect();
+    if !missing.is_empty() {
+        items.push(Item::new(
+            "network.vpn.plugins",
+            "Optional VPN types",
+            Kind::Value(format!(
+                "Not installed: {}. Install a group from Software or with `rot group add`.",
+                missing.join("; ")
+            )),
         ));
     }
     items.push(

@@ -8,6 +8,7 @@ use rot_desktop::bluez::BtState;
 use rot_desktop::defaults::MimeState;
 use rot_desktop::nm::{NetState, Security};
 use rot_desktop::nm_eap::Eap;
+use rot_desktop::nm_vpn::Spec;
 use rot_desktop::power::Profiles;
 use rot_desktop::printers::{Found, Overview};
 use rot_desktop::region::Region;
@@ -186,6 +187,10 @@ pub enum Op {
         uuid: String,
     },
     AskVpnImport,
+    AskVpnAdd,
+    VpnAdd {
+        spec: Box<Spec>,
+    },
     VpnImport {
         path: String,
     },
@@ -280,6 +285,7 @@ impl Op {
                 | Op::VpnConnect { .. }
                 | Op::VpnDisconnect { .. }
                 | Op::VpnRemove { .. }
+                | Op::VpnAdd { .. }
                 | Op::Profile(_)
         ) || self.is_bluetooth()
             || self.is_accounts()

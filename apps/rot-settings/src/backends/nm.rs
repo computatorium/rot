@@ -78,6 +78,7 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
         Op::VpnConnect { uuid } => nm::vpn_connect(conn, uuid).await,
         Op::VpnDisconnect { uuid } => nm::vpn_disconnect(conn, uuid).await,
         Op::VpnRemove { uuid } => nm::vpn_delete(conn, uuid).await,
+        Op::VpnAdd { spec } => rot_desktop::nm_vpn::add(conn, spec).await,
         _ => Ok(()),
     }
 }

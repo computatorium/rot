@@ -266,6 +266,8 @@ fn act(op: &Op) -> Result<(), String> {
         | Op::VpnDisconnect { .. }
         | Op::VpnRemove { .. }
         | Op::AskVpnImport
+        | Op::AskVpnAdd
+        | Op::VpnAdd { .. }
         | Op::PrinterScan
         | Op::NotifyMute { .. } => Err("The D-Bus worker is not running.".into()),
     }
@@ -284,6 +286,7 @@ enum FormKind {
 enum Ask {
     Wifi(Op),
     Eap(Box<netforms::Flow>),
+    Vpn(Box<netforms::VpnFlow>),
     ResetPage(Vec<(Target, String)>),
 
     Bluetooth { id: u64, kind: AskKind },
@@ -2236,6 +2239,10 @@ impl Settings {
             }
             Op::AskHiddenWifi { device } => self.ask(ui, FormKind::HiddenWifi { device }),
             Op::AskVpnImport => self.ask(ui, FormKind::VpnImport),
+            Op::AskVpnAdd => {
+                let flow = netforms::VpnFlow::start();
+                ui.open_dialog_tagged(flow.spec(), Ask::Vpn(flow));
+            }
             Op::PrinterScan => {
                 let known = match &self.data.printers {
                     Feed::Up(o) => o.printers.clone(),
@@ -2464,6 +2471,17 @@ impl Settings {
                         ui.open_dialog_tagged(flow.spec(), Ask::Eap(flow));
                     }
                     netforms::Next::Run(op) => self.act_async(ui, *op, None),
+                }
+            }
+            Ask::Vpn(flow) => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match flow.answer(r) {
+                    netforms::VpnNext::Ask(flow) => {
+                        ui.open_dialog_tagged(flow.spec(), Ask::Vpn(flow));
+                    }
+                    netforms::VpnNext::Run(op) => self.act_async(ui, *op, None),
                 }
             }
             Ask::Wifi(op) => {
