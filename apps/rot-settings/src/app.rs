@@ -25,14 +25,15 @@ use crate::live::{Feed, Op, Update};
 use crate::model::{self, Action, Control, Finder, Found, Item, Kind, Page, State, Toggle};
 use crate::pages::about::About;
 use crate::pages::displays::{self, Applied, DisplayState, KEEP_SECONDS, Reverter};
-use crate::pages::updates::NewsItem;
 use crate::pages::{
     self, Data, about, bluetooth, datetime, defaults, network, notifications, power as power_page,
     printers, privacy, region, sound, updates, users as users_page, wallpaper,
 };
 use crate::programs::{self, ProgramsCtl};
 use crate::store::{self, Env, Layers, Target};
-use crate::sys::{self, UnitState};
+use crate::sys;
+use rot_core::service::UnitState;
+use rot_desktop::datetime as clock;
 use rot_core::config::{LayerTexts, Loaded};
 use rot_core::pacman::Recorded;
 use rot_core::schema::{Applies, PathKind, Source, Ty};
@@ -320,7 +321,7 @@ enum Msg {
         pending: Result<Recorded, String>,
         timer: Result<UnitState, String>,
     },
-    News(Result<Vec<NewsItem>, String>),
+    News(Result<Vec<rot_core::news::Item>, String>),
     About(Result<About, String>),
     Timer {
         on: bool,
@@ -330,7 +331,7 @@ enum Msg {
     Time {
         what: &'static str,
         set: Result<(), String>,
-        state: Result<sys::TimeState, String>,
+        state: Result<clock::TimeState, String>,
     },
     Firewall {
         set: Result<(), String>,
@@ -792,7 +793,7 @@ impl Settings {
         self.start(ui, Job::Time, || Msg::Time {
             what: "",
             set: Ok(()),
-            state: sys::time_state(),
+            state: clock::state(),
         });
     }
 
@@ -1916,7 +1917,7 @@ impl Settings {
             }
             Action::ShowNews => {
                 self.start(ui, Job::News, || {
-                    Msg::News(sys::rot_json(&["news"]).and_then(|j| updates::parse_news(&j)))
+                    Msg::News(rot_core::news::unread().map_err(|e| format!("Arch news: {e:#}")))
                 });
                 self.say(ui, "", false);
             }
@@ -1935,8 +1936,8 @@ impl Settings {
         match t {
             Toggle::Ntp => self.start(ui, Job::Time, move || Msg::Time {
                 what: "Automatic time",
-                set: sys::set_ntp(on),
-                state: sys::time_state(),
+                set: clock::set_ntp(on),
+                state: clock::state(),
             }),
             Toggle::Firewall => self.start(ui, Job::Firewall, move || Msg::Firewall {
                 set: rot_core::firewall::set_enabled(on),
@@ -2367,8 +2368,8 @@ impl Settings {
                 let zone = text("zone");
                 self.start(ui, Job::Time, move || Msg::Time {
                     what: "Time zone",
-                    set: sys::set_timezone(&zone),
-                    state: sys::time_state(),
+                    set: clock::set_timezone(&zone),
+                    state: clock::state(),
                 });
                 return;
             }

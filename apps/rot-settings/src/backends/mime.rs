@@ -2,7 +2,7 @@ use rot_desktop::Entry;
 use rot_desktop::mime::{self, Associations, MimeDb};
 
 use crate::live::Op;
-use crate::store::{self, Env, Target};
+use crate::store::{self, Target};
 
 pub struct Role {
     pub id: &'static str,
@@ -160,7 +160,7 @@ fn state_with(
 }
 
 pub fn read_state() -> Result<MimeState, String> {
-    let terminal = Env::system()
+    let terminal = store::env()
         .map_err(|e| format!("{e:#}"))
         .and_then(|env| store::Layers::load(&env, Target::ROT))
         .map(|l| {
@@ -181,7 +181,7 @@ pub fn act(op: &Op) -> Result<(), String> {
     };
     let r = ROLES.get(*role).ok_or("no such role")?;
     if r.id == TERMINAL {
-        let env = Env::system().map_err(|e| format!("{e:#}"))?;
+        let env = store::env().map_err(|e| format!("{e:#}"))?;
         return store::write(
             &env,
             Target::ROT,

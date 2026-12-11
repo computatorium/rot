@@ -37,10 +37,10 @@ use rot_desktop::bluez::BtState;
 #[derive(Default)]
 pub struct Data {
     pub updates: Option<Result<rot_core::pacman::Recorded, String>>,
-    pub timer: Option<Result<crate::sys::UnitState, String>>,
-    pub news: Option<Result<Vec<updates::NewsItem>, String>>,
+    pub timer: Option<Result<rot_core::service::UnitState, String>>,
+    pub news: Option<Result<Vec<rot_core::news::Item>, String>>,
     pub about: Option<Result<about::About, String>>,
-    pub time: Option<Result<crate::sys::TimeState, String>>,
+    pub time: Option<Result<rot_desktop::datetime::TimeState, String>>,
     pub displays: Feed<displays::DisplayState>,
 
     pub displays_busy: bool,
@@ -58,7 +58,7 @@ pub struct Data {
     pub printers: Feed<rot_desktop::printers::Overview>,
     pub found: Vec<rot_desktop::printers::Found>,
     pub alerts: Feed<AlertState>,
-    pub firewall: Option<Result<crate::sys::UnitState, String>>,
+    pub firewall: Option<Result<rot_core::service::UnitState, String>>,
     pub wallpaper: wallpaper::Preview,
 }
 

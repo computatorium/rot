@@ -27,6 +27,7 @@ pub mod schema;
 pub mod service;
 pub mod snapshot;
 pub mod step;
+pub mod sysinfo;
 pub mod undo;
 pub mod uri;
 pub mod viewstate;

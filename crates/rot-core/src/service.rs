@@ -73,3 +73,29 @@ pub fn set_enabled(m: Manager, unit: &str, on: bool) -> Result<(), String> {
         None => Err("systemctl is not available".to_string()),
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum UnitState {
+    Enabled,
+    Disabled,
+    NotInstalled,
+    Other(String),
+}
+
+pub fn unit_state(m: Manager, unit: &str) -> Result<UnitState, String> {
+    let state = enabled_state(m, unit).ok_or_else(|| "systemctl is not available".to_string())?;
+    Ok(match state.as_str() {
+        "enabled" | "enabled-runtime" => UnitState::Enabled,
+        "disabled" => UnitState::Disabled,
+        "not-found" => UnitState::NotInstalled,
+        other => UnitState::Other(other.to_string()),
+    })
+}
+
+pub fn restart(m: Manager, unit: &str) -> Result<(), String> {
+    match systemctl(m, &["restart", "--", unit]) {
+        Some((true, _)) => Ok(()),
+        Some((false, _)) => Err(format!("systemctl restart {unit} failed")),
+        None => Err("systemctl is not available".to_string()),
+    }
+}

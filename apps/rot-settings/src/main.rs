@@ -64,7 +64,7 @@ fn main() {
 
 fn run(page: Option<String>, preferences: Option<Option<String>>) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
-    let env = store::Env::system()?;
+    let env = store::env()?;
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (

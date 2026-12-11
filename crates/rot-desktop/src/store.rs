@@ -210,6 +210,13 @@ pub struct Saved {
 }
 
 impl Saved {
+    pub fn unchanged() -> Saved {
+        Saved {
+            changed: false,
+            applied: Ok(()),
+        }
+    }
+
     pub fn into_result(self) -> Result<(), String> {
         self.applied
     }

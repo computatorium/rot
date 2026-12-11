@@ -1,4 +1,4 @@
-use serde_json::Value;
+use rot_core::sysinfo::{self, Hardware, Status};
 
 use super::Data;
 use crate::model::{Action, Group, Item, Kind, Page};
@@ -22,145 +22,100 @@ impl About {
         out
     }
 
-    pub fn from_json(status: &Value, hw: &Value, meminfo: &str) -> About {
-        let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
-        let n = |v: &Value, k: &str| v.get(k).and_then(Value::as_u64);
-        let list = |v: &Value, k: &str| -> Vec<String> {
-            v.get(k)
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
+    pub fn from_info(status: &Status, hw: &Hardware, meminfo: &str) -> About {
         let mut groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
-        let mut push = |title: &str, rows: Vec<(String, String)>| {
+        let mut push = |title: &str, rows: Vec<(&str, Option<String>)>| {
+            let rows: Vec<(String, String)> = rows
+                .into_iter()
+                .filter_map(|(k, v)| Some((k.to_string(), v?)))
+                .collect();
             if !rows.is_empty() {
                 groups.push((title.to_string(), rows));
             }
         };
-        let row = |k: &str, v: Option<String>| v.map(|v| (k.to_string(), v));
+        let some = |s: &str| Some(s.to_string());
+        let list = |l: &[String]| (!l.is_empty()).then(|| l.join(", "));
 
         push(
             "System",
-            [
-                row("Operating system", s(status, "os")),
-                row("Kernel", s(status, "kernel")),
-                row(
+            vec![
+                ("Operating system", some(&status.os)),
+                ("Kernel", some(&status.kernel)),
+                (
                     "Packages",
-                    n(status, "packages").map(|p| {
-                        format!(
-                            "{p} installed, {} explicit, {} foreign, {} orphaned",
-                            n(status, "explicit").unwrap_or(0),
-                            n(status, "foreign").unwrap_or(0),
-                            n(status, "orphans").unwrap_or(0)
-                        )
-                    }),
+                    Some(format!(
+                        "{} installed, {} explicit, {} foreign, {} orphaned",
+                        status.packages, status.explicit, status.foreign, status.orphans
+                    )),
                 ),
-                row(
+                (
                     "Failed services",
-                    Some(match list(status, "failed_units") {
-                        f if f.is_empty() => "none".to_string(),
-                        f => f.join(", "),
-                    }),
+                    Some(list(&status.failed_units).unwrap_or_else(|| "none".into())),
                 ),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            ],
         );
-
-        let mut machine = vec![
-            row("Model", s(hw, "machine")),
-            row("Type", s(hw, "chassis")),
-            row("Platform", s(hw, "platform")),
-            row(
-                "Firmware",
-                s(hw, "firmware").or_else(|| s(status, "firmware")),
-            ),
-            row("Virtualization", s(hw, "virtualization")),
-        ];
-        if let Some(soc) = hw.get("soc").filter(|v| !v.is_null()) {
-            machine.push(row("SoC", s(soc, "name").or_else(|| s(soc, "compatible"))));
-        }
-        push("Machine", machine.into_iter().flatten().collect());
-
+        push(
+            "Machine",
+            vec![
+                ("Model", some(&hw.machine)),
+                ("Type", hw.chassis.map(String::from)),
+                ("Platform", hw.platform.map(String::from)),
+                ("Firmware", some(hw.firmware)),
+                ("Virtualization", hw.virtualization.map(String::from)),
+                ("SoC", hw.soc.as_ref().map(|s| s.name.clone())),
+            ],
+        );
         push(
             "Processor",
-            [
-                row("Model", s(hw, "cpu")),
-                row("Threads", n(hw, "threads").map(|t| t.to_string())),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            vec![
+                ("Model", some(&hw.cpu)),
+                ("Threads", Some(hw.threads.to_string())),
+            ],
         );
+        push("Memory", vec![("Total", memory(meminfo))]);
 
-        push(
-            "Memory",
-            memory(meminfo)
-                .map(|m| ("Total".to_string(), m))
-                .into_iter()
-                .collect(),
-        );
+        let mut gfx: Vec<(String, String)> = Vec::new();
+        for (i, g) in hw.gpus.iter().enumerate() {
+            let detail: Vec<String> = g
+                .driver
+                .iter()
+                .map(|d| format!("driver {d}"))
+                .chain(g.class.clone())
+                .collect();
+            let label = if hw.gpus.len() > 1 {
+                format!("GPU {}", i + 1)
+            } else {
+                "GPU".to_string()
+            };
+            let text = if detail.is_empty() {
+                g.name.clone()
+            } else {
+                format!("{} ({})", g.name, detail.join(", "))
+            };
+            gfx.push((label, text));
+        }
+        let rec = &hw.recommended;
+        let groups_rec: Vec<String> = rec.groups.iter().cloned().collect();
+        let aur: Vec<String> = rec.aur.iter().cloned().collect();
+        gfx.extend(list(&groups_rec).map(|v| ("Recommended driver groups".to_string(), v)));
+        gfx.extend(list(&aur).map(|v| ("Recommended from the AUR".to_string(), v)));
+        gfx.extend(rec.notes.iter().map(|n| ("Note".to_string(), n.clone())));
+        gfx.extend(hw.displays.iter().map(|d| ("Display".to_string(), d.clone())));
+        if !gfx.is_empty() {
+            groups.push(("Graphics".to_string(), gfx));
+        }
 
-        let mut gfx = Vec::new();
-        if let Some(gpus) = hw.get("gpus").and_then(Value::as_array) {
-            for (i, g) in gpus.iter().enumerate() {
-                let mut detail: Vec<String> = Vec::new();
-                if let Some(d) = s(g, "driver") {
-                    detail.push(format!("driver {d}"));
-                }
-                if let Some(c) = s(g, "class") {
-                    detail.push(c);
-                }
-                let name = s(g, "name").unwrap_or_else(|| "unknown".into());
-                let label = if gpus.len() > 1 {
-                    format!("GPU {}", i + 1)
-                } else {
-                    "GPU".to_string()
-                };
-                gfx.push((
-                    label,
-                    if detail.is_empty() {
-                        name
-                    } else {
-                        format!("{name} ({})", detail.join(", "))
-                    },
-                ));
-            }
+        let devices: Vec<(String, String)> = [
+            ("Network", &hw.network),
+            ("Bluetooth", &hw.bluetooth),
+            ("Battery", &hw.batteries),
+        ]
+        .into_iter()
+        .flat_map(|(k, l)| l.iter().map(move |v| (k.to_string(), v.clone())))
+        .collect();
+        if !devices.is_empty() {
+            groups.push(("Devices".to_string(), devices));
         }
-        if let Some(rec) = hw.get("recommended") {
-            let groups_rec = list(rec, "groups");
-            if !groups_rec.is_empty() {
-                gfx.push(("Recommended driver groups".into(), groups_rec.join(", ")));
-            }
-            let aur = list(rec, "aur");
-            if !aur.is_empty() {
-                gfx.push(("Recommended from the AUR".into(), aur.join(", ")));
-            }
-            for note in list(rec, "notes") {
-                gfx.push(("Note".into(), note));
-            }
-        }
-        for d in list(hw, "displays") {
-            gfx.push(("Display".into(), d));
-        }
-        push("Graphics", gfx);
-
-        let mut other = Vec::new();
-        for k in list(hw, "network") {
-            other.push(("Network".to_string(), k));
-        }
-        for k in list(hw, "bluetooth") {
-            other.push(("Bluetooth".to_string(), k));
-        }
-        for k in list(hw, "batteries") {
-            other.push(("Battery".to_string(), k));
-        }
-        push("Devices", other);
         About { groups }
     }
 }
@@ -177,11 +132,11 @@ pub fn memory(meminfo: &str) -> Option<String> {
 }
 
 pub fn load() -> Result<About, String> {
-    let status = crate::sys::rot_json(&["status"])?;
-    let hw = crate::sys::rot_json(&["hardware"])?;
+    let status = sysinfo::status(false).map_err(|e| format!("{e:#}"))?;
+    let hw = sysinfo::hardware().map_err(|e| format!("{e:#}"))?;
     let mem = rot_sys::fsutil::read_capped(std::path::Path::new("/proc/meminfo"), 1 << 20)
         .unwrap_or_default();
-    Ok(About::from_json(&status, &hw, &mem))
+    Ok(About::from_info(&status, &hw, &mem))
 }
 
 pub fn page(data: &Data) -> Page {

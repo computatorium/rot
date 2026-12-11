@@ -4,6 +4,7 @@ pub mod audio;
 pub mod backend;
 pub mod bluez;
 pub mod brightness;
+pub mod datetime;
 pub mod entry;
 pub mod icons;
 pub mod launch;

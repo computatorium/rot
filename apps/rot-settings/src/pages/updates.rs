@@ -1,10 +1,10 @@
 use rot_core::fmt;
 use rot_core::pacman::Recorded;
-use serde::Deserialize;
 
 use super::Data;
 use crate::model::{Action, Group, Item, Kind, Page, Toggle};
-use crate::sys::{TIMER, UnitState};
+use crate::sys::TIMER;
+use rot_core::service::UnitState;
 
 pub const ID: &str = "updates";
 
@@ -17,17 +17,6 @@ pub fn load_pending(path: &std::path::Path) -> Result<Recorded, String> {
         )),
         Err(e) => Err(format!("{e:#}")),
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub struct NewsItem {
-    pub title: String,
-    pub link: String,
-    pub published: i64,
-}
-
-pub fn parse_news(json: &serde_json::Value) -> Result<Vec<NewsItem>, String> {
-    serde_json::from_value(json.clone()).map_err(|e| format!("rot news: unexpected output: {e}"))
 }
 
 pub fn page(data: &Data) -> Page {

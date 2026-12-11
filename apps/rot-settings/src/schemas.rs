@@ -15,20 +15,7 @@ const RADIO_MAX: usize = 3;
 pub fn all() -> &'static [Schema] {
     static ALL: OnceLock<Vec<Schema>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let mut v: Vec<Schema> = rot_core::schema::shared()
-            .iter()
-            .filter(|s| !matches!(s.component(), "standard" | "platform"))
-            .cloned()
-            .collect();
-        for src in [rot_wm::config::SCHEMA, crate::config::SCHEMA] {
-            if let Ok(s) = Schema::parse(src)
-                && v.iter().all(|x| x.component() != s.component())
-            {
-                v.push(s);
-            }
-        }
-        v.sort_by(|a, b| a.title().cmp(b.title()));
-        v
+        rot_desktop::store::catalog(&[rot_wm::config::SCHEMA, crate::config::SCHEMA])
     })
 }
 

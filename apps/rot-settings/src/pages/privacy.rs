@@ -4,7 +4,8 @@ use crate::backends::fingerprint;
 use crate::live::Op;
 use crate::model::{Group, Item, Kind, Page, Toggle};
 use crate::schemas;
-use crate::sys::{FIREWALL, UnitState};
+use crate::sys::FIREWALL;
+use rot_core::service::UnitState;
 
 pub const ID: &str = "privacy";
 
