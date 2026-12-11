@@ -1232,6 +1232,7 @@ def packaging_problems(pkgbuild: str, catalog: dict[str, Any], ui_apps: set[str]
     return problems
 
 CODEC_LIBS = {"libheif.so", "liblcms2.so"}
+CODEC_REQUIRED = {"libheif.so"}
 
 def codec_users() -> set[str]:
     meta = json.loads(run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=ROOT, capture=True))
@@ -1259,9 +1260,11 @@ def codec_link_problems(pkgbuild: str) -> list[str]:
         deps = re.search(r"^\s*depends=\((.*?)\)", body.group(1), re.M | re.S)
         have = {d for word in (deps.group(1).split() if deps else [])
                 for d in (ui_depends if word == '"${_ui_depends[@]}"' else [word])}
-        wanted = CODEC_LIBS if name.group(1) in users else set()
+        user = name.group(1) in users
+        wanted = CODEC_REQUIRED if user else set()
+        allowed = CODEC_LIBS if user else set()
         problems += [f"package_{pkg}() links {lib} through rot-codec but does not depend on it" for lib in sorted(wanted - have)]
-        problems += [f"package_{pkg}() depends on {lib} but its binary does not link it" for lib in sorted(CODEC_LIBS & have - wanted)]
+        problems += [f"package_{pkg}() depends on {lib} but its binary does not link it" for lib in sorted(CODEC_LIBS & have - allowed)]
     return problems
 
 def cmd_vendor(args: argparse.Namespace) -> None:

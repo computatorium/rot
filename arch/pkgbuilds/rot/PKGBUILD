@@ -11,7 +11,7 @@ makedepends=(cargo python librsvg libinput seatd mesa libxkbcommon systemd-libs 
 options=(!lto !debug !strip)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 _profile=${ROT_CARGO_PROFILE:-dist}
-_ui_depends=(gcc-libs glibc libheif.so liblcms2.so libfontconfig.so libxkbcommon.so libwayland-client.so rot-data
+_ui_depends=(gcc-libs glibc libheif.so libfontconfig.so libxkbcommon.so libwayland-client.so rot-data
              inter-font)
 
 prepare() {
@@ -30,7 +30,7 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export CARGO_TARGET_DIR=target
-  export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,pack-relative-relocs"
+  export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,pack-relative-relocs --remap-path-prefix=$srcdir=/usr/src/debug/$pkgbase"
   local rot=target/$_profile/rot
   if [[ -n ${ROT_PREBUILT_DIR:-} ]]; then
     mkdir -p target
@@ -198,7 +198,7 @@ package_rot-shell-defaults() {
 package_rot-wm() {
   pkgdesc='Rot tiling Wayland compositor'
   depends=(gcc-libs glibc libfontconfig.so liblcms2.so libheif.so libseat.so libudev.so libinput.so
-           libxkbcommon.so libEGL.so mesa libdrm wayland rot-data adwaita-cursors systemd rot-lock)
+           libxkbcommon.so libglvnd mesa libdrm wayland rot-data adwaita-cursors systemd rot-lock)
   optdepends=('foot: terminal of the default Super+Return binding'
               'rot-launch: launcher of the default Super+d binding'
               'rot-shell: bar and notifications of the Rot session (user service of rot-session.target)'
@@ -319,7 +319,7 @@ package_rot-software() {
 
 package_rot-explorer() {
   pkgdesc='Rot Explorer: the file manager'
-  depends=("${_ui_depends[@]}" xdg-utils shared-mime-info)
+  depends=("${_ui_depends[@]}" liblcms2.so xdg-utils shared-mime-info)
   optdepends=('foot: Open terminal here'
               'sshfs: connect to sftp:// servers'
               'gvfs-smb: connect to smb:// shares without administrator rights'
@@ -361,7 +361,7 @@ package_rot-sticky() {
 
 package_rot-camera() {
   pkgdesc='Rot Camera: a photo booth with live filters, photos, bursts and short videos'
-  depends=("${_ui_depends[@]}" ttf-ibm-plex)
+  depends=("${_ui_depends[@]}" liblcms2.so ttf-ibm-plex)
   optdepends=('ffmpeg: video recording'
               'pipewire-pulse: microphone sound in videos'
               'rot-image: Edit in Image'
@@ -374,7 +374,7 @@ package_rot-camera() {
 
 package_rot-image() {
   pkgdesc='Rot Image: picture viewer with browsing, slideshow and light editing'
-  depends=("${_ui_depends[@]}" xdg-utils shared-mime-info)
+  depends=("${_ui_depends[@]}" liblcms2.so xdg-utils shared-mime-info)
   optdepends=('rot-explorer: Show in Explorer'
               'libjpeg-turbo: lossless JPEG rotate and flip (jpegtran)'
               'orca: screen reader (rot-image exports AT-SPI via AccessKit)')
@@ -411,7 +411,7 @@ package_rot-shell() {
 
 package_rot-media() {
   pkgdesc='Rot Media: video and music player on libmpv'
-  depends=("${_ui_depends[@]}" libEGL.so libmpv.so libwayland-egl.so dbus mesa)
+  depends=("${_ui_depends[@]}" liblcms2.so libEGL.so libmpv.so libwayland-egl.so dbus mesa)
   optdepends=('yt-dlp: streaming sites'
               'orca: screen reader (rot-media exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -420,7 +420,7 @@ package_rot-media() {
 
 package_rot-music() {
   pkgdesc='Rot Music: music library manager and player on libmpv, with Plex'
-  depends=("${_ui_depends[@]}" libmpv.so dbus curl)
+  depends=("${_ui_depends[@]}" liblcms2.so libmpv.so dbus curl)
   optdepends=('orca: screen reader (rot-music exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-music Music
