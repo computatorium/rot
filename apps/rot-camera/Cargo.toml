@@ -1,0 +1,35 @@
+[package]
+name = "rot-camera"
+description = "Rot Camera: a photo booth with live filters"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rot-camera"
+path = "src/main.rs"
+
+[features]
+default = ["accessibility"]
+accessibility = ["rot-ui/accessibility"]
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+rot-base.workspace = true
+rot-capture = { path = "../rot-capture" }
+rot-codec.workspace = true
+rot-core.workspace = true
+rot-desktop = { path = "../../crates/rot-desktop" }
+rot-sys.workspace = true
+rot-ui = { path = "../../crates/rot-ui", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -4093,6 +4093,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-camera"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "rot-base",
+ "rot-capture",
+ "rot-codec",
+ "rot-core",
+ "rot-desktop",
+ "rot-sys",
+ "rot-ui",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rot-capture"
 version = "0.1.0"
 dependencies = [

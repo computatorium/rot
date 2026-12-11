@@ -1,0 +1,265 @@
+component = "camera"
+schema = 1
+title = "Camera"
+app = "rot-camera"
+include = ["standard"]
+
+[[group]]
+id = "camera"
+title = "Camera"
+
+[[group]]
+id = "shot"
+title = "Photos"
+
+[[group]]
+id = "video"
+title = "Video"
+
+[[key]]
+path = "camera.device"
+group = "camera"
+type = "string"
+default = ""
+label = "Camera"
+keywords = ["webcam", "device", "video4linux"]
+help = "The device file of the camera to use, such as /dev/video0. Empty uses the first camera. The camera list in the window changes this."
+
+[[key]]
+path = "camera.resolution"
+group = "camera"
+type = "choice"
+choices = [["auto", "Highest available"], ["3840x2160", "3840 x 2160"], ["2560x1440", "2560 x 1440"], ["1920x1080", "1920 x 1080"], ["1280x720", "1280 x 720"], ["960x540", "960 x 540"], ["640x480", "640 x 480"]]
+default = "auto"
+label = "Picture size"
+keywords = ["resolution", "quality", "sensor"]
+help = "The picture size to ask the camera for. A size the camera does not offer falls back to the highest it can do at 30 frames a second."
+
+[[key]]
+path = "camera.mirror"
+group = "camera"
+type = "bool"
+default = true
+label = "Mirror the picture"
+keywords = ["flip", "selfie"]
+help = "Show and save the picture the way a mirror would."
+
+[[key]]
+path = "camera.filter"
+group = "camera"
+type = "choice"
+choices = [["none", "None"], ["daylight", "Daylight"], ["harbour", "Harbour"], ["amber", "Amber"], ["dusk", "Dusk"], ["fade", "Fade"], ["vivid", "Vivid"], ["cross", "Cross"], ["crisp", "Crisp"], ["ash", "Ash"], ["slate", "Slate"], ["chalk", "Chalk"], ["noir", "Noir"], ["stencil", "Stencil"], ["ink", "Ink"], ["plum", "Plum"], ["cobalt", "Cobalt"], ["tube", "Tube"], ["pocket", "Pocket"], ["mosaic", "Mosaic"], ["dots", "Dots"], ["press", "Press"], ["glyphs", "Glyphs"], ["thermal", "Thermal"], ["glitch", "Glitch"], ["puff", "Puff"], ["squeeze", "Squeeze"], ["swirl", "Swirl"], ["taffy", "Taffy"], ["pond", "Pond"], ["lens", "Lens"], ["shiver", "Shiver"], ["fold", "Fold"], ["twin", "Twin"], ["drop", "Drop"], ["quad", "Quad"], ["prism", "Prism"], ["star", "Star"]]
+default = "none"
+label = "Filter"
+keywords = ["effect", "look", "style"]
+help = "The live filter applied to the preview and to what is saved."
+
+[[key]]
+path = "camera.strength"
+group = "camera"
+type = "int"
+min = 0
+max = 100
+default = 100
+unit = "%"
+label = "Filter strength"
+keywords = ["amount", "intensity"]
+help = "How strongly the filter is applied. Mirror filters ignore this."
+
+[[key]]
+path = "shot.mode"
+group = "shot"
+type = "choice"
+choices = [["photo", "Photo"], ["burst", "Burst of four"], ["video", "Video"]]
+default = "photo"
+label = "Mode"
+keywords = ["photo", "burst", "video"]
+help = "What the shutter does. A burst takes four photos and saves them as one 2 by 2 sheet."
+
+[[key]]
+path = "shot.countdown"
+group = "shot"
+type = "int"
+min = 0
+max = 10
+default = 3
+unit = "s"
+label = "Countdown"
+keywords = ["timer", "delay", "wait"]
+help = "Seconds counted down before the shutter fires. 0 takes the shot at once."
+
+[[key]]
+path = "shot.flash"
+group = "shot"
+type = "bool"
+default = true
+label = "Screen flash"
+keywords = ["white", "light"]
+help = "Flash the screen white when a photo is taken."
+
+[[key]]
+path = "shot.format"
+group = "shot"
+type = "choice"
+choices = [["jpeg", "JPEG"], ["png", "PNG"], ["webp", "WebP"], ["avif", "AVIF"], ["heic", "HEIC"], ["jxl", "JPEG XL"]]
+default = "jpeg"
+label = "Image format"
+keywords = ["file type", "jpeg", "png", "webp", "avif", "heic", "jxl"]
+help = "The format photos are saved in."
+
+[[key]]
+path = "shot.quality"
+group = "shot"
+type = "int"
+min = 1
+max = 100
+default = 92
+label = "Quality"
+keywords = ["compression", "lossy"]
+help = "The quality of JPEG, WebP, AVIF and HEIC photos."
+
+[[key]]
+path = "shot.folder"
+group = "shot"
+type = "path"
+kind = "dir"
+unset = "Pictures/Camera"
+default = ""
+label = "Save photos in"
+keywords = ["pictures", "folder"]
+help = "The folder for photos. Empty uses Camera inside your Pictures folder."
+
+[[key]]
+path = "shot.filename"
+group = "shot"
+type = "string"
+default = "Photo %Y-%m-%d %H-%M-%S"
+label = "File name"
+keywords = ["name pattern", "date", "time"]
+help = "The name of each photo without its extension. %Y, %m, %d, %H, %M and %S are replaced by the date and time."
+
+[[key]]
+path = "video.container"
+group = "video"
+type = "choice"
+choices = [["mp4", "MP4"], ["mkv", "Matroska (MKV)"], ["webm", "WebM"], ["mov", "QuickTime (MOV)"]]
+default = "mp4"
+label = "Video format"
+keywords = ["container", "mp4", "mkv", "webm", "mov"]
+help = "The file format of recorded videos. WebM uses VP9 video and Opus sound; the others use H.264 video and AAC sound."
+
+[[key]]
+path = "video.quality"
+group = "video"
+type = "choice"
+choices = [["small", "Small file"], ["standard", "Standard"], ["high", "High quality"]]
+default = "standard"
+label = "Video quality"
+keywords = ["bitrate", "size"]
+help = "The balance between video quality and file size."
+
+[[key]]
+path = "video.microphone"
+group = "video"
+type = "bool"
+default = true
+label = "Record the microphone"
+keywords = ["sound", "audio", "mic"]
+help = "Record sound from the default microphone with the video."
+
+[[key]]
+path = "video.folder"
+group = "video"
+type = "path"
+kind = "dir"
+unset = "Videos/Camera"
+default = ""
+label = "Save videos in"
+keywords = ["videos", "folder"]
+help = "The folder for videos. Empty uses Camera inside your Videos folder."
+
+[[key]]
+path = "video.filename"
+group = "video"
+type = "string"
+default = "Video %Y-%m-%d %H-%M-%S"
+label = "File name"
+keywords = ["name pattern", "date", "time"]
+help = "The name of each video without its extension. %Y, %m, %d, %H, %M and %S are replaced by the date and time."
+
+[[command]]
+name = "shutter"
+chord = "Space|Return"
+scope = "global"
+label = "Take the shot"
+menu = "Camera"
+
+[[command]]
+name = "mode_photo"
+chord = "1"
+scope = "global"
+label = "Photo mode"
+menu = "Mode"
+
+[[command]]
+name = "mode_burst"
+chord = "2"
+scope = "global"
+label = "Burst mode"
+menu = "Mode"
+
+[[command]]
+name = "mode_video"
+chord = "3"
+scope = "global"
+label = "Video mode"
+menu = "Mode"
+
+[[command]]
+name = "filters"
+chord = "F"
+scope = "global"
+label = "Show filters"
+menu = "View"
+
+[[command]]
+name = "filter_next"
+chord = "Right|Down"
+scope = "global"
+label = "Next filter"
+menu = "View"
+
+[[command]]
+name = "filter_prev"
+chord = "Left|Up"
+scope = "global"
+label = "Previous filter"
+menu = "View"
+
+[[command]]
+name = "filter_none"
+chord = "0"
+scope = "global"
+label = "No filter"
+menu = "View"
+
+[[command]]
+name = "mirror"
+chord = "M"
+scope = "global"
+label = "Mirror"
+menu = "View"
+
+[[command]]
+name = "back"
+chord = "Escape"
+scope = "global"
+label = "Back"
+menu = "Camera"
+
+[[command]]
+name = "next_camera"
+chord = "C"
+scope = "global"
+label = "Next camera"
+menu = "Camera"

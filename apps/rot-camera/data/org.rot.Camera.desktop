@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+GenericName=Photo Booth
+Comment=Take photos and videos with live filters
+Exec=rot-camera
+Icon=camera-photo
+Terminal=false
+Categories=AudioVideo;Video;Graphics;
+Keywords=camera;webcam;photo;booth;selfie;video;filters;
+StartupNotify=false

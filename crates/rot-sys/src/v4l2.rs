@@ -1,4 +1,7 @@
-#![allow(unsafe_code, reason = "V4L2 ioctls and mmap behind this module's safe API")]
+#![allow(
+    unsafe_code,
+    reason = "V4L2 ioctls and mmap behind this module's safe API"
+)]
 
 use std::fmt;
 use std::io;
@@ -427,11 +430,7 @@ pub fn choose(modes: &[Mode], want: Want) -> Option<Mode> {
             .collect(),
     };
     let pool = if sized.is_empty() { modes } else { &sized };
-    let fast: Vec<Mode> = pool
-        .iter()
-        .copied()
-        .filter(|m| m.fps >= FAST_FPS)
-        .collect();
+    let fast: Vec<Mode> = pool.iter().copied().filter(|m| m.fps >= FAST_FPS).collect();
     let pool = if fast.is_empty() { pool } else { &fast };
     pool.iter()
         .copied()
