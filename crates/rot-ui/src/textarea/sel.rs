@@ -103,7 +103,11 @@ impl Sels {
         if self.all.len() < 2 {
             return false;
         }
-        let Some(i) = self.all.iter().position(|s| s.range().contains(&p) || s.caret == p) else {
+        let Some(i) = self
+            .all
+            .iter()
+            .position(|s| s.range().contains(&p) || s.caret == p)
+        else {
             return false;
         };
         self.all.remove(i);

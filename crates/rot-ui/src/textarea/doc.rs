@@ -5,6 +5,7 @@ use ropey::Rope;
 
 use super::buffer::Buffer;
 use super::ops::Edit;
+use super::rich::{Rich, RichDelta, RichText, Slice, Splice};
 use super::sel::Snapshot;
 use crate::edit::{Change, History, Replay};
 use crate::theme::SynRole;
@@ -48,6 +49,7 @@ const LOG_LIMIT: usize = 256;
 pub(crate) struct Core {
     pub(crate) buf: Buffer,
     pub(crate) hl: Option<Box<dyn Highlighter>>,
+    pub(crate) rich: Option<Rich>,
     log: VecDeque<EditRec>,
 
     base: u64,
@@ -82,12 +84,24 @@ impl Core {
         }
     }
 
-    pub(crate) fn replace(&mut self, r: Range<usize>, s: &str) {
+    pub(crate) fn replace(&mut self, r: Range<usize>, s: &str) -> (usize, usize, usize) {
         let start = self.buf.floor(r.start);
         let end = self.buf.floor(r.end).max(start);
         let (l0, l1) = (self.buf.line_of(start), self.buf.line_of(end));
+        let line_start = start == 0 || self.buf.char_before(start) == Some('\n');
         self.buf.replace(start..end, s);
         let after = self.buf.line_of(start + s.len());
+        if let Some(rich) = &mut self.rich {
+            rich.splice(&Splice {
+                at: start,
+                removed: end - start,
+                inserted: s.len(),
+                first_line: l0,
+                removed_lines: l1 - l0,
+                inserted_lines: after - l0,
+                line_start,
+            });
+        }
         self.push(EditRec {
             at: start,
             removed: end - start,
@@ -98,6 +112,19 @@ impl Core {
         });
         if let Some(h) = &mut self.hl {
             h.edited(l0);
+        }
+        (start, l0, after)
+    }
+
+    pub(crate) fn rich_slice(&self, r: Range<usize>) -> Option<Slice> {
+        let rich = self.rich.as_ref()?;
+        let (l0, l1) = (self.buf.line_of(r.start), self.buf.line_of(r.end));
+        Some(rich.slice(r, l0..l1 + 1))
+    }
+
+    fn restyle(&mut self, at: usize, len: usize, first_line: usize, s: Option<&Slice>) {
+        if let (Some(rich), Some(s)) = (&mut self.rich, s) {
+            rich.restore(at, len, first_line, s);
         }
     }
 }
@@ -113,6 +140,7 @@ impl Doc {
             core: Core {
                 buf: Buffer::from_str(text),
                 hl: None,
+                rich: None,
                 log: VecDeque::new(),
                 base: 0,
             },
@@ -122,24 +150,33 @@ impl Doc {
 
     pub(crate) fn apply(&mut self, edits: &[Edit]) -> Vec<Change> {
         let mut out = Vec::with_capacity(edits.len());
-        for Edit {
-            range: r, text: s, ..
-        } in edits.iter().rev()
-        {
+        for e in edits.iter().rev() {
+            let (r, s) = (&e.range, &e.text);
             let start = self.core.buf.floor(r.start);
             let end = self.core.buf.floor(r.end).max(start);
-            if start == end && s.is_empty() {
+            let styled = e.styled.as_ref().filter(|_| self.core.rich.is_some());
+            if start == end && s.is_empty() && styled.is_none() {
                 continue;
             }
             let removed = self.core.buf.slice(start..end);
-            if removed == *s {
+            if removed == *s && styled.is_none() {
                 continue;
             }
-            self.core.replace(start..end, s);
+            let before = self.core.rich_slice(start..end);
+            let (at, l0, _) = self.core.replace(start..end, s);
+            self.core.restyle(at, s.len(), l0, styled);
+            let after = self.core.rich_slice(at..at + s.len());
+            if removed == *s && before == after {
+                continue;
+            }
+            let fmt = before
+                .zip(after)
+                .map(|(before, after)| Box::new(RichDelta { before, after }));
             out.push(Change {
                 at: start,
                 removed,
                 inserted: s.clone(),
+                fmt,
             });
         }
         out
@@ -148,14 +185,37 @@ impl Doc {
     pub(crate) fn reset(&mut self, text: &str) {
         let len = self.core.buf.len();
         self.core.replace(0..len, text);
+        if let Some(rich) = &mut self.core.rich {
+            *rich = Rich::new(self.core.buf.line_count());
+        }
+        self.history.clear();
+    }
+
+    pub(crate) fn reset_rich(&mut self, t: &RichText) {
+        let len = self.core.buf.len();
+        self.core.replace(0..len, &t.text);
+        self.core.rich = Some(Rich::from_text(t, self.core.buf.line_count()));
+        self.core.touch(0);
         self.history.clear();
     }
 
     pub(crate) fn replay(&mut self, dir: Replay) -> Option<Snapshot> {
         let core = &mut self.core;
-        self.history.replay(dir, |c| match dir {
-            Replay::Undo => core.replace(c.undo_range(), &c.removed),
-            Replay::Redo => core.replace(c.redo_range(), &c.inserted),
+        self.history.replay(dir, |c| {
+            let (r, s, slice) = match dir {
+                Replay::Undo => (
+                    c.undo_range(),
+                    &c.removed,
+                    c.fmt.as_ref().map(|f| &f.before),
+                ),
+                Replay::Redo => (
+                    c.redo_range(),
+                    &c.inserted,
+                    c.fmt.as_ref().map(|f| &f.after),
+                ),
+            };
+            let (at, l0, _) = core.replace(r, s);
+            core.restyle(at, s.len(), l0, slice);
         })
     }
 }

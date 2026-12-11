@@ -81,7 +81,11 @@ pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
 pub use smithay_client_toolkit::shell::wlr_layer::Layer;
 pub use standard::{KeyMap, MenuSpec, ToolbarView, standard_menu_bar};
 pub use surfaces::{OutputEvent, OutputId, OutputInfo, SurfaceId};
-pub use textarea::{Case, Highlighter, Mark, SortOpts, TextArea, TextAreaOptions};
+pub use textarea::{
+    Case, CharStyle, Format, FormatState, HTML_MIME, Highlighter, HtmlError, ListKind, Mark,
+    PASTE_MIMES, Para, RICH_MIME, RichDocument, RichText, SizeStep, SortOpts, TextArea,
+    TextAreaOptions, from_html, to_html,
+};
 pub use theme::SynRole;
 pub use theme::{Edge, Look, LookOverride, Metrics, Theme, Tone, WidthClass};
 pub use thumbs::{Ready as ThumbReady, Thumbs};
@@ -101,14 +105,14 @@ pub use widget::{
 };
 pub use widgets::{
     Breadcrumbs, Button, ButtonStyle, Capture, Card, CardContent, Cell, Checkbox, Column,
-    ColumnWidth, ComboBox, ContextMenu, Empty, Expand, Icon, IconGrid, ItemKind, KeyCapture, Label,
-    LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey,
-    NavOut, Pane, PointerArea, PointerEvent, Progress, ProgressState, RadioGroup, Ring,
-    SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack, Slider, SortDir,
-    Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, StatusReport, Switch, Table, TableModel,
-    Tabs, TagInput, TextInput, ToolItem, ToolStrip, Toolbar, TooltipPanel, Tree, TreeCells,
-    TreeData, TreeNode, fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row,
-    resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
+    ColumnWidth, ComboBox, ContextMenu, Empty, Expand, FORMAT_COMMANDS, FormatBar, Icon, IconGrid,
+    ItemKind, KeyCapture, Label, LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem,
+    MenuNav, MenuPanel, NavKey, NavOut, Pane, PointerArea, PointerEvent, Progress, ProgressState,
+    RadioGroup, Ring, SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack,
+    Slider, SortDir, Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, StatusReport, Switch,
+    Table, TableModel, Tabs, TagInput, TextInput, ToolItem, ToolStrip, Toolbar, TooltipPanel, Tree,
+    TreeCells, TreeData, TreeNode, fill_px, filter_items, format_command, frac_at, max_row_offset,
+    next_sort, offset_for_row, resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
 pub use zeroize::Zeroizing;
 pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};

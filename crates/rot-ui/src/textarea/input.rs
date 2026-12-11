@@ -1,5 +1,6 @@
 use rot_text::{Motion, TextSystem};
 
+use super::lines::Line;
 use super::sel::Sel;
 use super::{Drag, Reveal, TextArea};
 use crate::scrollbar::{self, Part};
@@ -113,6 +114,7 @@ impl TextArea {
                 true
             }
             Input::Paste(t) => self.insert_text(t),
+            Input::PasteData { mime, data } if mime == super::RICH_MIME => self.paste_rich(data),
             Input::PasteData { mime, data } if crate::TEXT_MIMES.contains(&mime.as_str()) => {
                 self.insert_text(&String::from_utf8_lossy(data))
             }
@@ -167,15 +169,25 @@ impl TextArea {
     fn command(&mut self, cx: &mut Cx<'_>, c: EditCmd) -> bool {
         match c {
             EditCmd::Copy => {
-                if self.has_selection() {
-                    cx.request(Request::SetClipboard(self.copy_text().into()));
+                if let Some(d) = self.clip_data() {
+                    cx.request(Request::SetClipboard(d));
                 }
             }
             EditCmd::Cut => {
-                if let Some(t) = self.cut() {
-                    cx.request(Request::SetClipboard(t.into()));
+                if let Some(d) = self.clip_data()
+                    && self.cut().is_some()
+                {
+                    cx.request(Request::SetClipboard(d));
                 }
             }
+            EditCmd::Paste if self.is_rich() => cx.request(Request::PasteAs {
+                target: cx.id,
+                primary: false,
+                mimes: super::PASTE_MIMES
+                    .iter()
+                    .map(|m| (*m).to_string())
+                    .collect(),
+            }),
             EditCmd::Paste => cx.request(Request::Paste {
                 target: cx.id,
                 primary: false,
@@ -317,25 +329,32 @@ impl TextArea {
         });
     }
 
+    fn row_count(&mut self, ts: &mut TextSystem, line: usize) -> usize {
+        if !self.opts.wrap {
+            return 1;
+        }
+        self.ensure(ts, line);
+        self.cache.get(&line).map_or(1, Line::rows)
+    }
+
     fn vertical_target(&mut self, ts: &mut TextSystem, s: Sel, delta: isize) -> (usize, f32) {
-        let lh = self.lh();
         let (mut line, rel) = self.line_rel(s.caret);
         self.ensure(ts, line);
         let n = self.line_count();
         let Some(e) = self.cache.get(&line) else {
             return (s.caret, 0.0);
         };
-        let c = e.layout.caret(e.tabs.to_disp(rel));
+        let c = e.layout.caret(e.to_disp(rel));
         let goal = s.goal_x.unwrap_or(c.x);
-        let mut row = crate::geom::px(c.y / lh, 1.0) as isize + delta;
+        let mut row = e.row_at(c.y + c.h / 2.0).0 as isize + delta;
         loop {
-            let rows = self.rows_of(ts, line) as isize;
+            let rows = self.row_count(ts, line) as isize;
             if row < 0 {
                 if line == 0 {
                     return (0, goal);
                 }
                 line -= 1;
-                row += self.rows_of(ts, line) as isize;
+                row += self.row_count(ts, line) as isize;
             } else if row >= rows {
                 if line + 1 >= n {
                     return (self.len(), goal);
@@ -354,8 +373,9 @@ impl TextArea {
         let Some(e) = self.cache.get(&line) else {
             return (s.caret, goal);
         };
-        let disp = e.layout.hit(goal, row as f32 * lh + lh / 2.0);
-        (ls + e.tabs.to_src(disp).min(le - ls), goal)
+        let (y, h) = e.row(row as usize).unwrap_or((0.0, e.h));
+        let disp = e.layout.hit(goal, y + h / 2.0);
+        (ls + e.to_src(disp).min(le - ls), goal)
     }
 
     fn line_rel(&self, b: usize) -> (usize, usize) {
@@ -379,13 +399,13 @@ impl TextArea {
         let Some(e) = self.cache.get(&line) else {
             return caret;
         };
-        let disp = e.tabs.to_disp(rel);
+        let disp = e.to_disp(rel);
         let motion = if home {
             Motion::LineStart
         } else {
             Motion::LineEnd
         };
-        let edge = ls + e.tabs.to_src(e.layout.move_caret(disp, motion));
+        let edge = ls + e.to_src(e.layout.move_caret(disp, motion));
         let edge = edge.min(le);
         if !home {
             return edge;
@@ -407,7 +427,6 @@ impl TextArea {
 
     fn hit_line(&mut self, ts: &mut TextSystem, line: usize, x: f32, y: f32) -> usize {
         self.ensure(ts, line);
-        let lh = self.lh();
         let (ls, le) = {
             let d = self.doc.borrow();
             (d.core.buf.line_start(line), d.core.buf.line_end(line))
@@ -415,18 +434,17 @@ impl TextArea {
         let Some(e) = self.cache.get(&line) else {
             return ls;
         };
-        let disp = e.layout.hit(x, y.clamp(0.0, e.rows as f32 * lh - 1.0));
-        (ls + e.tabs.to_src(disp)).min(le)
+        let disp = e.layout.hit(x, y.clamp(0.0, (e.h - 1.0).max(0.0)));
+        (ls + e.to_src(disp)).min(le)
     }
 
     fn locate(&mut self, ts: &mut TextSystem, x: f32, y: f32) -> (usize, f32, f32) {
-        let lh = self.lh();
         let n = self.line_count();
         let y = y.clamp(self.g.view_top, self.g.view_top + self.g.view_h - 1.0);
         let rel_y = y - self.g.view_top + self.top_sub;
         let (mut line, mut acc) = (self.top, 0.0);
         loop {
-            let h = self.rows_of(ts, line) as f32 * lh;
+            let h = self.height_of(ts, line);
             if rel_y < acc + h || line + 1 >= n {
                 break;
             }
@@ -479,6 +497,23 @@ impl TextArea {
         cx.request_focus();
         let (line, lx, ly) = self.locate(cx.text, x, y);
         let i = self.hit_line(cx.text, line, lx, ly);
+        if self.is_rich() && count == 1 && !cx.mods.alt && !cx.mods.shift {
+            let marker = self
+                .cache
+                .get(&line)
+                .is_some_and(|e| e.lead > 0 && e.layout.hit(lx, ly) < e.lead);
+            if marker && self.toggle_check(line) {
+                return true;
+            }
+            if cx.mods.ctrl
+                && let Some(link) = self.link_at(i)
+            {
+                if let Err(e) = rot_desktop::launch::open_uri(&link) {
+                    eprintln!("rot-ui: opening {link}: {e:#}");
+                }
+                return true;
+            }
+        }
         if cx.mods.alt && !cx.mods.ctrl && count == 1 {
             if !self.sels.remove_at(i) {
                 self.sels.add(Sel::at(i));
@@ -575,21 +610,21 @@ impl TextArea {
 
     fn autoscroll(&mut self, cx: &mut Cx<'_>, x: f32, y: f32) {
         {
-                let lh = self.lh();
-                let (top, bottom) = (self.g.view_top, self.g.view_top + self.g.view_h);
-                if y < top {
-                    self.scroll_by(cx.text, (y - top).max(-3.0 * lh) / 2.0);
-                } else if y > bottom {
-                    self.scroll_by(cx.text, (y - bottom).min(3.0 * lh) / 2.0);
+            let lh = self.lh();
+            let (top, bottom) = (self.g.view_top, self.g.view_top + self.g.view_h);
+            if y < top {
+                self.scroll_by(cx.text, (y - top).max(-3.0 * lh) / 2.0);
+            } else if y > bottom {
+                self.scroll_by(cx.text, (y - bottom).min(3.0 * lh) / 2.0);
+            }
+            if !self.opts.wrap {
+                if x < self.g.clip_x0 {
+                    self.scroll_x -= (self.g.clip_x0 - x).min(3.0 * self.cw());
+                } else if x > self.g.clip_x1 {
+                    self.scroll_x += (x - self.g.clip_x1).min(3.0 * self.cw());
                 }
-                if !self.opts.wrap {
-                    if x < self.g.clip_x0 {
-                        self.scroll_x -= (self.g.clip_x0 - x).min(3.0 * self.cw());
-                    } else if x > self.g.clip_x1 {
-                        self.scroll_x += (x - self.g.clip_x1).min(3.0 * self.cw());
-                    }
-                    self.clamp_scroll();
-                }
+                self.clamp_scroll();
+            }
         }
     }
 

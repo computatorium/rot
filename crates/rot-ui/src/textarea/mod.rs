@@ -1,10 +1,13 @@
 mod buffer;
 mod complete;
 mod doc;
+mod format;
+mod html;
 mod input;
 mod lines;
 mod ops;
 mod paint;
+mod rich;
 mod sel;
 mod view;
 
@@ -22,11 +25,15 @@ use crate::scrollbar::Thumb;
 use crate::theme::Tone;
 use crate::widget::{Access, CursorShape, Cx, ImeState, Input, PaintCx, Role, Widget};
 
-pub use doc::Highlighter;
 use doc::Doc;
+pub use doc::Highlighter;
+pub use format::{Format, FormatState, PASTE_MIMES};
+pub use html::{HTML_MIME, HtmlError, RICH_MIME, RichDocument, from_html, to_html};
 use lines::{Line, SynStyles};
 use ops::Edit;
 pub use ops::{Case, SortOpts};
+pub(crate) use rich::RichDelta;
+pub use rich::{CharStyle, ListKind, Para, RichText, SizeStep};
 use sel::{Sel, Sels};
 use view::{Geom, Metrics};
 
@@ -143,6 +150,8 @@ pub struct TextArea {
     pending: Option<(Vec<String>, Range<usize>)>,
     preedit: Option<(String, Option<(usize, usize)>)>,
 
+    typing: Option<(usize, CharStyle)>,
+
     caret_rect: Rect,
     vbar: Option<(PxRect, Thumb)>,
     hbar: Option<(PxRect, Thumb)>,
@@ -189,6 +198,7 @@ impl TextArea {
             notes: Vec::new(),
             pending: None,
             preedit: None,
+            typing: None,
             caret_rect: Rect::default(),
             vbar: None,
             hbar: None,

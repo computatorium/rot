@@ -1,6 +1,7 @@
 use rot_text::{TextStyle, TextSystem};
 
 use super::lines::{Line, ROLES, SynStyles, expand_tabs};
+use super::rich::{CharStyle, ListKind, Para};
 use super::{Reveal, TextArea};
 use crate::geom::{Bounds, PxRect, line_px, px};
 use crate::theme::{Edge, Look, Theme};
@@ -175,10 +176,14 @@ impl TextArea {
 
     fn ensure_metrics(&mut self, ts: &mut TextSystem, theme: &Theme, look: &Look, scale: f32) {
         let mut look = look.clone();
-        if !self.opts.mono {
+        let rich = self.is_rich();
+        if !self.opts.mono || rich {
             look.text = rot_theme::TextRole::Body;
         }
-        let src = theme.text_style(&look);
+        let mut src = theme.text_style(&look).clone();
+        if rich {
+            src = src.family(&theme.tokens.typography.document_family);
+        }
         let asked = (src.key(), i16::from(self.zoom));
         if self
             .m
@@ -265,10 +270,26 @@ impl TextArea {
             Some(h) => h.spans(core.buf.rope(), n),
             None => Vec::new(),
         };
-        let (disp, tabs) = expand_tabs(&src, tab);
-        let shift = |p: usize| match pre {
-            Some((at, len)) if p > at => p + len,
-            _ => p,
+        let (expanded, tabs) = expand_tabs(&src, tab);
+        let para = core.rich.as_ref().map(|r| (r.para(n), r.number_of(n)));
+        let lead = match para.map(|(p, k)| (p.list, k)) {
+            Some((ListKind::Bullet, _)) => "\u{2022} ".to_string(),
+            Some((ListKind::Number, k)) => format!("{k}. "),
+            Some((ListKind::Check { done: false }, _)) => "\u{2610} ".to_string(),
+            Some((ListKind::Check { done: true }, _)) => "\u{2611} ".to_string(),
+            Some((ListKind::None, _)) | None => String::new(),
+        };
+        let disp = if lead.is_empty() {
+            expanded
+        } else {
+            format!("{lead}{expanded}")
+        };
+        let at = |p: usize| {
+            let p = match pre {
+                Some((at, len)) if p > at => p + len,
+                _ => p,
+            };
+            lead.len() + tabs.to_disp(p)
         };
         let Some(syn) = self.syn else { return };
         let mut styled: Vec<rot_text::Span> = spans
@@ -277,7 +298,7 @@ impl TextArea {
             .filter_map(|(r, role)| {
                 let (color, bold, italic) = *syn.get(*role as usize)?;
                 Some(rot_text::Span {
-                    range: tabs.to_disp(shift(r.start))..tabs.to_disp(shift(r.end)),
+                    range: at(r.start)..at(r.end),
                     weight: bold.then_some(700.0),
                     italic: italic.then_some(true),
                     color: Some(color),
@@ -285,16 +306,45 @@ impl TextArea {
                 })
             })
             .collect();
-
-        if let Some((at, len)) = pre {
+        if let Some(rich) = &core.rich {
+            let le = core.buf.line_end(n);
+            styled.extend(rich.runs_in(ls, le).map(|run| {
+                let (a, b) = (run.range.start.max(ls) - ls, run.range.end.min(le) - ls);
+                span_of(&run.style, at(a)..at(b), m.style.size)
+            }));
+            if let Some((
+                Para {
+                    list: ListKind::Check { done: true },
+                    ..
+                },
+                _,
+            )) = para
+            {
+                styled.push(rot_text::Span::new(lead.len()..disp.len()).strikethrough());
+            }
+        }
+        if let Some((p, len)) = pre {
             styled.push(rot_text::Span::preedit(
-                tabs.to_disp(at)..tabs.to_disp(at + len),
+                lead.len() + tabs.to_disp(p)..lead.len() + tabs.to_disp(p + len),
             ));
         }
-        let layout = ts.layout_rich(&disp, &m.style, &styled, self.g.wrap_w, scale);
+        let aligned;
+        let style = match para.map(|(p, _)| p.align) {
+            Some(a) if a != rot_text::Align::Start => {
+                aligned = m.style.clone().with_align(a);
+                &aligned
+            }
+            _ => &m.style,
+        };
+        let layout = ts.layout_rich(&disp, style, &styled, self.g.wrap_w, scale);
         self.shaped += 1;
         self.max_w_seen = self.max_w_seen.max(layout.width());
-        let rows = layout.line_count().max(1);
+        let h = if self.opts.wrap || para.is_some() {
+            let h = layout.height().max(m.lh);
+            (h * scale).ceil() / scale
+        } else {
+            m.lh
+        };
         self.cache.insert(
             n,
             Line {
@@ -305,17 +355,18 @@ impl TextArea {
                 tabs,
                 spans,
                 disp,
-                rows,
+                lead: lead.len(),
+                h,
             },
         );
     }
 
-    pub(crate) fn rows_of(&mut self, ts: &mut TextSystem, n: usize) -> usize {
-        if !self.opts.wrap {
-            return 1;
+    pub(crate) fn height_of(&mut self, ts: &mut TextSystem, n: usize) -> f32 {
+        if !self.opts.wrap && !self.is_rich() {
+            return self.lh();
         }
         self.ensure(ts, n);
-        self.cache.get(&n).map_or(1, |l| l.rows)
+        self.cache.get(&n).map_or(self.lh(), |l| l.h)
     }
 
     pub(crate) fn evict(&mut self) {
@@ -349,9 +400,7 @@ impl TextArea {
     }
 
     fn fits(&self) -> bool {
-        let n = self.doc.borrow().core.buf.line_count();
-        let extra: usize = self.cache.values().map(|l| l.rows - 1).sum();
-        (n + extra) as f32 * self.lh() <= self.g.view_h
+        self.content_full() <= self.g.view_h
     }
 
     pub(crate) fn clamp_scroll(&mut self) {
@@ -375,13 +424,12 @@ impl TextArea {
 
     pub(crate) fn scroll_by(&mut self, ts: &mut TextSystem, dy: f32) -> bool {
         let before = (self.top, self.top_sub);
-        let lh = self.lh();
         let n = self.doc.borrow().core.buf.line_count();
         let scale = self.g.scale.max(1.0);
         let mut sub = self.top_sub + dy;
         let mut top = self.top;
         loop {
-            let h = self.rows_of(ts, top) as f32 * lh;
+            let h = self.height_of(ts, top);
             if sub >= h && top + 1 < n {
                 sub -= h;
                 top += 1;
@@ -391,7 +439,7 @@ impl TextArea {
         }
         while sub < 0.0 && top > 0 {
             top -= 1;
-            sub += self.rows_of(ts, top) as f32 * lh;
+            sub += self.height_of(ts, top);
         }
         self.top = top;
         self.top_sub = crate::geom::px((sub.max(0.0)) * scale, 1.0) as f32 / scale;
@@ -404,14 +452,19 @@ impl TextArea {
     }
 
     pub(crate) fn content_h(&self) -> f32 {
-        let n = self.doc.borrow().core.buf.line_count();
-        let extra: usize = self.cache.values().map(|l| l.rows - 1).sum();
-        let full = (n + extra) as f32 * self.lh();
+        let full = self.content_full();
         if self.fits() {
             full
         } else {
             full + (self.g.view_h - self.lh()).max(0.0)
         }
+    }
+
+    fn content_full(&self) -> f32 {
+        let n = self.doc.borrow().core.buf.line_count();
+        let lh = self.lh();
+        let extra: f32 = self.cache.values().map(|l| (l.h - lh).max(0.0)).sum();
+        n as f32 * lh + extra
     }
 
     pub(crate) fn set_offset_est(&mut self, o: f32) {
@@ -447,9 +500,9 @@ impl TextArea {
         let Some(e) = self.cache.get(&line) else {
             return;
         };
-        let disp = e.tabs.to_disp(rel);
+        let disp = e.to_disp(rel);
         let c = e.layout.caret(disp);
-        let (row_y, x) = (c.y, c.x);
+        let (row_y, x, row_h) = (c.y, c.x, c.h.max(lh));
 
         if line < self.top || (line == self.top && row_y < self.top_sub) {
             self.top = line;
@@ -457,9 +510,9 @@ impl TextArea {
         } else {
             let mut y = -self.top_sub;
             for l in self.top..line {
-                y += self.rows_of(ts, l) as f32 * lh;
+                y += self.height_of(ts, l);
             }
-            let bottom = y + row_y + lh;
+            let bottom = y + row_y + row_h;
             if bottom > self.g.view_h {
                 self.scroll_by(ts, bottom - self.g.view_h);
             }
@@ -572,7 +625,6 @@ impl TextArea {
         if last < self.top {
             return None;
         }
-        let lh_px = self.g.px(self.lh());
         let vb = self.g.px(self.g.view_top + self.g.view_h);
         let n = self.doc.borrow().core.buf.line_count();
         let mut y = self.g.px(self.g.view_top) - self.g.px(self.top_sub);
@@ -582,7 +634,8 @@ impl TextArea {
             if line >= first && start.is_none() {
                 start = Some(y);
             }
-            y += self.rows_of(ts, line).max(1) as i32 * lh_px;
+            let h = self.height_of(ts, line);
+            y += self.g.px(h);
             if line >= last {
                 break;
             }
@@ -592,5 +645,19 @@ impl TextArea {
             start = start.or(Some(y));
         }
         start.map(|s| (s, y.min(vb)))
+    }
+}
+
+fn span_of(c: &CharStyle, range: std::ops::Range<usize>, base: f32) -> rot_text::Span {
+    rot_text::Span {
+        range,
+        weight: c.bold.then_some(rot_theme::WEIGHT_STRONG),
+        italic: c.italic.then_some(true),
+        color: c.color,
+        size: (c.size != super::rich::SizeStep::Normal).then(|| base * c.size.factor()),
+        family: c.family.as_deref().map(str::to_string),
+        underline: c.underline || c.link.is_some(),
+        strikethrough: c.strike,
+        background: c.highlight,
     }
 }

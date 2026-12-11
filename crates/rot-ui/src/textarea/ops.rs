@@ -4,6 +4,7 @@ use std::rc::Rc;
 use super::buffer::Buffer;
 use super::complete::CompleteList;
 use super::doc::EditRec;
+use super::rich::Slice;
 use super::sel::Sel;
 use super::{Reveal, TextArea};
 use crate::edit::EditKind;
@@ -30,6 +31,7 @@ pub(crate) struct Edit {
     pub(crate) range: Range<usize>,
     pub(crate) text: String,
     sel: Option<(usize, usize)>,
+    pub(crate) styled: Option<Slice>,
 }
 
 impl Edit {
@@ -38,22 +40,29 @@ impl Edit {
             range,
             text: text.to_string(),
             sel: None,
+            styled: None,
         }
     }
 
-    fn to(range: Range<usize>, text: String, anchor: usize, caret: usize) -> Edit {
+    pub(crate) fn to(range: Range<usize>, text: String, anchor: usize, caret: usize) -> Edit {
         Edit {
             range,
             text,
             sel: Some((anchor, caret)),
+            styled: None,
         }
     }
 
-    fn caret(range: Range<usize>, text: String, caret: usize) -> Edit {
+    pub(crate) fn caret(range: Range<usize>, text: String, caret: usize) -> Edit {
         Edit::to(range, text, caret, caret)
     }
 
-    fn keep(s: &Sel) -> Edit {
+    pub(crate) fn with_style(mut self, s: Option<Slice>) -> Edit {
+        self.styled = s;
+        self
+    }
+
+    pub(crate) fn keep(s: &Sel) -> Edit {
         let r = s.range();
         Edit::to(
             r.start..r.start,
@@ -113,6 +122,9 @@ impl TextArea {
                 self.top_sub = 0.0;
             }
         }
+        if self.is_rich() {
+            self.cache.retain(|l, _| *l < l0);
+        }
         self.recheck_from = Some(self.recheck_from.map_or(l0, |f| f.min(l0)));
     }
 
@@ -120,7 +132,12 @@ impl TextArea {
         self.commit_to(edits, kind, None)
     }
 
-    fn commit_to(&mut self, mut edits: Vec<Edit>, kind: EditKind, to: Option<Vec<Sel>>) -> bool {
+    pub(crate) fn commit_to(
+        &mut self,
+        mut edits: Vec<Edit>,
+        kind: EditKind,
+        to: Option<Vec<Sel>>,
+    ) -> bool {
         self.sync();
         edits.sort_by_key(|e| e.range.start);
         let mut end = 0;
@@ -164,7 +181,9 @@ impl TextArea {
         let after = self.sels.snapshot();
         let moved = after != before;
         if changed {
-            doc.borrow_mut().history.record(changes, kind, before, after);
+            doc.borrow_mut()
+                .history
+                .record(changes, kind, before, after);
         } else {
             self.seal();
         }
@@ -172,7 +191,11 @@ impl TextArea {
         changed || moved
     }
 
-    fn each(&mut self, kind: EditKind, mut f: impl FnMut(&Buffer, &Sel, bool) -> Edit) -> bool {
+    pub(crate) fn each(
+        &mut self,
+        kind: EditKind,
+        mut f: impl FnMut(&Buffer, &Sel, bool) -> Edit,
+    ) -> bool {
         self.sync();
         let main = self.sels.main_index();
         let edits = {
@@ -221,10 +244,13 @@ impl TextArea {
             _ => None,
         };
         let kind = self.kind_for(EditKind::Typing);
+        let typed = self.typed_style(s.len());
         self.each(kind, |b, sel, _| {
             single
                 .and_then(|c| pair_edit(b, sel, c))
-                .unwrap_or_else(|| Edit::caret(sel.range(), s.clone(), s.len()))
+                .unwrap_or_else(|| {
+                    Edit::caret(sel.range(), s.clone(), s.len()).with_style(typed.clone())
+                })
         })
     }
 
@@ -239,20 +265,20 @@ impl TextArea {
             .then(|| body.split('\n').collect::<Vec<_>>())
             .filter(|p| p.len() == n);
         let mut i = 0;
+        let typed = parts.is_none().then(|| self.typed_style(s.len())).flatten();
         self.each(EditKind::Other, |_, sel, _| {
-            let t = parts
-                .as_ref()
-                .and_then(|p| p.get(i))
-                .copied()
-                .unwrap_or(&s);
+            let t = parts.as_ref().and_then(|p| p.get(i)).copied().unwrap_or(&s);
             i += 1;
-            Edit::caret(sel.range(), t.to_string(), t.len())
+            Edit::caret(sel.range(), t.to_string(), t.len()).with_style(typed.clone())
         })
     }
 
     pub(crate) fn newline(&mut self) -> bool {
         if self.opts.read_only {
             return false;
+        }
+        if self.ends_list() {
+            return self.format(super::Format::List(super::ListKind::None));
         }
         let auto = self.opts.auto_indent;
         let unit = self.indent_unit();
@@ -316,7 +342,11 @@ impl TextArea {
                 && b.slice(ls..c).chars().all(|x| x == ' ');
             let start = if soft {
                 let cols = c - ls;
-                c - if cols.is_multiple_of(tw) { tw } else { cols % tw }
+                c - if cols.is_multiple_of(tw) {
+                    tw
+                } else {
+                    cols % tw
+                }
             } else if word {
                 b.prev_word(c)
             } else {
@@ -546,7 +576,10 @@ impl TextArea {
         let found = hay
             .get(after..)
             .into_iter()
-            .flat_map(|t| t.match_indices(needle.as_str()).map(move |(i, _)| after + i))
+            .flat_map(|t| {
+                t.match_indices(needle.as_str())
+                    .map(move |(i, _)| after + i)
+            })
             .chain(hay.match_indices(needle.as_str()).map(|(i, _)| i))
             .find(|&at| !taken(at));
         let Some(at) = found else {
@@ -610,13 +643,8 @@ fn pair_edit(b: &Buffer, sel: &Sel, c: char) -> Option<Edit> {
     let prev = b.char_before(sel.caret);
     let quote_ok =
         !is_quote(c) || prev.is_none_or(|p| !(p.is_alphanumeric() || p == '\\' || p == c));
-    (next_ok && quote_ok).then(|| {
-        Edit::caret(
-            sel.caret..sel.caret,
-            format!("{c}{close}"),
-            c.len_utf8(),
-        )
-    })
+    (next_ok && quote_ok)
+        .then(|| Edit::caret(sel.caret..sel.caret, format!("{c}{close}"), c.len_utf8()))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

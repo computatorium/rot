@@ -45,8 +45,8 @@ impl TextArea {
         let mut line = self.top;
         while y < vb && line < n {
             self.ensure(cx.text, line);
-            let rows = self.cache.get(&line).map_or(1, |e| e.rows) as i32;
-            let bottom = y + rows * lh_px;
+            let h_px = self.cache.get(&line).map_or(lh_px, |e| g.px(e.h));
+            let bottom = y + h_px;
             if bottom > vt && ((bottom > shown_y0 && y < shown_y1) || line == caret_line) {
                 if g.gutter > 0.0 {
                     self.ensure_number(cx.text, line);
@@ -57,7 +57,7 @@ impl TextArea {
                 self.ensure_extras(cx.text, line);
                 self.paint_line(cx, &look, line, y, bg, text_px);
             }
-            y += rows * lh_px;
+            y += h_px;
             line += 1;
         }
         self.visible = self.top..line;
@@ -72,7 +72,7 @@ impl TextArea {
         let lh = self.lh();
         let (mut y, mut line) = (-self.top_sub, self.top);
         while y < self.g.view_h && line < n {
-            y += self.rows_of(ts, line).max(1) as f32 * lh;
+            y += self.height_of(ts, line);
             self.ensure(ts, line);
             line += 1;
         }
@@ -183,7 +183,7 @@ impl TextArea {
         };
         let ox = g.text_x0 - self.scroll_x;
         let xr = |lx: f32| px(ox + lx, s);
-        let rows_h = px(e.rows as f32 * lh, s);
+        let rows_h = px(e.h, s);
         let row_px = PxRect::new(text_px.x0, y, text_px.x1, y + rows_h).intersect(&text_px);
 
         let pre = self
@@ -196,7 +196,7 @@ impl TextArea {
                 Some((at, len, _)) if rel > at => len,
                 _ => 0,
             };
-            e.tabs.to_disp(rel + shift)
+            e.to_disp(rel + shift)
         };
         let rect_px =
             |r: &Rect| PxRect::new(xr(r.x), y + px(r.y, s), xr(r.x + r.w), y + px(r.y + r.h, s));
@@ -308,14 +308,17 @@ impl TextArea {
                 continue;
             }
             let caret_disp = match pre {
-                Some((at, len, c)) if is_primary => {
-                    e.tabs.to_disp(at + c.map_or(len, |c| c.1.min(len)))
-                }
+                Some((at, len, c)) if is_primary => e.to_disp(at + c.map_or(len, |c| c.1.min(len))),
                 _ => disp(s.caret - ls),
             };
             let c = e.layout.caret(caret_disp);
             if is_primary {
-                self.caret_rect = Rect::new(ox + c.x, y as f32 / s_scale + c.y, c.w.max(1.0 / s_scale), c.h);
+                self.caret_rect = Rect::new(
+                    ox + c.x,
+                    y as f32 / s_scale + c.y,
+                    c.w.max(1.0 / s_scale),
+                    c.h,
+                );
             }
             if show && s.is_empty() {
                 let x = xr(c.x);

@@ -111,5 +111,36 @@ pub(crate) struct Line {
 
     pub(crate) disp: String,
 
-    pub(crate) rows: usize,
+    pub(crate) lead: usize,
+
+    pub(crate) h: f32,
+}
+
+impl Line {
+    pub(crate) fn to_disp(&self, src: usize) -> usize {
+        self.lead + self.tabs.to_disp(src)
+    }
+
+    pub(crate) fn to_src(&self, disp: usize) -> usize {
+        self.tabs.to_src(disp.saturating_sub(self.lead))
+    }
+
+    pub(crate) fn row_at(&self, y: f32) -> (usize, f32, f32) {
+        let mut last = (0, 0.0, self.h);
+        for (i, l) in self.layout.lines().enumerate() {
+            last = (i, l.y, l.height);
+            if y < l.y + l.height {
+                break;
+            }
+        }
+        last
+    }
+
+    pub(crate) fn row(&self, i: usize) -> Option<(f32, f32)> {
+        self.layout.lines().nth(i).map(|l| (l.y, l.height))
+    }
+
+    pub(crate) fn rows(&self) -> usize {
+        self.layout.line_count().max(1)
+    }
 }

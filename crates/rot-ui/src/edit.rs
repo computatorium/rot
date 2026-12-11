@@ -30,6 +30,7 @@ pub(crate) struct Change {
     pub(crate) at: usize,
     pub(crate) removed: String,
     pub(crate) inserted: String,
+    pub(crate) fmt: Option<Box<crate::textarea::RichDelta>>,
 }
 
 impl Change {
@@ -298,6 +299,7 @@ impl TextEdit {
                     at: r.start,
                     removed,
                     inserted: s.to_string(),
+                    fmt: None,
                 }],
                 kind,
                 before,
