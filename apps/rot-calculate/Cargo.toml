@@ -25,9 +25,9 @@ accessibility = ["rot-ui/accessibility"]
 anyhow.workspace = true
 astro-float = { version = "0.9", default-features = false, features = ["std"] }
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop" }
+rot-desktop.workspace = true
 rot-sys.workspace = true
-rot-ui = { path = "../../crates/rot-ui", default-features = false }
+rot-ui.workspace = true
 serde.workspace = true
 
 [lints]

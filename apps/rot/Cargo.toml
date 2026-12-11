@@ -22,10 +22,10 @@ clap.workspace = true
 clap_complete.workspace = true
 clap_mangen = "0.2"
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop" }
+rot-desktop.workspace = true
 rot-install.workspace = true
 rot-storage.workspace = true
-rot-wm = { path = "../rot-wm", default-features = false }
+rot-wm.workspace = true
 rot-sys.workspace = true
 rot-theme.workspace = true
 serde.workspace = true

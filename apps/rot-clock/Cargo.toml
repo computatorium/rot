@@ -19,13 +19,13 @@ accessibility = ["rot-ui/accessibility"]
 
 [dependencies]
 anyhow.workspace = true
-getrandom = "0.3"
+getrandom.workspace = true
 jiff.workspace = true
 rot-base.workspace = true
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop" }
+rot-desktop.workspace = true
 rot-sys.workspace = true
-rot-ui = { path = "../../crates/rot-ui", default-features = false }
+rot-ui.workspace = true
 serde.workspace = true
 toml.workspace = true
 

@@ -40,18 +40,18 @@ compositor = [
 
 [dependencies]
 anyhow.workspace = true
-async-channel = { version = "2", optional = true }
-async-io = { version = "2", optional = true }
-futures-lite = { version = "2", optional = true }
+async-channel = { workspace = true, optional = true }
+async-io = { workspace = true, optional = true }
+futures-lite = { workspace = true, optional = true }
 clap = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
 rot-base.workspace = true
 rot-codec = { workspace = true, optional = true }
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop", optional = true }
+rot-desktop = { workspace = true, optional = true }
 rot-layout = { workspace = true, features = ["serde"] }
 rot-sys.workspace = true
-rot-text = { path = "../../crates/rot-text", optional = true }
+rot-text = { workspace = true, optional = true }
 rot-theme = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
@@ -60,7 +60,7 @@ tracing = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3", optional = true, default-features = false, features = ["env-filter", "fmt", "ansi", "std"] }
 xcursor = { version = "0.3", optional = true }
 xkbcommon = "0.9"
-zbus = { version = "5", default-features = false, features = ["async-io"], optional = true }
+zbus = { workspace = true, optional = true }
 calloop = { version = "0.14", optional = true, features = ["signals"] }
 
 [dependencies.smithay]

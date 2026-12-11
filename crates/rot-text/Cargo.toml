@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 parley = { version = "0.14", features = ["complex-scripts"] }
-swash = "0.2.10"
+swash.workspace = true
 unicode-segmentation = "1.12"
 anyhow.workspace = true
 rot-base.workspace = true

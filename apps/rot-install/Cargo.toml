@@ -20,12 +20,12 @@ accessibility = ["rot-ui/accessibility"]
 anyhow.workspace = true
 clap.workspace = true
 jiff.workspace = true
-ratatui = "0.30"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 rot-core.workspace = true
 rot-install.workspace = true
 rot-storage.workspace = true
 rot-sys.workspace = true
-rot-ui = { path = "../../crates/rot-ui", default-features = false }
+rot-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

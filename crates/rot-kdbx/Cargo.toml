@@ -9,14 +9,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-aes = "0.9"
+aes.workspace = true
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize", "parallel"] }
-cbc = { version = "0.2", features = ["alloc", "block-padding", "zeroize"] }
+cbc.workspace = true
 chacha20 = { version = "0.10", features = ["cipher"] }
-data-encoding = "2"
+data-encoding.workspace = true
 flate2 = "1"
-getrandom = "0.3"
-hmac = "0.13"
+getrandom.workspace = true
+hmac.workspace = true
 quick-xml = "0.41"
 rot-core.workspace = true
 rot-sys.workspace = true
@@ -24,7 +24,7 @@ salsa20 = "0.11"
 sha2.workspace = true
 thiserror.workspace = true
 twofish = "0.8"
-zeroize = "1"
+zeroize.workspace = true
 
 [lints]
 workspace = true

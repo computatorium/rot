@@ -10,10 +10,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-async-io = "2"
-getrandom = "0.3"
+async-io.workspace = true
+getrandom.workspace = true
 rot-core.workspace = true
-rot-desktop = { path = "../rot-desktop" }
+rot-desktop.workspace = true
 rot-sys.workspace = true
 serde.workspace = true
 serde_json.workspace = true

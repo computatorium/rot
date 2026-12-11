@@ -16,20 +16,20 @@ accessibility = ["dep:accesskit", "dep:accesskit_unix"]
 anyhow.workspace = true
 rot-base.workspace = true
 rot-core.workspace = true
-rot-desktop = { path = "../rot-desktop" }
+rot-desktop.workspace = true
 rot-search.workspace = true
 rot-sys.workspace = true
-rot-text = { path = "../rot-text" }
+rot-text.workspace = true
 rot-theme.workspace = true
 serde.workspace = true
-zeroize = "1"
+zeroize.workspace = true
 toml.workspace = true
 taffy.workspace = true
 ropey = { version = "1.6", default-features = false, features = ["cr_lines"] }
 tiny-skia = "0.12"
 rot-codec.workspace = true
 regex = "1"
-smithay-client-toolkit = { version = "0.21", default-features = false, features = ["calloop", "xkbcommon"] }
+smithay-client-toolkit = { workspace = true, features = ["xkbcommon"] }
 wayland-backend = { version = "0.3", features = ["client_system"] }
 accesskit = { version = "0.25", optional = true }
 accesskit_unix = { version = "0.24", optional = true }

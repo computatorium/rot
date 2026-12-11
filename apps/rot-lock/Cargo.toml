@@ -14,11 +14,11 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-futures-lite = "2"
+futures-lite.workspace = true
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop" }
+rot-desktop.workspace = true
 rot-sys = { workspace = true, features = ["pam"] }
-rot-ui = { path = "../../crates/rot-ui", default-features = false }
+rot-ui.workspace = true
 serde.workspace = true
 
 [lints]
