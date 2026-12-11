@@ -24,9 +24,9 @@ ec4rs = "1"
 encoding_rs = "0.8"
 ignore = "0.4"
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop" }
+rot-desktop.workspace = true
 rot-sys.workspace = true
-rot-ui = { path = "../../crates/rot-ui", default-features = false }
+rot-ui.workspace = true
 serde.workspace = true
 syntect = { version = "5", default-features = false, features = ["default-syntaxes", "parsing", "regex-fancy", "yaml-load"] }
 toml.workspace = true

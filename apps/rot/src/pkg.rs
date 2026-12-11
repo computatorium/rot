@@ -214,7 +214,9 @@ struct GroupState<'a> {
 }
 
 pub fn platform() -> &'static str {
-    rot_sys::hw::system::current_platform().map_or("pc", |p| p.id())
+    rot_sys::hw::system::current_platform()
+        .unwrap_or(rot_sys::hw::system::Platform::Pc)
+        .id()
 }
 
 pub fn group(json: bool, yes: bool, cmd: GroupCmd) -> Result<()> {

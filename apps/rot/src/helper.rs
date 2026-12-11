@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;

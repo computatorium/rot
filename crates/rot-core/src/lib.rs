@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod appearance;
 pub mod backup;
 pub mod boot;

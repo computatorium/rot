@@ -112,7 +112,7 @@ impl Dispatch<ZwlrGammaControlManagerV1, ()> for Rot {
             control.failed();
             return;
         };
-        let size = crate::backend::gamma_size(rot, &output);
+        let size = crate::backend::udev::gamma_size(rot, &output);
         if size == 0 || rot.c.gamma.controls.iter().any(|(o, _)| o == &output) {
             control.failed();
             return;
@@ -145,15 +145,15 @@ impl Dispatch<ZwlrGammaControlV1, Option<Output>> for Rot {
         else {
             return;
         };
-        let size = crate::backend::gamma_size(rot, &output) as usize;
+        let size = crate::backend::udev::gamma_size(rot, &output) as usize;
         let res = read_ramp(fd, size)
-            .and_then(|ramp| crate::backend::set_gamma(rot, &output, Some(ramp)));
+            .and_then(|ramp| crate::backend::udev::set_gamma(rot, &output, Some(ramp)));
         match res {
             Ok(()) => debug!(output = %output.name(), "gamma set"),
             Err(e) => {
                 info!(output = %output.name(), "gamma control failed: {e}");
                 rot.c.gamma.controls.retain(|(_, c)| c != control);
-                let _ = crate::backend::set_gamma(rot, &output, None);
+                let _ = crate::backend::udev::set_gamma(rot, &output, None);
                 control.failed();
             }
         }
@@ -169,6 +169,6 @@ impl Dispatch<ZwlrGammaControlV1, Option<Output>> for Rot {
             return;
         };
         let (output, _) = rot.c.gamma.controls.remove(i);
-        let _ = crate::backend::set_gamma(rot, &output, None);
+        let _ = crate::backend::udev::set_gamma(rot, &output, None);
     }
 }

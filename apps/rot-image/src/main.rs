@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 mod adjust;
 mod app;
 mod cli;

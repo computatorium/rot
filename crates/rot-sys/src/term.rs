@@ -1,52 +1,45 @@
-#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
-
 use std::io;
-use std::os::fd::{AsFd, AsRawFd};
+use std::os::fd::{AsFd, OwnedFd};
+
+use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcsetattr};
 
 pub fn is_tty(fd: &impl AsFd) -> bool {
-    unsafe { libc::isatty(fd.as_fd().as_raw_fd()) == 1 }
+    rustix::termios::isatty(fd)
 }
 
 pub fn columns(fd: &impl AsFd) -> Option<usize> {
-    let mut ws = libc::winsize {
-        ws_row: 0,
-        ws_col: 0,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-
-    if unsafe { libc::ioctl(fd.as_fd().as_raw_fd(), libc::TIOCGWINSZ, &mut ws) } != 0 {
-        return None;
-    }
+    let ws = rustix::termios::tcgetwinsize(fd).ok()?;
     (ws.ws_col > 0).then_some(usize::from(ws.ws_col))
 }
 
 pub struct NoEcho {
-    fd: i32,
-    saved: libc::termios,
+    fd: OwnedFd,
+    saved: Termios,
+    guarded: bool,
 }
 
 impl NoEcho {
     pub fn new(fd: &impl AsFd) -> io::Result<NoEcho> {
-        let fd = fd.as_fd().as_raw_fd();
-
-        let mut t: libc::termios = unsafe { std::mem::zeroed() };
-
-        if unsafe { libc::tcgetattr(fd, &mut t) } != 0 {
-            return Err(io::Error::last_os_error());
+        let fd = fd.as_fd().try_clone_to_owned()?;
+        let saved = tcgetattr(&fd)?;
+        let guarded = crate::signal::restore_on_terminate(fd.try_clone()?, saved.clone())?;
+        let mut t = saved.clone();
+        t.local_modes.remove(LocalModes::ECHO);
+        if let Err(e) = tcsetattr(&fd, OptionalActions::Now, &t) {
+            if guarded {
+                crate::signal::forget_terminal();
+            }
+            return Err(e.into());
         }
-        let saved = t;
-        t.c_lflag &= !libc::ECHO;
-
-        if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &t) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(NoEcho { fd, saved })
+        Ok(NoEcho { fd, saved, guarded })
     }
 }
 
 impl Drop for NoEcho {
     fn drop(&mut self) {
-        unsafe { libc::tcsetattr(self.fd, libc::TCSANOW, &self.saved) };
+        if self.guarded {
+            crate::signal::forget_terminal();
+        }
+        let _ = tcsetattr(&self.fd, OptionalActions::Now, &self.saved);
     }
 }

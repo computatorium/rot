@@ -12,6 +12,12 @@ pub enum Platform {
 }
 
 impl Platform {
+    pub const ALL: [Platform; 3] = [Platform::Pc, Platform::Arm64, Platform::AppleSilicon];
+
+    pub fn from_id(id: &str) -> Option<Platform> {
+        Platform::ALL.into_iter().find(|p| p.id() == id)
+    }
+
     pub fn id(self) -> &'static str {
         match self {
             Platform::Pc => "pc",

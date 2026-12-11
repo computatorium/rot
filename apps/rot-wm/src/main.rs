@@ -52,9 +52,6 @@ use crate::state::Rot;
 #[derive(Parser)]
 #[command(name = "rot-wm", version, about = "Rot's Wayland compositor")]
 struct Cli {
-    #[arg(long)]
-    nested: bool,
-
     #[arg(long, value_name = "FILE", conflicts_with = "greeter")]
     config: Option<PathBuf>,
 
@@ -111,7 +108,7 @@ fn main() -> std::process::ExitCode {
                 }
                 None => Paths::standard(cli.config),
             };
-            run(cli.nested, paths).map_err(|e| guard::retry_in_software(&e).unwrap_or(e))
+            run(paths).map_err(|e| guard::retry_in_software(&e).unwrap_or(e))
         }
     };
     rot_core::cli::finish("rot-wm", result)
@@ -133,7 +130,7 @@ fn check_config(user: Option<PathBuf>) -> Result<()> {
     }
 }
 
-fn run(nested: bool, paths: Paths) -> Result<()> {
+fn run(paths: Paths) -> Result<()> {
     let config = paths.load().unwrap_or_else(|errs| {
         for e in &errs {
             error!("config: {e}");
@@ -143,21 +140,10 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
     });
 
     let mut event_loop: EventLoop<'static, Rot> = EventLoop::try_new().context("event loop")?;
-    let display: Display<Rot> = Display::new().context("wayland display")?;
+    let mut display: Display<Rot> = Display::new().context("wayland display")?;
     let dh = display.handle();
 
-    enum Init {
-        Udev(smithay::backend::session::libseat::LibSeatSessionNotifier),
-        Winit(Box<smithay::backend::winit::WinitEventLoop>),
-    }
-    let (backend, init) = if nested {
-        let (b, ev) = backend::winit::create().context("nested backend")?;
-        (b, Init::Winit(Box::new(ev)))
-    } else {
-        let (b, n) =
-            backend::udev::create().context("DRM backend (use --nested inside another session)")?;
-        (b, Init::Udev(n))
-    };
+    let (backend, notifier) = backend::udev::create().context("DRM backend")?;
 
     let socket = ListeningSocketSource::new_auto().context("wayland socket")?;
     let socket_name = socket.socket_name().to_string_lossy().into_owned();
@@ -189,17 +175,17 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
             }
         })
         .map_err(|e| anyhow!("{e}"))?;
+    let display_fd = display
+        .backend()
+        .poll_fd()
+        .try_clone_to_owned()
+        .context("wayland display descriptor")?;
     event_loop
         .handle()
         .insert_source(
-            Generic::new(display, Interest::READ, Mode::Level),
-            |_, display, rot| {
-                #[expect(
-                    unsafe_code,
-                    reason = "calloop requires an unsafe borrow of the Wayland display source"
-                )]
-                let dispatched = unsafe { display.get_mut().dispatch_clients(rot) };
-                if let Err(e) = dispatched {
+            Generic::new(display_fd, Interest::READ, Mode::Level),
+            move |_, _, rot| {
+                if let Err(e) = display.dispatch_clients(rot) {
                     warn!(error = %e, "dispatching clients");
                 }
                 Ok(PostAction::Continue)
@@ -215,7 +201,6 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
         socket_name.clone(),
         config,
         paths,
-        nested,
     );
 
     let ipc_path = rot_sys::fsutil::xdg_runtime_dir().map(|d| ipc::socket_path(&d, &socket_name));
@@ -281,13 +266,10 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
         Err(e) => warn!(error = %e, "configuration changes are not watched"),
     }
 
-    match init {
-        Init::Udev(n) => backend::udev::init(&mut rot, &event_loop, n)?,
-        Init::Winit(ev) => backend::winit::init(&mut rot, &event_loop, *ev)?,
-    }
+    backend::udev::init(&mut rot, &event_loop, notifier)?;
 
     rot.session_start();
-    info!(wayland_display = %socket_name, nested, "rot-wm running");
+    info!(wayland_display = %socket_name, "rot-wm running");
     let result = event_loop.run(None, &mut rot, |rot| rot.refresh());
 
     rot.c.exiting = true;

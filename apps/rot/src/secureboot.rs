@@ -87,10 +87,12 @@ fn kernels() -> Result<Vec<KernelImage>> {
 }
 
 fn efi_arch() -> Result<&'static str> {
-    match std::env::consts::ARCH {
-        "x86_64" => Ok("x64"),
-        "aarch64" => Ok("aa64"),
-        other => bail!("Secure Boot setup is not available on {other}"),
+    match rot_sys::hw::system::current_platform() {
+        Some(p) => Ok(rot_core::boot::EfiArch::of(p).suffix()),
+        None => bail!(
+            "Secure Boot setup is not available on {}",
+            std::env::consts::ARCH
+        ),
     }
 }
 

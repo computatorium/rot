@@ -1,8 +1,8 @@
-#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
-
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{BorrowedFd, OwnedFd};
 use std::time::Duration;
+
+use rustix::event::{PollFd, PollFlags, Timespec};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Interest {
@@ -34,53 +34,45 @@ impl<'a> Entry<'a> {
 }
 
 pub fn wait(entries: &mut [Entry<'_>], timeout: Option<Duration>) -> io::Result<usize> {
-    let mut fds: Vec<libc::pollfd> = entries
+    let mut fds: Vec<PollFd<'_>> = entries
         .iter()
-        .map(|e| libc::pollfd {
-            fd: e.fd.as_raw_fd(),
-            events: match e.interest {
-                Interest::Readable => libc::POLLIN,
-                Interest::Priority => libc::POLLPRI,
-                Interest::Writable => libc::POLLOUT,
-            },
-            revents: 0,
+        .map(|e| {
+            PollFd::from_borrowed_fd(
+                e.fd,
+                match e.interest {
+                    Interest::Readable => PollFlags::IN,
+                    Interest::Priority => PollFlags::PRI,
+                    Interest::Writable => PollFlags::OUT,
+                },
+            )
         })
         .collect();
-
-    let ms = timeout.map_or(-1, |d| {
-        i32::try_from(d.as_millis().saturating_add(1)).unwrap_or(i32::MAX)
+    let limit = timeout.map(|d| {
+        let d = d.saturating_add(Duration::from_millis(1));
+        Timespec {
+            tv_sec: i64::try_from(d.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: i64::from(d.subsec_nanos()),
+        }
     });
-
-    let r = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
-    if r < 0 {
-        let e = io::Error::last_os_error();
-        return if e.kind() == io::ErrorKind::Interrupted {
-            Ok(0)
-        } else {
-            Err(e)
-        };
-    }
+    let n = match rustix::event::poll(&mut fds, limit.as_ref()) {
+        Ok(n) => n,
+        Err(rustix::io::Errno::INTR) => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
     for (e, p) in entries.iter_mut().zip(&fds) {
-        e.ready = p.revents != 0;
+        e.ready = !p.revents().is_empty();
     }
-    Ok(r as usize)
+    Ok(n)
 }
 
 pub fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
-    let raw = fd.as_raw_fd();
-    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
-    if flags < 0 || unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    let flags = rustix::fs::fcntl_getfl(fd)?;
+    Ok(rustix::fs::fcntl_setfl(
+        fd,
+        flags | rustix::fs::OFlags::NONBLOCK,
+    )?)
 }
 
 pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    let mut fds = [0 as RawFd; 2];
-
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-
-    Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+    Ok(rustix::pipe::pipe_with(rustix::pipe::PipeFlags::CLOEXEC)?)
 }

@@ -1,3 +1,4 @@
+#![deny(unsafe_code)]
 mod blur;
 mod heif;
 mod heif_encode;

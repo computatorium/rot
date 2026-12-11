@@ -23,25 +23,25 @@ accessibility = ["rot-ui/accessibility"]
 
 [dependencies]
 anyhow.workspace = true
-async-channel = "2"
-async-io = "2"
-async-lock = "3"
+async-channel.workspace = true
+async-io.workspace = true
+async-lock.workspace = true
 clap.workspace = true
-data-encoding = "2"
-futures-lite = "2"
+data-encoding.workspace = true
+futures-lite.workspace = true
 rot-base.workspace = true
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop" }
-rot-kdbx = { path = "../../crates/rot-kdbx" }
+rot-desktop.workspace = true
+rot-kdbx.workspace = true
 rot-sys.workspace = true
-rot-ui = { path = "../../crates/rot-ui", default-features = false }
-rot-vault = { path = "../../crates/rot-vault" }
+rot-ui.workspace = true
+rot-vault.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
-zbus = { version = "5", default-features = false, features = ["async-io"] }
-zeroize = "1"
+zbus.workspace = true
+zeroize.workspace = true
 
 [lints]
 workspace = true

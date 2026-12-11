@@ -89,10 +89,13 @@ def pkgbuild_var(pkgbuild: Path, name: str) -> str:
 def pkg_root(arch: str) -> Path:
     return TARGET / ("pkg" if arch == "x86_64" else f"pkg-{arch}")
 
-def cross_package_env(arch: str) -> tuple[dict[str, str], list[str]]:
+def cargo_profile(release: bool) -> str:
+    return "dist" if release else "release"
+
+def cross_package_env(arch: str, profile: str) -> tuple[dict[str, str], list[str]]:
     env = cross_env()
     run(["cargo", "build", "--locked", "--release", "-p", "rot", "--bin", "rot"], cwd=ROOT)
-    run(["cargo", "build", "--locked", "--release", "--workspace", "--bins", "--target", CROSS_TRIPLE],
+    run(["cargo", "build", "--locked", "--profile", profile, "--workspace", "--bins", "--target", CROSS_TRIPLE],
         cwd=ROOT, env=env)
     conf = TARGET / f"makepkg-{arch}.conf"
     conf.write_text(f'source /etc/makepkg.conf\nCARCH="{arch}"\n')
@@ -164,7 +167,9 @@ def build_kind(paths: Sequence[Path]) -> str:
 def build_packages(args: argparse.Namespace) -> None:
     arch = getattr(args, "arch", "x86_64")
     out_root = pkg_root(arch)
-    env, conf = cross_package_env(arch) if arch == "aarch64" else ({}, [])
+    profile = cargo_profile(getattr(args, "release", False))
+    env, conf = cross_package_env(arch, profile) if arch == "aarch64" else ({}, [])
+    env = {**env, "ROT_CARGO_PROFILE": profile}
     for pkgdir in sorted((ROOT / "arch" / "pkgbuilds").iterdir()):
         pkgbuild = pkgdir / "PKGBUILD"
         if not pkgbuild.is_file():
@@ -307,7 +312,7 @@ def cross_env() -> dict[str, str]:
         "PKG_CONFIG_SYSROOT_DIR": sysroot,
         "PKG_CONFIG_LIBDIR": f"{lib}/pkgconfig:{sysroot}/usr/share/pkgconfig",
         f"CARGO_TARGET_{triple}_LINKER": "aarch64-linux-gnu-gcc",
-        f"CARGO_TARGET_{triple}_RUSTFLAGS": f"-C link-arg=--sysroot={sysroot} -C link-arg=-Wl,-rpath-link,{lib} -C link-arg=-Wl,--allow-shlib-undefined",
+        f"CARGO_TARGET_{triple}_RUSTFLAGS": f"-C link-arg=--sysroot={sysroot} -C link-arg=-Wl,-rpath-link,{lib} -C link-arg=-Wl,--allow-shlib-undefined -C link-arg=-Wl,-z,pack-relative-relocs",
         "LD": "aarch64-linux-gnu-ld",
         f"CC_{CROSS_TRIPLE.replace('-', '_')}": "aarch64-linux-gnu-gcc",
         f"CFLAGS_{CROSS_TRIPLE.replace('-', '_')}": f"--sysroot={sysroot}",

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
-use rot_core::boot::{ENTRIES, KernelImage};
+use rot_core::boot::{ENTRIES, EfiArch, KernelImage, Platform};
 use rot_core::catalog::{Catalog, Repository, Selection, Source};
 use rot_core::greeter::{self, Greeter};
 use rot_storage::plan::{BootLocation, Plan, Role};
@@ -91,34 +91,37 @@ impl Bootloader {
 }
 
 pub fn bootloader(plan: &Plan) -> Result<Bootloader, String> {
-    let p = plan.platform.as_str();
-    let efi_target = if p == "pc" { "x86_64-efi" } else { "arm64-efi" };
+    let Some(p) = Platform::from_id(&plan.platform) else {
+        return Err(format!("unknown platform {:?}", plan.platform));
+    };
+    let efi_target = EfiArch::of(p).grub_target();
     match (p, plan.firmware, plan.boot) {
-        ("pc", Firmware::Bios, BootLocation::BootPartition) => match &plan.table {
+        (Platform::Pc, Firmware::Bios, BootLocation::BootPartition) => match &plan.table {
             Some(t) => Ok(Bootloader::GrubBios {
                 disk: t.disk.clone(),
             }),
             None => Err("legacy BIOS needs the disk Rot partitions".into()),
         },
-        ("pc" | "arm64", Firmware::Uefi, BootLocation::Esp) => Ok(Bootloader::SystemdBoot),
-        ("pc" | "arm64", Firmware::Uefi, BootLocation::Xbootldr) => {
+        (Platform::Pc | Platform::Arm64, Firmware::Uefi, BootLocation::Esp) => Ok(Bootloader::SystemdBoot),
+        (Platform::Pc | Platform::Arm64, Firmware::Uefi, BootLocation::Xbootldr) => {
             Ok(Bootloader::SystemdBootShared)
         }
-        ("pc" | "arm64", Firmware::Uefi, BootLocation::RootFs) => Ok(Bootloader::GrubEfi {
+        (Platform::Pc | Platform::Arm64, Firmware::Uefi, BootLocation::RootFs) => Ok(Bootloader::GrubEfi {
             target: efi_target,
             efi_dir: "/efi",
             removable: false,
         }),
-        ("apple-silicon", _, BootLocation::Esp) => Ok(Bootloader::GrubEfi {
-            target: "arm64-efi",
+        (Platform::AppleSilicon, _, BootLocation::Esp) => Ok(Bootloader::GrubEfi {
+            target: efi_target,
             efi_dir: "/boot",
             removable: true,
         }),
-        ("apple-silicon", _, BootLocation::RootFs) => Err(
+        (Platform::AppleSilicon, _, BootLocation::RootFs) => Err(
             "the Asahi EFI system partition already holds another system's boot loader. U-Boot on Apple Silicon starts only EFI/BOOT/BOOTAA64.EFI, which Rot will not replace; run the Asahi installer again and create a separate UEFI environment for Rot".into(),
         ),
         (p, f, b) => Err(format!(
-            "no supported boot loader for {p} with {} firmware and kernels in {b:?}",
+            "no supported boot loader for {} with {} firmware and kernels in {b:?}",
+            p.id(),
             f.id()
         )),
     }
@@ -312,6 +315,7 @@ impl Root<'_> {
 pub struct Install<'a> {
     pub inputs: Inputs<'a>,
     pub plan: &'a Plan,
+    pub platform: Platform,
     pub boot: Bootloader,
 
     pub packages: BTreeSet<String>,
@@ -351,6 +355,9 @@ fn kernels(packages: &BTreeSet<String>) -> Vec<KernelImage> {
 
 impl<'a> Install<'a> {
     pub fn new(inputs: Inputs<'a>, plan: &'a Plan) -> Result<Install<'a>> {
+        let Some(platform) = Platform::from_id(&plan.platform) else {
+            bail!("The plan names an unknown platform {:?}.", plan.platform);
+        };
         let boot = match bootloader(plan) {
             Ok(b) => b,
             Err(e) => bail!("Rot cannot install a boot loader here: {e}."),
@@ -420,6 +427,7 @@ impl<'a> Install<'a> {
         Ok(Install {
             inputs,
             plan,
+            platform,
             boot,
             packages,
             kernels,
@@ -436,7 +444,7 @@ impl<'a> Install<'a> {
         let i = &self.inputs;
         pacman_conf_for(
             i.catalog,
-            &i.facts.platform,
+            i.facts.platform_id(),
             i.live_pacman_conf,
             i.cfg.multilib,
             rot_server,
@@ -669,7 +677,7 @@ impl<'a> Install<'a> {
     pub fn cmdline(&self) -> String {
         let mut extra = vec!["quiet", "splash"];
         extra.extend(files::HARDENING);
-        if self.plan.platform == "pc" {
+        if self.platform == Platform::Pc {
             extra.push(files::HARDENING_X86);
         }
         files::kernel_cmdline(&self.root_spec(), &extra)
@@ -919,11 +927,7 @@ impl<'a> Install<'a> {
     }
 
     fn efi_arch(&self) -> &'static str {
-        if self.plan.platform == "pc" {
-            "x64"
-        } else {
-            "aa64"
-        }
+        EfiArch::of(self.platform).suffix()
     }
 
     fn bootloader_steps(
@@ -1471,7 +1475,7 @@ fn system_identity(
     facts: &Facts,
     v: &mut Vec<Step>,
 ) {
-    let platform = facts.platform.as_str();
+    let platform = facts.platform;
     let locales: Vec<(&str, &str)> = std::iter::once(cfg.locale.as_str())
         .chain(cfg.extra_locales.iter().map(String::as_str))
         .map(|l| {
@@ -1516,7 +1520,7 @@ fn system_identity(
         ),
         "the clock shows UTC",
     ));
-    if platform == "pc" {
+    if platform == Some(Platform::Pc) {
         v.push(r.note(
             r.cmd(
                 "Set the hardware clock from the system clock (UTC)",

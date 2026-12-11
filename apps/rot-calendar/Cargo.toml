@@ -19,14 +19,14 @@ accessibility = ["rot-ui/accessibility"]
 
 [dependencies]
 anyhow.workspace = true
-async-io = "2"
-getrandom = "0.3"
+async-io.workspace = true
+getrandom.workspace = true
 jiff.workspace = true
 rot-base.workspace = true
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop" }
+rot-desktop.workspace = true
 rot-sys.workspace = true
-rot-ui = { path = "../../crates/rot-ui", default-features = false }
+rot-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

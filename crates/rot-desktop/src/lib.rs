@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 pub mod abus;
 pub mod appearance;
 pub mod audio;

@@ -105,7 +105,7 @@ impl Env {
             &cfg.groups(&self.catalog),
             cfg.desktop(&self.catalog),
             &cfg.exclude_packages,
-            &self.facts.platform,
+            self.facts.platform_id(),
             cfg.multilib,
             sync,
         )
@@ -117,7 +117,7 @@ impl Env {
         } else {
             SyncDb::refreshed(&pacman_conf_for(
                 &self.catalog,
-                &self.facts.platform,
+                self.facts.platform_id(),
                 &self.live_pacman_conf,
                 cfg.multilib,
                 cfg.rot_repo.as_deref(),

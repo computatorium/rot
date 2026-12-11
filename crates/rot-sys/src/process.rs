@@ -1,4 +1,3 @@
-#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,
@@ -12,14 +11,16 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, waitid};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::cancel::CancelToken;
+use crate::cancel::{CancelToken, signal_group};
 use crate::poll;
 use crate::secret::{Grow, Secret};
 use crate::tools;
@@ -288,7 +289,7 @@ impl Cmd {
         if self.stdin.is_some() || self.stdin_plain.is_some() {
             c.stdin(Stdio::piped());
         }
-        let spawned = c.spawn();
+        let spawned = spawn_tracked(&mut c);
         let mut child =
             spawned.with_context(|| format!("could not start {}", self.program.display()))?;
         let pgid = self.own_group.then(|| child.id() as i32);
@@ -299,11 +300,7 @@ impl Cmd {
             reap(&mut child, pgid, cancel);
             return Err(e);
         }
-        let status = child.wait();
-        if let Some(p) = pgid {
-            cancel.unregister_group(p);
-        }
-        Ok(status?)
+        Ok(settle(&mut child, pgid, cancel)?)
     }
 
     pub fn capture(&self, cancel: &CancelToken) -> Result<Finished> {
@@ -366,7 +363,7 @@ impl Cmd {
         } else {
             c.stdin(Stdio::null());
         }
-        let spawned = c.spawn();
+        let spawned = spawn_tracked(&mut c);
         let mut child =
             spawned.with_context(|| format!("could not start {}", self.program.display()))?;
         let pgid = (self.own_group || limit.is_some()).then(|| child.id() as i32);
@@ -461,11 +458,9 @@ impl Cmd {
         for r in readers {
             let _ = r.join();
         }
-        let status = child.wait()?;
+        exited_unreaped(&child);
         let timed_out = watchdog.and_then(Watchdog::finish).and(limit);
-        if let Some(p) = pgid {
-            cancel.unregister_group(p);
-        }
+        let status = settle(&mut child, pgid, cancel)?;
         if exceeded {
             bail!(
                 "{} produced more than {} bytes of output and was stopped",
@@ -497,8 +492,7 @@ impl Cmd {
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        let mut child = c
-            .spawn()
+        let mut child = spawn_tracked(&mut c)
             .with_context(|| format!("could not start {}", self.program.display()))?;
         let pgid = child.id() as i32;
         let stdin = child.stdin.take();
@@ -550,7 +544,7 @@ impl Cmd {
         } else {
             c.stdin(Stdio::null());
         }
-        let spawned = c.spawn();
+        let spawned = spawn_tracked(&mut c);
         let mut child =
             spawned.with_context(|| format!("could not start {}", self.program.display()))?;
         let pgid = child.id() as i32;
@@ -562,9 +556,7 @@ impl Cmd {
         };
         let input = child.stdin.take_if(|_| keep_stdin);
         let Some(out) = child.stdout.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
-            cancel.unregister_group(pgid);
+            reap(&mut child, Some(pgid), cancel);
             bail!("{} has no output", self.display());
         };
 
@@ -589,6 +581,10 @@ impl Cmd {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
 
+        #[allow(
+            unsafe_code,
+            reason = "pre_exec runs between fork and exec; the closure calls only async-signal-safe functions"
+        )]
         unsafe {
             c.pre_exec(move || {
                 match libc::fork() {
@@ -615,11 +611,11 @@ impl Cmd {
             });
         }
 
-        let spawned = c.spawn();
+        let spawned = spawn_tracked(&mut c);
         drop(wr);
         let mut child =
             spawned.with_context(|| format!("cannot start {}", self.program.display()))?;
-        let _ = child.wait();
+        let _ = finish_child(&mut child);
         let mut b = [0u8; 4];
         (&rd).read_exact(&mut b).with_context(|| {
             format!(
@@ -661,6 +657,10 @@ impl Cmd {
 
     pub fn exec(&self) -> anyhow::Error {
         let mut c = self.build();
+        #[allow(
+            unsafe_code,
+            reason = "pre_exec runs between fork and exec; the closure calls only async-signal-safe functions"
+        )]
         unsafe {
             c.pre_exec(|| {
                 let mut set: libc::sigset_t = std::mem::zeroed();
@@ -688,21 +688,84 @@ impl Cmd {
 
 fn kill_group(child: &mut Child, pgid: Option<i32>) {
     match pgid {
-        Some(p) => unsafe {
-            libc::kill(-p, libc::SIGKILL);
-        },
+        Some(p) => signal_group(p, Signal::KILL),
         None => {
             let _ = child.kill();
         }
     }
 }
 
-fn reap(child: &mut Child, pgid: Option<i32>, cancel: &CancelToken) {
-    kill_group(child, pgid);
-    let _ = child.wait();
+static UNSETTLED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn unsettled() -> MutexGuard<'static, Vec<u32>> {
+    UNSETTLED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn spawn_tracked(c: &mut Command) -> std::io::Result<Child> {
+    let mut held = unsettled();
+    let child = c.spawn()?;
+    held.push(child.id());
+    Ok(child)
+}
+
+fn pid_of(child: &Child) -> Option<Pid> {
+    i32::try_from(child.id()).ok().and_then(Pid::from_raw)
+}
+
+fn exited_unreaped(child: &Child) {
+    let Some(pid) = pid_of(child) else {
+        return;
+    };
+    while let Err(Errno::INTR) = waitid(
+        WaitId::Pid(pid),
+        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+    ) {}
+}
+
+pub fn has_exited(child: &Child) -> bool {
+    pid_of(child).is_none_or(|pid| {
+        !matches!(
+            waitid(
+                WaitId::Pid(pid),
+                WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+            ),
+            Ok(None)
+        )
+    })
+}
+
+pub fn signal_child_group(child: &Child, signal: crate::signal::Signal) {
+    if let Ok(pgid) = i32::try_from(child.id()) {
+        signal_group(pgid, signal.sig());
+    }
+}
+
+pub fn finish_child(child: &mut Child) -> std::io::Result<ExitStatus> {
+    exited_unreaped(child);
+    let status = child.wait();
+    let pid = child.id();
+    let mut held = unsettled();
+    if let Some(i) = held.iter().position(|p| *p == pid) {
+        held.swap_remove(i);
+    }
+    status
+}
+
+fn settle(
+    child: &mut Child,
+    pgid: Option<i32>,
+    cancel: &CancelToken,
+) -> std::io::Result<ExitStatus> {
     if let Some(p) = pgid {
+        exited_unreaped(child);
         cancel.unregister_group(p);
     }
+    finish_child(child)
+}
+
+fn reap(child: &mut Child, pgid: Option<i32>, cancel: &CancelToken) {
+    kill_group(child, pgid);
+    let _ = settle(child, pgid, cancel);
 }
 
 fn emit<F: FnMut(Stream, &str)>(on_line: &mut F, kind: Stream, line: &mut Zeroizing<Vec<u8>>) {
@@ -724,9 +787,9 @@ impl Watchdog {
             if wait.wait_timeout(limit) {
                 return false;
             }
-            unsafe { libc::kill(-pgid, libc::SIGTERM) };
+            signal_group(pgid, Signal::TERM);
             if !wait.wait_timeout(TERM_GRACE) {
-                unsafe { libc::kill(-pgid, libc::SIGKILL) };
+                signal_group(pgid, Signal::KILL);
             }
             true
         });
@@ -774,9 +837,7 @@ impl Feed {
     }
 
     pub fn running(&mut self) -> bool {
-        self.child
-            .as_mut()
-            .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+        self.child.as_ref().is_some_and(|c| !has_exited(c))
     }
 
     pub fn finish(mut self, grace: Duration) -> Result<Finished> {
@@ -789,21 +850,19 @@ impl Feed {
         let mut interrupt = Some(start + grace);
         let deadline = start + grace * 2;
         let mut timed_out = None;
-        let status = loop {
-            if let Some(st) = child.try_wait()? {
-                break st;
-            }
+        while !has_exited(&child) {
             if interrupt.is_some_and(|at| Instant::now() >= at) {
-                unsafe { libc::kill(-self.pgid, libc::SIGINT) };
+                signal_group(self.pgid, Signal::INT);
                 interrupt = None;
             }
             if Instant::now() >= deadline {
-                unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
+                signal_group(self.pgid, Signal::KILL);
                 timed_out = Some(grace * 2);
-                break child.wait()?;
+                break;
             }
             thread::sleep(Duration::from_millis(10));
-        };
+        }
+        let status = finish_child(&mut child)?;
         let stderr = self
             .stderr
             .take()
@@ -823,10 +882,10 @@ impl Drop for Feed {
     fn drop(&mut self) {
         drop(self.stdin.take());
         if let Some(mut child) = self.child.take() {
-            if matches!(child.try_wait(), Ok(None)) {
-                unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
+            if !has_exited(&child) {
+                signal_group(self.pgid, Signal::KILL);
             }
-            let _ = child.wait();
+            let _ = finish_child(&mut child);
         }
     }
 }
@@ -874,7 +933,8 @@ impl Lines {
     }
 
     pub fn finish(mut self) -> Option<ExitStatus> {
-        self.child.take()?.wait().ok()
+        let mut child = self.child.take()?;
+        settle(&mut child, Some(self.pgid), &self.cancel).ok()
     }
 }
 
@@ -885,16 +945,16 @@ impl Drop for Lines {
             return;
         };
 
-        unsafe { libc::kill(-self.pgid, libc::SIGTERM) };
+        signal_group(self.pgid, Signal::TERM);
         let deadline = Instant::now() + TERM_GRACE;
-        while !matches!(child.try_wait(), Ok(Some(_))) {
+        while !has_exited(&child) {
             if Instant::now() >= deadline {
-                unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
-                let _ = child.wait();
-                return;
+                signal_group(self.pgid, Signal::KILL);
+                break;
             }
             thread::sleep(Duration::from_millis(5));
         }
+        let _ = finish_child(&mut child);
     }
 }
 
@@ -920,18 +980,14 @@ fn scope_runner() -> Option<PathBuf> {
 
 fn scope_nonce() -> u32 {
     let mut bytes = [0u8; 4];
-    let got = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
-    if got == bytes.len() as isize {
-        u32::from_ne_bytes(bytes)
-    } else {
-        std::process::id()
+    match rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty()) {
+        Ok(4) => u32::from_ne_bytes(bytes),
+        _ => std::process::id(),
     }
 }
 
 pub fn adopt_orphans() {
-    unsafe {
-        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
-    }
+    let _ = rustix::process::set_child_subreaper(Some(rustix::process::getpid()));
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -940,22 +996,47 @@ pub struct Reaped {
     pub success: bool,
 }
 
-pub fn reap_exited() -> Vec<Reaped> {
-    let mut out = Vec::new();
-    loop {
-        let mut status = 0;
-
-        let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-        let Ok(pid) = u32::try_from(pid) else { break };
-        if pid == 0 {
-            break;
-        }
-        out.push(Reaped {
-            pid,
-            success: libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
-        });
+fn direct_children() -> Vec<u32> {
+    let mut tasks = crate::fsutil::DirNames::new();
+    if tasks.scan(Path::new("/proc/self/task")).is_err() {
+        return Vec::new();
     }
-    out
+    tasks
+        .iter()
+        .filter_map(|tid| {
+            let tid = std::str::from_utf8(tid).ok()?;
+            crate::fsutil::read_capped(
+                &Path::new("/proc/self/task").join(tid).join("children"),
+                1 << 20,
+            )
+            .ok()
+        })
+        .flat_map(|list| {
+            list.split_whitespace()
+                .filter_map(|p| p.parse().ok())
+                .collect::<Vec<u32>>()
+        })
+        .collect()
+}
+
+pub fn reap_exited() -> Vec<Reaped> {
+    let held = unsettled();
+    direct_children()
+        .into_iter()
+        .filter(|pid| !held.contains(pid))
+        .filter_map(|pid| {
+            let raw = i32::try_from(pid).ok().and_then(Pid::from_raw)?;
+            let status = waitid(
+                WaitId::Pid(raw),
+                WaitIdOptions::EXITED | WaitIdOptions::NOHANG,
+            )
+            .ok()??;
+            Some(Reaped {
+                pid,
+                success: status.exit_status() == Some(0),
+            })
+        })
+        .collect()
 }
 
 fn finish(tool: &str, done: Result<Finished>) -> Result<String, String> {

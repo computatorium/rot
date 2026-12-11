@@ -42,6 +42,6 @@ impl Rot {
         }
         self.c.lid.off = off;
         info!(off, "internal panel follows the lid");
-        crate::backend::sync_enabled(self);
+        crate::backend::udev::sync_enabled(self);
     }
 }

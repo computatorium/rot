@@ -19,23 +19,23 @@ accessibility = ["rot-ui/accessibility"]
 
 [dependencies]
 anyhow.workspace = true
-async-channel = "2"
-async-io = "2"
+async-channel.workspace = true
+async-io.workspace = true
 clap.workspace = true
-futures-lite = "2"
+futures-lite.workspace = true
 jiff.workspace = true
 rot-base.workspace = true
 rot-codec.workspace = true
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop" }
+rot-desktop.workspace = true
 rot-sys.workspace = true
-rot-ui = { path = "../../crates/rot-ui", default-features = false }
+rot-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-smithay-client-toolkit = { version = "0.21", default-features = false }
+smithay-client-toolkit.workspace = true
 thiserror.workspace = true
 toml.workspace = true
-zbus = { version = "5", default-features = false, features = ["async-io"] }
+zbus.workspace = true
 
 [lints]
 workspace = true

@@ -116,7 +116,6 @@ fn handle(rot: &mut Rot, id: u64, line: &str) -> String {
             "protocol": ipc::VERSION,
             "version": env!("CARGO_PKG_VERSION"),
             "socket": rot.c.socket_name,
-            "backend": if rot.c.nested { "nested" } else { "drm" },
         })),
         Request::Outputs {} => ipc::reply_ok(rot.c.outputs_json()),
         Request::Windows {} => ipc::reply_ok(rot.c.windows_json()),

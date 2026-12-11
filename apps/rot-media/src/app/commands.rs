@@ -771,6 +771,10 @@ impl Media {
                 self.native = Some(native);
                 self.sync_video(ui);
             }
+            Event::SurfaceLost(w) if w == self.ids.video => {
+                self.stop_video();
+                self.native = None;
+            }
             Event::SurfaceResized(w, size, _) if w == self.ids.video => {
                 self.size = Some(size);
                 match &self.video {

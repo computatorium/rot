@@ -19,23 +19,23 @@ accessibility = ["rot-ui/accessibility"]
 
 [dependencies]
 anyhow.workspace = true
-async-io = "2"
+async-io.workspace = true
 khronos-egl = { version = "6", features = ["static"] }
-libmpv2 = "7"
-lofty = "0.22"
+libmpv2.workspace = true
+lofty.workspace = true
 rot-base.workspace = true
 rot-codec.workspace = true
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop" }
-rot-playback = { path = "../../crates/rot-playback" }
-rot-plex = { path = "../../crates/rot-plex" }
+rot-desktop.workspace = true
+rot-playback.workspace = true
+rot-plex.workspace = true
 rot-sys.workspace = true
-rot-ui = { path = "../../crates/rot-ui", default-features = false }
+rot-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-walkdir = "2"
+walkdir.workspace = true
 wayland-egl = "0.32"
-zbus = { version = "5", default-features = false, features = ["async-io"] }
+zbus.workspace = true
 
 [lints]
 workspace = true

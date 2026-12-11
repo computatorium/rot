@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 mod damage;
 mod hash;
 mod lru;

@@ -14,8 +14,9 @@ pam = []
 [dependencies]
 anyhow.workspace = true
 libc.workspace = true
+rustix = { version = "1", features = ["event", "fs", "mm", "net", "param", "pipe", "process", "rand", "system", "termios", "time"] }
 signal-hook = "0.3"
-zeroize = "1"
+zeroize.workspace = true
 
 [lints]
 workspace = true

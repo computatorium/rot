@@ -365,7 +365,7 @@ impl Software {
             txn_page,
             catalog: None,
             sync: None,
-            platform: "pc",
+            platform: rot_sys::hw::system::Platform::Pc.id(),
             installed: BTreeSet::new(),
             foreign: BTreeSet::new(),
             pending: None,

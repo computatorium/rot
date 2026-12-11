@@ -285,6 +285,8 @@ pub enum Event {
     SurfaceReady(WidgetId, crate::video::NativeSurface),
 
     SurfaceResized(WidgetId, (u32, u32), f32),
+
+    SurfaceLost(WidgetId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 use std::ops::Range;
 use std::sync::OnceLock;
 

@@ -1,5 +1,3 @@
-#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
-
 use std::env;
 use std::ffi::OsStr;
 use std::os::unix::fs::PermissionsExt;
@@ -49,5 +47,5 @@ pub fn sudo() -> PathBuf {
 }
 
 pub fn is_root() -> bool {
-    unsafe { libc::geteuid() == 0 }
+    rustix::process::geteuid().is_root()
 }

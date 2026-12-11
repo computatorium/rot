@@ -669,6 +669,9 @@ impl State {
                 tree.push(w.id);
             }
         }
+        for &t in &tree {
+            self.drop_videos_of(t);
+        }
 
         let mut order: Vec<usize> = tree.iter().filter_map(|t| self.idx(*t)).collect();
         order.sort_unstable_by(|a, b| b.cmp(a));
@@ -707,7 +710,6 @@ impl State {
                 r.y1() as f32,
             ));
         }
-        self.drop_videos_of(w.id);
         self.reg.remove_surface(SurfaceId::new(w.id));
         if self.kbd_focus == Some(w.id) {
             self.kbd_focus = None;

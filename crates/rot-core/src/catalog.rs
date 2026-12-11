@@ -10,8 +10,6 @@ pub const SYSTEM_PATH: &str = "/usr/share/rot/catalog.toml";
 
 pub const BUILTIN: &str = include_str!("../../../arch/catalog.toml");
 
-pub const PLATFORMS: [&str; 3] = ["pc", "arm64", "apple-silicon"];
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Catalog {
@@ -353,7 +351,7 @@ impl Catalog {
         let categories: BTreeSet<&str> = self.categories.iter().map(|c| c.id.as_str()).collect();
         let check_platforms = |at: &str, ps: &[String], bad: &mut dyn FnMut(String, String)| {
             for p in ps {
-                if !PLATFORMS.contains(&p.as_str()) {
+                if crate::boot::Platform::from_id(p).is_none() {
                     bad(at.to_string(), format!("unknown platform {p:?}"));
                 }
             }
@@ -375,7 +373,9 @@ impl Catalog {
             let at = format!("group {}", g.id);
             if !g.external.is_empty() {
                 let plats: Vec<&str> = if g.platforms.is_empty() {
-                    PLATFORMS.to_vec()
+                    crate::boot::Platform::ALL
+                        .map(crate::boot::Platform::id)
+                        .to_vec()
                 } else {
                     g.platforms.iter().map(String::as_str).collect()
                 };

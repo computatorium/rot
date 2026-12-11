@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 mod app;
 mod browser;
 mod highlight;

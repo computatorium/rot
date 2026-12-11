@@ -19,21 +19,21 @@ accessibility = ["rot-ui/accessibility"]
 
 [dependencies]
 anyhow.workspace = true
-lofty = "0.22"
+lofty.workspace = true
 rot-base.workspace = true
 rot-codec.workspace = true
 rot-core.workspace = true
-rot-desktop = { path = "../../crates/rot-desktop" }
-rot-playback = { path = "../../crates/rot-playback" }
-rot-plex = { path = "../../crates/rot-plex" }
+rot-desktop.workspace = true
+rot-playback.workspace = true
+rot-plex.workspace = true
 rot-search.workspace = true
 rot-sys.workspace = true
-rot-ui = { path = "../../crates/rot-ui", default-features = false }
+rot-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
-walkdir = "2"
+walkdir.workspace = true
 
 [lints]
 workspace = true

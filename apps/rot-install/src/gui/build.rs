@@ -581,7 +581,10 @@ pub fn build(
         Checkbox::new("Include 32-bit support, needed for Steam and Wine", false),
         Layout::default(),
     );
-    ui.set_hidden(multilib, env.facts.platform != "pc");
+    ui.set_hidden(
+        multilib,
+        env.facts.platform != Some(rot_core::boot::Platform::Pc),
+    );
     let hardware = muted(ui, pk, "");
     let scroll = ui.add(pk, Container::new(), Layout::scroll().grow(1.0));
     let groups = ui.add(

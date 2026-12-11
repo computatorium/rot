@@ -31,7 +31,7 @@ use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagSurfaceData;
 use tracing::{info, warn};
 
 use crate::action::{Action, OutputTarget};
-use crate::backend::Backend;
+use crate::backend::udev::UdevData;
 use crate::config::{Paths, Validated};
 use crate::cursor::Cursors;
 use crate::focus::KbTarget;
@@ -194,7 +194,6 @@ pub struct Core {
     pub signal: LoopSignal,
     pub socket_name: String,
     pub clock: Clock<Monotonic>,
-    pub nested: bool,
 
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
@@ -308,7 +307,7 @@ pub struct Core {
 }
 
 pub struct Rot {
-    pub backend: Backend,
+    pub backend: Box<UdevData>,
     pub c: Core,
 }
 
@@ -633,14 +632,13 @@ impl Core {
 impl Rot {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        backend: Backend,
+        backend: Box<UdevData>,
         dh: DisplayHandle,
         handle: LoopHandle<'static, Rot>,
         signal: LoopSignal,
         socket_name: String,
         config: Validated,
         config_paths: Paths,
-        nested: bool,
     ) -> Rot {
         use smithay::wayland::cursor_shape::CursorShapeManagerState;
         use smithay::wayland::fractional_scale::FractionalScaleManagerState;
@@ -763,7 +761,6 @@ impl Rot {
                 signal,
                 socket_name,
                 clock,
-                nested,
                 compositor_state,
                 xdg_shell_state,
                 _xdg_decoration_state,
@@ -1355,7 +1352,7 @@ impl Rot {
             return;
         }
         e.redraw.needed = false;
-        crate::backend::render(self, output);
+        crate::backend::udev::render(self, output);
     }
 
     pub fn frame_done(&mut self, output: &Output) {
@@ -1374,7 +1371,7 @@ impl Rot {
         let delay =
             std::time::Duration::from_millis(u64::from(self.c.config.raw.general.render_delay_ms));
         let wait = crate::backend::render_at(crate::backend::refresh_interval(output), delay);
-        if wait.is_zero() || self.c.nested {
+        if wait.is_zero() {
             self.render(output);
             return;
         }
@@ -1597,7 +1594,7 @@ impl Rot {
                 for o in outs {
                     crate::backend::apply_output_config(self, &o);
                 }
-                crate::backend::sync_enabled(self);
+                crate::backend::udev::sync_enabled(self);
                 info!("configuration reloaded");
             }
             Err(e) => {
@@ -1634,7 +1631,8 @@ impl Rot {
             }
             k.change_repeat_info(kb.repeat_rate, kb.repeat_delay);
         }
-        crate::backend::apply_pointer_config(self);
+        let input = self.c.config.raw.input.clone();
+        self.backend.configure_devices(&input);
     }
 
     fn target_output(&self, t: &OutputTarget) -> Option<OutputId> {

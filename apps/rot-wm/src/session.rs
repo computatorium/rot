@@ -227,10 +227,8 @@ impl Rot {
             }
             return;
         }
-        if !self.c.nested {
-            self.c.startup.target_started = true;
-            spawn::start_session(self.c.child_env.clone());
-        }
+        self.c.startup.target_started = true;
+        spawn::start_session(self.c.child_env.clone());
         let cmds = self.c.config.autostart.clone();
         if !cmds.is_empty() {
             info!(count = cmds.len(), "running autostart");
@@ -356,9 +354,6 @@ impl Rot {
     }
 
     fn start_logind(&mut self) {
-        if self.c.nested {
-            return;
-        }
         let (tx, rx) = smithay::reexports::calloop::channel::channel();
         let hold = self.c.config.raw.idle.lock_before_sleep;
         let src = self.c.handle.insert_source(rx, |ev, _, rot| {
@@ -427,7 +422,7 @@ impl Rot {
             }
         }
 
-        crate::backend::set_power(self, on);
+        crate::backend::udev::set_power(self, on);
         self.sync_suspended();
         if on {
             self.c.startup.idle.activity(Instant::now());
