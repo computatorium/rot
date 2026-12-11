@@ -8,5 +8,5 @@ TryExec=rot-calculate
 Icon=org.rot.Calculate
 Terminal=false
 Categories=Utility;Calculator;
-Keywords=calculator;units;convert;currency;scientific;programmer;financial;
+Keywords=units;convert;currency;scientific;programmer;financial;
 StartupNotify=false

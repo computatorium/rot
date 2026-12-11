@@ -8,7 +8,7 @@ TryExec=rot-sticky
 Icon=org.rot.Sticky
 Terminal=false
 Categories=Utility;
-Keywords=note;notes;sticky;memo;reminder;post-it;
+Keywords=note;notes;memo;reminder;post-it;
 StartupNotify=false
 Actions=New;List;
 

@@ -8,5 +8,5 @@ Icon=org.rot.Calendar
 Terminal=false
 Categories=Office;Calendar;
 MimeType=text/calendar;application/ics;x-scheme-handler/webcal;x-scheme-handler/webcals;
-Keywords=calendar;event;agenda;appointment;reminder;ics;
+Keywords=event;agenda;appointment;reminder;ics;
 StartupNotify=false

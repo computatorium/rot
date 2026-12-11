@@ -9,5 +9,5 @@ Icon=org.rot.Fonts
 Terminal=false
 Categories=Utility;
 MimeType=font/ttf;font/otf;font/collection;application/x-font-ttf;application/x-font-otf;
-Keywords=font;fonts;typeface;glyph;character;install;
+Keywords=font;typeface;glyph;character;install;
 StartupNotify=false

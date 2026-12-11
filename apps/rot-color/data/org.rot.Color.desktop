@@ -8,5 +8,5 @@ TryExec=rot-color
 Icon=org.rot.Color
 Terminal=false
 Categories=Graphics;Utility;
-Keywords=color;colour;picker;eyedropper;palette;contrast;
+Keywords=colour;picker;eyedropper;palette;contrast;
 StartupNotify=false
