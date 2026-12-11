@@ -280,11 +280,8 @@ impl Widget for List {
             cx.painter.set_clip(list_clip.intersect(&rp));
             let selected = self.selected == Some(i);
             let (bg, fg, muted) = if selected {
-                (
-                    Some(look.selection),
-                    look.selection_text,
-                    look.selection_text,
-                )
+                let (bg, fg, muted) = look.selected(ring || !self.focusable);
+                (Some(bg), fg, muted)
             } else if self.hover_row == Some(i) {
                 (look.bg_hover, look.fg, look.muted)
             } else {
@@ -348,7 +345,7 @@ impl Widget for List {
             if ring && selected {
                 cx.painter.set_clip(list_clip.intersect(&rp));
                 let fw = cx.line(cx.theme.metrics.border);
-                cx.painter.frame(rp.inset(fw), fw, look.selection_text);
+                cx.painter.frame(rp.inset(fw), fw, fg);
             }
         }
         cx.painter.set_clip(clip);

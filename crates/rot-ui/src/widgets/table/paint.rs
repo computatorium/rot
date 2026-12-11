@@ -164,11 +164,8 @@ impl<M: TableModel> Table<M> {
             };
             let selected = self.sel.contains(self.model.key(i));
             let (bg, fg, muted) = if selected {
-                (
-                    Some(look.selection),
-                    look.selection_text,
-                    look.selection_text,
-                )
+                let (bg, fg, muted) = look.selected(ring);
+                (Some(bg), fg, muted)
             } else if self.hover_row == Some(i) {
                 (look.bg_hover, look.fg, look.muted)
             } else if i % 2 == 1 && look.stripe.is_some() {

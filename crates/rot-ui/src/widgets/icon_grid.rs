@@ -397,7 +397,10 @@ impl<M: TableModel> Widget for IconGrid<M> {
             let lp = snap(lb, s);
             let tclip = lp.intersect(&view_px);
             let (fg, bg) = if selected {
-                (look.selection_text, Some(look.selection))
+                {
+                    let (bg, fg, _) = look.selected(focused);
+                    (fg, Some(bg))
+                }
             } else {
                 (look.fg, None)
             };

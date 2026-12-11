@@ -274,9 +274,10 @@ impl Widget for SpinBox {
         if self.editing && self.edit.has_selection() {
             l.selection_rects_with(self.edit.selection(), |r| {
                 let rp = super::rect_at(tx, ty, &r, s);
-                cx.painter.fill(rp, look.selection);
+                cx.painter
+                    .fill(rp, look.text_selection(cx.focused && cx.window_focused));
                 cx.painter.set_clip(clip.intersect(&area).intersect(&rp));
-                cx.painter.text(cx.text, l, tx, ty, look.selection_text);
+                cx.painter.text(cx.text, l, tx, ty, look.fg);
                 cx.painter.set_clip(clip.intersect(&area));
             });
         } else if self.editing && cx.focused && cx.window_focused {

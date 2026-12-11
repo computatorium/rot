@@ -157,7 +157,7 @@ impl Widget for Card {
         let fill = if cx.disabled {
             meter.muted
         } else {
-            meter.selection
+            meter.inverse
         };
         for (at, len) in usage {
             let a = inner.x0 + fill_px(*at, inner.w());

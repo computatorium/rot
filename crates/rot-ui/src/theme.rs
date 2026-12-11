@@ -203,6 +203,10 @@ pub struct Look {
     pub focus: Rgba,
     pub selection: Rgba,
     pub selection_text: Rgba,
+    pub selection_quiet: Rgba,
+    pub selection_soft: Rgba,
+    pub inverse: Rgba,
+    pub inverse_text: Rgba,
     pub pad_x: f32,
     pub pad_y: f32,
 
@@ -228,6 +232,24 @@ pub struct LookOverride {
     pub face: Option<Arc<TextStyle>>,
     pub overlay: Option<bool>,
     pub stripe: Option<Option<Rgba>>,
+}
+
+impl Look {
+    pub fn selected(&self, active: bool) -> (Rgba, Rgba, Rgba) {
+        if active {
+            (self.selection, self.selection_text, self.selection_text)
+        } else {
+            (self.selection_quiet, self.fg, self.muted)
+        }
+    }
+
+    pub fn text_selection(&self, active: bool) -> Rgba {
+        if active {
+            self.selection_soft
+        } else {
+            self.selection_quiet
+        }
+    }
 }
 
 impl LookOverride {
@@ -386,6 +408,10 @@ impl Theme {
             focus: c.focused,
             selection: c.selection,
             selection_text: c.selection_text,
+            selection_quiet: t.selection_quiet,
+            selection_soft: t.selection_soft,
+            inverse: c.text,
+            inverse_text: c.background,
             pad_x: 0.0,
             pad_y: 0.0,
             text: TextRole::Body,

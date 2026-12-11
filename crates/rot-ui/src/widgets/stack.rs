@@ -173,7 +173,8 @@ impl Entries {
     ) {
         let selected = i == self.selected;
         let (bg, fg) = if selected {
-            (Some(look.selection), look.selection_text)
+            let (bg, fg, _) = look.selected(cx.focused && cx.window_focused);
+            (Some(bg), fg)
         } else if self.hover == Some(i) {
             (look.bg_hover, look.fg)
         } else {

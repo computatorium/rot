@@ -439,7 +439,11 @@ impl Widget for Tabs {
                 && let Some(cb) = self.part_bounds(Part::Close(i), b, h, xs)
             {
                 let sel = i == self.e.selected;
-                let fg = if sel { look.selection_text } else { look.fg };
+                let fg = if sel {
+                    look.selected(cx.focused && cx.window_focused).1
+                } else {
+                    look.fg
+                };
                 let hot = self.hot == Some(Part::Close(i));
                 if let Some(mark) = self.marks.first() {
                     paint_mark(cx, mark, snap(cb, s), fg, hot, bw);
