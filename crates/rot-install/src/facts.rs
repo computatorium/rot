@@ -14,9 +14,7 @@ pub const KEYMAPS: &str = "/usr/share/kbd/keymaps";
 
 pub fn gather() -> Facts {
     let (_, known) = system::system_string();
-    let platform = system::platform(known, &system::machine_info())
-        .map(|p| p.id().to_string())
-        .unwrap_or_default();
+    let platform = system::platform(known, &system::machine_info());
     let supported = rot_sys::fsutil::read_capped(std::path::Path::new(SUPPORTED_LOCALES), 1 << 20)
         .unwrap_or_default();
     Facts {

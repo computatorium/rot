@@ -53,7 +53,9 @@ pub fn startup(w: &Waker) {
         catalog: text(Catalog::system()),
         sync: text(pacman::SyncDb::system()),
         pending: pending(),
-        platform: rot_sys::hw::system::current_platform().map_or("pc", |p| p.id()),
+        platform: rot_sys::hw::system::current_platform()
+            .unwrap_or(rot_sys::hw::system::Platform::Pc)
+            .id(),
     });
 }
 

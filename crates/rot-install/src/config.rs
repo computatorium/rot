@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use rot_core::boot::Platform;
 use rot_core::catalog::Catalog;
 use rot_storage::{EspChoice, Filesystem, Ids, Mode, Request, Risk, Swap};
 use rot_sys::secret::Secret;
@@ -128,13 +129,19 @@ pub struct User {
 
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
-    pub platform: String,
+    pub platform: Option<Platform>,
     pub locales: BTreeSet<String>,
 
     pub charsets: BTreeMap<String, String>,
     pub timezones: BTreeSet<String>,
     pub keymaps: BTreeSet<String>,
     pub firmware: Firmware,
+}
+
+impl Facts {
+    pub fn platform_id(&self) -> &'static str {
+        self.platform.map_or("", Platform::id)
+    }
 }
 
 const RESERVED_USERS: &[&str] = &[
@@ -334,14 +341,14 @@ impl InstallConfig {
         if let Some(d) = self.desktop.as_ref().filter(|d| *d != NO_DESKTOP) {
             match catalog.desktop(d) {
                 None => bad("desktop", format!("unknown desktop {d:?}")),
-                Some(d) if !d.available_on(&facts.platform) => bad(
+                Some(d) if !d.available_on(facts.platform_id()) => bad(
                     "desktop",
-                    format!("{} is not available on {}", d.name, facts.platform),
+                    format!("{} is not available on {}", d.name, facts.platform_id()),
                 ),
                 Some(_) => {}
             }
         }
-        if self.multilib && facts.platform != "pc" {
+        if self.multilib && facts.platform != Some(Platform::Pc) {
             bad("multilib", "multilib exists only on x86_64".into());
         }
         let encrypted = self.storage.as_ref().is_some_and(|s| s.encrypt);

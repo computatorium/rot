@@ -64,7 +64,7 @@ fn cycle(v: usize, n: usize, back: bool) -> usize {
 impl Model {
     pub fn new(env: &Env, cfg: &InstallConfig, detected: &Detected) -> Model {
         let c = &env.catalog;
-        let p = &env.facts.platform;
+        let p = env.facts.platform_id();
         let rec = env.rules.recommend(detected, false);
         let mut s = Model {
             profiles: c.profiles.iter().map(|p| p.id.clone()).collect(),
@@ -137,7 +137,7 @@ impl Model {
 
     pub fn rows(&self, env: &Env) -> Vec<Row> {
         let mut v = vec![Row::Profile, Row::Desktop];
-        if env.facts.platform == "pc" {
+        if env.facts.platform == Some(rot_core::boot::Platform::Pc) {
             v.push(Row::Multilib);
         }
         for cat in &env.catalog.categories {
@@ -145,7 +145,7 @@ impl Model {
                 .catalog
                 .groups
                 .iter()
-                .filter(|g| g.category == cat.id && g.available_on(&env.facts.platform))
+                .filter(|g| g.category == cat.id && g.available_on(env.facts.platform_id()))
                 .map(|g| Row::Group(g.id.clone()))
                 .collect();
             if !groups.is_empty() {
@@ -204,7 +204,7 @@ impl Model {
             .map(|(p, source)| {
                 let kind = if source == Source::Aur {
                     Kind::Aur
-                } else if !g.package_on(p, &env.facts.platform) {
+                } else if !g.package_on(p, env.facts.platform_id()) {
                     Kind::Unsupported
                 } else if g.required {
                     Kind::Required
@@ -228,7 +228,7 @@ impl Model {
 
     pub fn group_size(&self, env: &Env, g: &Group) -> usize {
         g.repo_packages()
-            .filter(|p| g.package_on(p, &env.facts.platform) && !self.excluded.contains(*p))
+            .filter(|p| g.package_on(p, env.facts.platform_id()) && !self.excluded.contains(*p))
             .count()
     }
 

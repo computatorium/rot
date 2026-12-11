@@ -138,7 +138,9 @@ fn gather(cx: &Context) -> Facts<'_> {
         catalog: Catalog::system().ok(),
         rules: Rules::system().ok(),
         boot: boot::inspect(),
-        platform: rot_sys::hw::system::current_platform().map_or("pc", |p| p.id()),
+        platform: rot_sys::hw::system::current_platform()
+            .unwrap_or(rot_sys::hw::system::Platform::Pc)
+            .id(),
         virtualized: rot_sys::hw::system::virtual_machine().is_some(),
         multilib: pacman::multilib_enabled(),
     }
@@ -807,7 +809,7 @@ fn check_microcode(f: &Facts) -> Finding {
 
 fn check_firmware(f: &Facts) -> Finding {
     let id = "firmware";
-    if f.virtualized || f.platform == "apple-silicon" {
+    if f.virtualized || f.platform == rot_sys::hw::system::Platform::AppleSilicon.id() {
         return ok(id, "not applicable (virtual machine or Asahi firmware)");
     }
     let any = f

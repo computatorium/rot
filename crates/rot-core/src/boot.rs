@@ -9,6 +9,37 @@ use serde::Serialize;
 
 use crate::step::Step;
 
+pub use rot_sys::hw::system::Platform;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EfiArch {
+    X64,
+    Aa64,
+}
+
+impl EfiArch {
+    pub fn of(platform: Platform) -> EfiArch {
+        match platform {
+            Platform::Pc => EfiArch::X64,
+            Platform::Arm64 | Platform::AppleSilicon => EfiArch::Aa64,
+        }
+    }
+
+    pub fn suffix(self) -> &'static str {
+        match self {
+            EfiArch::X64 => "x64",
+            EfiArch::Aa64 => "aa64",
+        }
+    }
+
+    pub fn grub_target(self) -> &'static str {
+        match self {
+            EfiArch::X64 => "x86_64-efi",
+            EfiArch::Aa64 => "arm64-efi",
+        }
+    }
+}
+
 pub const LOADER_GUID: &str = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f";
 const EFIVARS: &str = "/sys/firmware/efi/efivars";
 pub const ENTRIES: &str = "/boot/loader/entries";
