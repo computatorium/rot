@@ -70,6 +70,7 @@ pub(crate) fn paint_icon(
     size: f32,
     area: PxRect,
     tint: Option<rot_theme::Rgba>,
+    fg: rot_theme::Rgba,
 ) -> bool {
     let p = px(size, cx.scale).max(1);
     let loaded;
@@ -85,6 +86,7 @@ pub(crate) fn paint_icon(
         (None, None) => return false,
     };
 
+    let tint = tint.or(img.symbolic().then_some(fg));
     let (iw, ih) = (img.width() as f32, img.height() as f32);
     let k = p as f32 / iw.max(ih).max(1.0);
     let (w, h) = (px(iw, k).max(1), px(ih, k).max(1));
@@ -113,7 +115,7 @@ impl Widget for Icon {
             Source::Named(n) => (Some(n.as_str()), None),
             Source::Image(i) => (None, Some(i)),
         };
-        paint_icon(cx, name, img, self.size, cx.px, tint);
+        paint_icon(cx, name, img, self.size, cx.px, tint, look.fg);
     }
 
     fn access(&self) -> Access {

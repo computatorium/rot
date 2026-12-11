@@ -44,7 +44,7 @@ use rot_desktop::store::{self, Env, Layers, Target};
 use rot_ui::fields::Field;
 use rot_ui::standard::{Component, problem_line};
 
-const ABOUT: rot_ui::About = rot_ui::about!("Settings", "preferences-system");
+const ABOUT: rot_ui::About = rot_ui::about!("Settings", "org.rot.Settings");
 
 const FLASH: Duration = Duration::from_millis(1600);
 const LIST_INLINE_MAX: usize = 8;

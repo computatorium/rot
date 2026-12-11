@@ -920,11 +920,11 @@ help = "A picture shown behind the windows. Leave empty for a plain colour."
 path = "background.fit"
 group = "background"
 type = "choice"
-choices = [["fill", "Fill"], ["fit", "Fit"], ["center", "Center"], ["tile", "Tile"]]
+choices = [["fill", "Fill"], ["fit", "Fit"], ["center", "Centre"], ["tile", "Tile"]]
 default = "fill"
 label = "Picture fit"
 keywords = ["wallpaper", "stretch", "scale", "tile", "centre", "crop"]
-help = "Fill covers the screen and crops the edges, fit shows the whole picture, center keeps its size and tile repeats it."
+help = "Fill covers the screen and crops the edges, fit shows the whole picture, centre keeps its size and tile repeats it."
 
 [[key]]
 path = "background.color"

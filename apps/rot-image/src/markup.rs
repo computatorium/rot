@@ -44,13 +44,13 @@ pub fn tool_of(cmd: &str) -> Option<Tool> {
 fn icon(tool: Tool) -> &'static str {
     match tool {
         Tool::Select => "edit-select-symbolic",
-        Tool::Arrow => "go-up-right",
-        Tool::Line => "draw-line",
-        Tool::Rect => "draw-rectangle",
-        Tool::Ellipse => "draw-ellipse",
-        Tool::Pen => "draw-freehand",
-        Tool::Text => "draw-text",
-        Tool::Highlight => "format-text-highlight",
+        Tool::Arrow => "go-up-right-symbolic",
+        Tool::Line => "draw-line-symbolic",
+        Tool::Rect => "draw-rectangle-symbolic",
+        Tool::Ellipse => "draw-ellipse-symbolic",
+        Tool::Pen => "draw-freehand-symbolic",
+        Tool::Text => "draw-text-symbolic",
+        Tool::Highlight => "format-text-highlight-symbolic",
         Tool::Redact => "applications-graphics",
     }
 }

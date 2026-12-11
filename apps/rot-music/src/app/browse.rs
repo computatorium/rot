@@ -260,7 +260,7 @@ impl Music {
         }
         rows.push(
             ListRow::new("Queue")
-                .icon("view-list")
+                .icon("view-list-symbolic")
                 .detail(self.queue.len().to_string()),
         );
         entries.push(Entry::Queue);
@@ -269,7 +269,7 @@ impl Music {
             entries.push(Entry::Builtin(b));
         }
         for name in &self.saved {
-            rows.push(ListRow::new(name.clone()).icon("view-media-playlist"));
+            rows.push(ListRow::new(name.clone()).icon("media-playlist-consecutive-symbolic"));
             entries.push(Entry::Saved(name.clone()));
         }
         for (i, s) in self.smart.iter().enumerate() {
@@ -279,7 +279,7 @@ impl Music {
         for (corpus, md) in &self.plex_playlists {
             rows.push(
                 ListRow::new(md.title.clone())
-                    .icon("view-media-playlist")
+                    .icon("media-playlist-consecutive-symbolic")
                     .caption("Plex"),
             );
             entries.push(Entry::PlexPlaylist {

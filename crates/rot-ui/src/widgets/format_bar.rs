@@ -18,15 +18,15 @@ pub const FORMAT_COMMANDS: [(&str, &str); 13] = [
     ("italic", "Italic"),
     ("underline", "Underline"),
     ("strike", "Strikethrough"),
-    ("align_left", "Align Left"),
+    ("align_left", "Align left"),
     ("align_center", "Centre"),
-    ("align_right", "Align Right"),
-    ("bullet_list", "Bulleted List"),
-    ("number_list", "Numbered List"),
+    ("align_right", "Align right"),
+    ("bullet_list", "Bulleted list"),
+    ("number_list", "Numbered list"),
     ("check_list", "Checklist"),
-    ("toggle_check", "Toggle Check"),
+    ("toggle_check", "Toggle check"),
     ("link", "Link\u{2026}"),
-    ("clear_format", "Clear Formatting"),
+    ("clear_format", "Clear formatting"),
 ];
 
 struct LinkTag;
@@ -85,7 +85,7 @@ fn tool_items(s: &FormatState) -> Vec<ToolItem> {
         ToolItem::separator(),
         item(
             "align_left",
-            "Align Left",
+            "Align left",
             "format-justify-left",
             s.para.align == Align::Start,
         ),
@@ -97,27 +97,27 @@ fn tool_items(s: &FormatState) -> Vec<ToolItem> {
         ),
         item(
             "align_right",
-            "Align Right",
+            "Align right",
             "format-justify-right",
             s.para.align == Align::End,
         ),
         ToolItem::separator(),
         item(
             "bullet_list",
-            "Bulleted List",
-            "format-list-unordered",
+            "Bulleted list",
+            "view-list-bullet-symbolic",
             s.para.list == ListKind::Bullet,
         ),
         item(
             "number_list",
-            "Numbered List",
-            "format-list-ordered",
+            "Numbered list",
+            "view-list-ordered-symbolic",
             s.para.list == ListKind::Number,
         ),
         item(
             "check_list",
             "Checklist",
-            "checkbox-checked",
+            "checkbox-checked-symbolic",
             matches!(s.para.list, ListKind::Check { .. }),
         ),
         ToolItem::separator(),
@@ -126,7 +126,7 @@ fn tool_items(s: &FormatState) -> Vec<ToolItem> {
             .tooltip("Link\u{2026}"),
         ToolItem::new("clear_format", "Clear")
             .icon("edit-clear")
-            .tooltip("Clear Formatting"),
+            .tooltip("Clear formatting"),
     ]
 }
 
@@ -210,7 +210,7 @@ impl FormatBar {
         let spec = DialogSpec::new("Link", crate::dialog::DialogBody::Text(String::new()))
             .text_field(LINK_KEY, "Address", current.unwrap_or_default())
             .button(DialogButton::new(LINK_CANCEL, "Cancel", ButtonRole::Cancel))
-            .button(DialogButton::new(LINK_OK, "Set Link", ButtonRole::Primary))
+            .button(DialogButton::new(LINK_OK, "Set link", ButtonRole::Primary))
             .width(DialogWidth::Normal);
         ui.open_dialog_tagged(spec, LinkTag);
     }

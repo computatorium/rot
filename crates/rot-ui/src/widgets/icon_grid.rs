@@ -387,7 +387,7 @@ impl<M: TableModel> Widget for IconGrid<M> {
             }
             let name = self.model.icon(i);
             let thumb = self.model.thumbnail(i);
-            paint_icon(cx, name.as_deref(), thumb.as_ref(), side, ip, None);
+            paint_icon(cx, name.as_deref(), thumb.as_ref(), side, ip, None, look.fg);
             let tw = b.w() - 2.0 * pad;
             let l = cx
                 .text

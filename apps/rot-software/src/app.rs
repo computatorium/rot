@@ -1930,7 +1930,7 @@ impl Configured for Software {
             component: &self.component,
             keys: &self.config.keys,
             menu: self.menu,
-            about: rot_ui::about!("Software", "system-software-install"),
+            about: rot_ui::about!("Software", "org.rot.Software"),
         }
     }
 

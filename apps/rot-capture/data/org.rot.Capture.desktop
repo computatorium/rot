@@ -4,25 +4,26 @@ Name=Capture
 GenericName=Screenshot and Screen Recorder
 Comment=Take screenshots and record the screen
 Exec=rot-capture region
-Icon=applets-screenshooter-symbolic
+TryExec=rot-capture
+Icon=org.rot.Capture
 Terminal=false
 Categories=Graphics;Utility;
-Keywords=screenshot;screen;capture;record;recording;screencast;video;gif;
+Keywords=screenshot;screen;record;recording;screencast;video;gif;
 StartupNotify=false
 Actions=Window;Screen;All;Record;
 
 [Desktop Action Window]
-Name=Capture the Focused Window
+Name=Capture the focused window
 Exec=rot-capture window
 
 [Desktop Action Screen]
-Name=Capture the Focused Screen
+Name=Capture the focused screen
 Exec=rot-capture output
 
 [Desktop Action All]
-Name=Capture Every Screen
+Name=Capture every screen
 Exec=rot-capture all
 
 [Desktop Action Record]
-Name=Record the Screen
+Name=Record the screen
 Exec=rot-capture record

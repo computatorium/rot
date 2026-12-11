@@ -152,7 +152,7 @@ pub struct Secrets {
     initial: Option<PathBuf>,
 }
 
-const ABOUT: rot_ui::About = rot_ui::about!("Secrets", "dialog-password");
+const ABOUT: rot_ui::About = rot_ui::about!("Secrets", "org.rot.Secrets");
 
 fn menu_bar(sidebar: bool) -> rot_ui::MenuBar {
     rot_ui::standard_menu_bar(MenuSpec {

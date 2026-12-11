@@ -170,12 +170,12 @@ impl FileDialog {
 
     pub fn into_spec(self) -> DialogSpec {
         let (title, ok) = match self.mode {
-            Mode::Open { multiple: false } => ("Open File", "Open"),
-            Mode::Open { multiple: true } => ("Open Files", "Open"),
-            Mode::Save => ("Save File", "Save"),
-            Mode::Folder { multiple: false } => ("Select Folder", "Select"),
-            Mode::Folder { multiple: true } => ("Select Folders", "Select"),
-            Mode::SaveInto => ("Save Files", "Save"),
+            Mode::Open { multiple: false } => ("Open file", "Open"),
+            Mode::Open { multiple: true } => ("Open files", "Open"),
+            Mode::Save => ("Save file", "Save"),
+            Mode::Folder { multiple: false } => ("Select folder", "Select"),
+            Mode::Folder { multiple: true } => ("Select folders", "Select"),
+            Mode::SaveInto => ("Save files", "Save"),
         };
         let title = self.title.clone().unwrap_or_else(|| title.to_string());
         let ok = self.accept.clone().unwrap_or_else(|| ok.to_string());

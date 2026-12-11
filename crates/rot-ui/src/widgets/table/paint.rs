@@ -205,6 +205,7 @@ impl<M: TableModel> Table<M> {
                             sz,
                             area,
                             None,
+                            fg,
                         );
                         indent += sz + look.pad_x;
                     }

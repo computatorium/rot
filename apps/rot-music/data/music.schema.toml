@@ -583,7 +583,7 @@ menu = "Tools"
 
 [[command]]
 name = "plex_sign_in"
-chord = "Ctrl+Shift+P"
+chord = "Ctrl+Shift+I"
 scope = "global"
 label = "Sign in to Plex"
 menu = "Plex"

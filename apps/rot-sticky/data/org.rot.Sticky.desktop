@@ -4,10 +4,11 @@ Name=Sticky
 GenericName=Sticky Notes
 Comment=Notes that stay on the desktop
 Exec=rot-sticky
-Icon=text-x-generic
+TryExec=rot-sticky
+Icon=org.rot.Sticky
 Terminal=false
 Categories=Utility;
-Keywords=note;notes;sticky;memo;reminder;post-it;
+Keywords=note;notes;memo;reminder;post-it;
 StartupNotify=false
 Actions=New;List;
 

@@ -191,7 +191,7 @@ impl Widget for Button {
             let x0 = cx.px.x0 + pad;
             let area = PxRect::new(x0, cx.px.y0 + nudge, x0 + iwp, cx.px.y1 + nudge);
             let tint = cx.disabled.then_some(look.fg);
-            super::paint_icon(cx, Some(&name), None, iw, area, tint);
+            super::paint_icon(cx, Some(&name), None, iw, area, tint, look.fg);
         }
         if has_text && let Some(l) = self.cache.as_ref() {
             let lead = pad + iwp + if iwp > 0 { gapp } else { 0 };

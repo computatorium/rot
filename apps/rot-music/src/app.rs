@@ -585,7 +585,7 @@ impl rot_ui::standard::Configured for Music {
             component: &self.component,
             keys: &self.cfg.keys,
             menu: self.ids.bar,
-            about: rot_ui::about!("Music", "multimedia-player"),
+            about: rot_ui::about!("Music", "org.rot.Music"),
         }
     }
 

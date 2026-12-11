@@ -61,6 +61,7 @@ _rot_ui_app() {
   install -Dm644 "apps/$bin/data/$lower.schema.toml" -t "$pkgdir/usr/share/rot/schema"
   if [[ -f apps/$bin/data/org.rot.$name.desktop ]]; then
     install -Dm644 "apps/$bin/data/org.rot.$name.desktop" -t "$pkgdir/usr/share/applications"
+    install -Dm644 "assets/icons/org.rot.$name.svg" -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
   fi
 }
 
@@ -105,6 +106,7 @@ package_rot-data() {
   install -d "$pkgdir/usr/share/rot/themes"
   cp -r --no-preserve=ownership themes/palettes themes/templates "$pkgdir/usr/share/rot/themes/"
   install -Dm644 themes/schemes.json -t "$pkgdir/usr/share/rot/themes"
+  install -Dm644 assets/icons/{go-up-right,draw-line,draw-rectangle,draw-ellipse,draw-freehand,draw-text,format-text-highlight,draw-brush,transform-crop}-symbolic.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/actions"
   install -Dm644 themes/LICENSE.tinted-theming "$pkgdir/usr/share/licenses/$pkgname/LICENSE.tinted-theming"
 }
 

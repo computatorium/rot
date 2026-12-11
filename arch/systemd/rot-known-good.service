@@ -8,6 +8,8 @@ ConditionKernelCommandLine=!rot.snapshot
 
 [Service]
 Type=oneshot
+LockPersonality=yes
+RestrictRealtime=yes
 ExecStart=/usr/bin/rot --yes snapshot known-good
 Nice=19
 IOSchedulingClass=idle

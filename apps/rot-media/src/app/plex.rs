@@ -267,7 +267,7 @@ impl Plex {
     fn label(&self, n: &Nav) -> ListRow {
         match n {
             Nav::Now => ListRow::new("Now playing").icon("media-playback-start"),
-            Nav::Queue => ListRow::new("Queue").icon("view-list"),
+            Nav::Queue => ListRow::new("Queue").icon("view-list-symbolic"),
             Nav::SignIn => ListRow::new("Sign in to Plex").icon("network-server"),
             Nav::Home(m) => ListRow::new(self.link(m).map_or("Plex", |l| l.session.name()))
                 .icon("network-server"),

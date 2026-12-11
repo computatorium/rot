@@ -2703,11 +2703,11 @@ fn toolbar(_cfg: &Config) -> Toolbar {
             .icon("object-rotate-right")
             .tooltip("Rotate right"),
         ToolItem::new("crop", "Crop")
-            .icon("transform-crop")
+            .icon("transform-crop-symbolic")
             .tooltip("Crop")
             .toggle(false),
         ToolItem::new("annotate", "Annotate")
-            .icon("draw-brush")
+            .icon("draw-brush-symbolic")
             .tooltip("Annotate")
             .toggle(false),
         ToolItem::separator(),
@@ -2897,7 +2897,7 @@ impl rot_ui::standard::Configured for Viewer {
             component: &self.component,
             keys: &self.cfg.keys,
             menu: self.menu,
-            about: rot_ui::about!("Image", "image-x-generic"),
+            about: rot_ui::about!("Image", "org.rot.Image"),
         }
     }
 

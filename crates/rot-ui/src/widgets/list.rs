@@ -321,7 +321,7 @@ impl Widget for List {
                 let w = px(sz, s);
                 let area = PxRect::new(rp.x0 + pad, rp.y0, rp.x0 + pad + w, rp.y1);
                 cx.painter.set_clip(list_clip.intersect(&rp));
-                super::paint_icon(cx, Some(name), None, sz, area, None);
+                super::paint_icon(cx, Some(name), None, sz, area, None, fg);
                 lead += w + pad;
             }
             let sub = row

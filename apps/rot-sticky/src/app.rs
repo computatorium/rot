@@ -20,7 +20,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(400);
 
 const SAFE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
-pub const ABOUT: About = rot_ui::about!("Sticky", "text-x-generic");
+pub const ABOUT: About = rot_ui::about!("Sticky", "org.rot.Sticky");
 
 const APP_ID: &str = "org.rot.Sticky";
 

@@ -50,7 +50,7 @@ pub struct Calculator {
     export_dialog: Option<DialogId>,
 }
 
-const ABOUT: rot_ui::About = rot_ui::about!("Calculate", "accessories-calculator");
+const ABOUT: rot_ui::About = rot_ui::about!("Calculate", "org.rot.Calculate");
 
 fn radio(label: &str, command: &str, group: u16, on: bool) -> MenuItem {
     MenuItem::new(label, command).radio(group, on)

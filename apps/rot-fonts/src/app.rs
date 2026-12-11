@@ -1550,7 +1550,7 @@ impl rot_ui::standard::Configured for Fonts {
             component: &self.component,
             keys: &self.cfg.keys,
             menu: self.menu,
-            about: rot_ui::about!("Fonts", "preferences-desktop-font"),
+            about: rot_ui::about!("Fonts", "org.rot.Fonts"),
         }
     }
 

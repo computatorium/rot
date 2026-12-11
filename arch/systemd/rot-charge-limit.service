@@ -4,6 +4,8 @@ ConditionPathExists=/etc/rot/charge-limit
 
 [Service]
 Type=oneshot
+LockPersonality=yes
+RestrictRealtime=yes
 ExecStart=/usr/lib/rot/rot-helper charge-restore
 
 [Install]

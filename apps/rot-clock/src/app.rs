@@ -82,7 +82,7 @@ enum Pending {
     Report,
 }
 
-const ABOUT: rot_ui::About = rot_ui::about!("Clock", "preferences-system-time");
+const ABOUT: rot_ui::About = rot_ui::about!("Clock", "org.rot.Clock");
 
 pub struct Clock {
     cfg: Config,

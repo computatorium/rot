@@ -19,7 +19,7 @@ type = "choice"
 choices = [["hex", "Hex"], ["rgb", "rgb()"], ["hsl", "hsl()"], ["hsv", "hsv()"], ["oklch", "oklch()"], ["lab", "lab()"]]
 default = "hex"
 label = "Copy format"
-help = "The format Copy color puts on the clipboard."
+help = "The format Copy colour puts on the clipboard."
 
 [[key]]
 path = "color.uppercase_hex"
@@ -27,7 +27,7 @@ group = "copying"
 type = "bool"
 default = false
 label = "Uppercase hex"
-help = "Write hexadecimal colors with capital letters."
+help = "Write hexadecimal colours with capital letters."
 
 [[key]]
 path = "color.alpha"
@@ -35,7 +35,7 @@ group = "copying"
 type = "bool"
 default = true
 label = "Include transparency"
-help = "Show and copy the alpha value when the color is not opaque."
+help = "Show and copy the alpha value when the colour is not opaque."
 
 [[key]]
 path = "color.history"
@@ -44,8 +44,8 @@ type = "int"
 min = 1
 max = 500
 default = 50
-label = "Colors remembered"
-help = "How many recent colors the history keeps."
+label = "Colours remembered"
+help = "How many recent colours the history keeps."
 
 [[command]]
 name = "pick"
@@ -58,14 +58,14 @@ menu = "File"
 name = "copy_color"
 chord = "Ctrl+Shift+C"
 scope = "global"
-label = "Copy color"
+label = "Copy colour"
 menu = "Edit"
 
 [[command]]
 name = "paste_color"
 chord = "Ctrl+Shift+V"
 scope = "global"
-label = "Paste color"
+label = "Paste colour"
 menu = "Edit"
 
 [[command]]
@@ -100,21 +100,21 @@ menu = "Palette"
 name = "remove_swatch"
 chord = "Delete"
 scope = "focused"
-label = "Remove color from palette"
+label = "Remove colour from palette"
 menu = "Palette"
 
 [[command]]
 name = "swatch_earlier"
 chord = "Alt+Left"
 scope = "focused"
-label = "Move color earlier"
+label = "Move colour earlier"
 menu = "Palette"
 
 [[command]]
 name = "swatch_later"
 chord = "Alt+Right"
 scope = "focused"
-label = "Move color later"
+label = "Move colour later"
 menu = "Palette"
 
 [[command]]

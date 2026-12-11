@@ -25,7 +25,7 @@ use crate::swatches::Swatches;
 
 const CANCEL: u32 = 0;
 const OK: u32 = 1;
-const ABOUT: rot_ui::About = rot_ui::about!("Color", "color-select");
+const ABOUT: rot_ui::About = rot_ui::about!("Color", "org.rot.Color");
 const NAME: &str = "name";
 const THEME: &str = "Rot theme";
 const URI_LIST: &str = "text/uri-list";

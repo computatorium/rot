@@ -2,6 +2,8 @@
 Description=Rot Sticky: desktop notes
 PartOf=rot-session.target
 After=rot-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 ExecStart=/usr/bin/rot-sticky login
