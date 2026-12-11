@@ -1,6 +1,6 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-lock rot-file-chooser rot-greeter rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-music rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets rot-sticky)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-lock rot-file-chooser rot-greeter rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-music rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-capture rot-secrets rot-sticky)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -188,11 +188,11 @@ package_rot-wm() {
   optdepends=('foot: terminal of the default Super+Return binding'
               'rot-launch: launcher of the default Super+d binding'
               'rot-shell: bar and notifications of the Rot session (user service of rot-session.target)'
-              'xdg-desktop-portal-wlr: screenshots and screencasts for portal clients'
+              'xdg-desktop-portal-wlr: screencasts for portal clients'
               'rot-file-chooser: Rot file dialog for apps that open and save through the portal'
               'xorg-xwayland: X11 programs and games ([xwayland] enable)'
               'rot-cli: rot theme apply at session start'
-              'grim: screenshots (wlr-screencopy)'
+              'rot-capture: screenshots and recordings of the default Print and Super+Shift+R bindings'
               'wvkbd: on-screen keyboard (accessibility.on_screen_keyboard, virtual-keyboard and input-method protocols)'
               'squeekboard: alternative on-screen keyboard'
               'fcitx5: input method for Chinese, Japanese and Korean (input.method)')
@@ -431,10 +431,27 @@ package_rot-fonts() {
 
 package_rot-color() {
   pkgdesc='Rot Color: colour picker with screen eyedropper, colour spaces, contrast checks and palettes'
-  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font grim slurp liblcms2.so libheif.so)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font rot-capture liblcms2.so libheif.so)
   optdepends=('orca: screen reader (rot-color exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-color Color
+}
+
+package_rot-capture() {
+  pkgdesc='Rot Capture: screenshots in many image formats and hardware-encoded screen recordings'
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font liblcms2.so libheif.so dbus ffmpeg wl-clipboard xdg-desktop-portal)
+  optdepends=('pipewire-pulse: system sound and microphone in recordings'
+              'intel-media-driver: VA-API encoding on Intel graphics'
+              'nvidia-utils: NVENC encoding on NVIDIA graphics'
+              'vulkan-icd-loader: Vulkan Video encoding'
+              'rot-shell: the recording indicator in the bar'
+              'rot-image: Edit in Image from the screenshot notification'
+              'orca: screen reader (rot-capture exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-capture Capture
+  install -Dm644 apps/rot-capture/data/rot-capture.portal -t "$pkgdir/usr/share/xdg-desktop-portal/portals"
+  install -Dm644 apps/rot-capture/data/org.freedesktop.impl.portal.desktop.rot.capture.service -t "$pkgdir/usr/share/dbus-1/services"
+  install -Dm644 apps/rot-capture/data/rot-capture-portal.service -t "$pkgdir/usr/lib/systemd/user"
 }
 
 package_rot-secrets() {

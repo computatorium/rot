@@ -1,0 +1,374 @@
+component = "capture"
+schema = 1
+title = "Capture"
+app = "rot-capture"
+
+[[group]]
+id = "screenshot"
+title = "Screenshots"
+
+[[group]]
+id = "recording"
+title = "Screen recording"
+
+[[group]]
+id = "audio"
+title = "Recording sound"
+
+[[key]]
+path = "screenshot.folder"
+group = "screenshot"
+type = "path"
+kind = "dir"
+unset = "Pictures/Screenshots"
+default = ""
+label = "Save screenshots in"
+keywords = ["screen capture", "print screen", "pictures", "folder"]
+help = "The folder for screenshots. Empty uses Screenshots inside your Pictures folder."
+
+[[key]]
+path = "screenshot.filename"
+group = "screenshot"
+type = "string"
+default = "Screenshot %Y-%m-%d %H-%M-%S"
+label = "File name"
+keywords = ["name pattern", "date", "time"]
+help = "The name of each screenshot without its extension. %Y, %m, %d, %H, %M and %S are replaced by the date and time."
+
+[[key]]
+path = "screenshot.format"
+group = "screenshot"
+type = "choice"
+choices = [["png", "PNG"], ["jpeg", "JPEG"], ["webp", "WebP (lossless)"], ["jxl", "JPEG XL (lossless)"], ["avif", "AVIF"], ["heic", "HEIC"], ["qoi", "QOI"], ["tiff", "TIFF"], ["bmp", "BMP"], ["tga", "TGA"], ["ppm", "PPM"]]
+default = "png"
+label = "Image format"
+keywords = ["file type", "png", "jpeg", "webp", "jpeg xl", "jxl", "avif", "heic"]
+help = "The format screenshots are saved and copied in."
+
+[[key]]
+path = "screenshot.quality"
+group = "screenshot"
+type = "int"
+min = 1
+max = 100
+default = 90
+label = "Quality"
+keywords = ["compression", "lossy"]
+help = "The quality of JPEG, AVIF and HEIC screenshots. 100 is lossless for AVIF and HEIC."
+
+[[key]]
+path = "screenshot.save"
+group = "screenshot"
+type = "bool"
+default = true
+label = "Save screenshots to the folder"
+keywords = ["file", "disk"]
+help = "Write each screenshot to the screenshot folder."
+
+[[key]]
+path = "screenshot.copy"
+group = "screenshot"
+type = "bool"
+default = true
+label = "Copy screenshots to the clipboard"
+keywords = ["clipboard", "paste"]
+help = "Also put each screenshot on the clipboard so it can be pasted."
+
+[[key]]
+path = "screenshot.cursor"
+group = "screenshot"
+type = "bool"
+default = false
+label = "Include the pointer"
+keywords = ["cursor", "mouse"]
+help = "Draw the mouse pointer into screenshots."
+
+[[key]]
+path = "screenshot.delay"
+group = "screenshot"
+type = "int"
+min = 0
+max = 60
+default = 0
+unit = "s"
+label = "Delay"
+keywords = ["timer", "wait", "countdown"]
+help = "Seconds to wait before taking the screenshot."
+
+[[key]]
+path = "screenshot.notify"
+group = "screenshot"
+type = "bool"
+default = true
+label = "Show a notification after each screenshot"
+keywords = ["toast", "open", "edit"]
+help = "A notification with Open, Edit, Copy and Delete appears after each screenshot."
+
+[[key]]
+path = "screenshot.loupe"
+group = "screenshot"
+type = "bool"
+default = true
+label = "Show the magnifier"
+keywords = ["loupe", "zoom", "pixels"]
+help = "Show an enlarged view of the pixels around the pointer while choosing an area."
+
+[[key]]
+path = "recording.folder"
+group = "recording"
+type = "path"
+kind = "dir"
+unset = "Videos/Recordings"
+default = ""
+label = "Save recordings in"
+keywords = ["screen recording", "video", "folder"]
+help = "The folder for screen recordings. Empty uses Recordings inside your Videos folder."
+
+[[key]]
+path = "recording.filename"
+group = "recording"
+type = "string"
+default = "Recording %Y-%m-%d %H-%M-%S"
+label = "File name"
+keywords = ["name pattern", "date", "time"]
+help = "The name of each recording without its extension. %Y, %m, %d, %H, %M and %S are replaced by the date and time."
+
+[[key]]
+path = "recording.container"
+group = "recording"
+type = "choice"
+choices = [["mp4", "MP4"], ["mkv", "Matroska (MKV)"], ["webm", "WebM"], ["mov", "QuickTime (MOV)"], ["gif", "GIF"], ["webp", "Animated WebP"], ["apng", "Animated PNG"]]
+default = "mp4"
+label = "File format"
+keywords = ["container", "mp4", "mkv", "webm", "gif"]
+help = "The file format of recordings. GIF, animated WebP and animated PNG suit short clips and have no sound."
+
+[[key]]
+path = "recording.video_codec"
+group = "recording"
+type = "choice"
+choices = [["h264", "H.264"], ["hevc", "HEVC (H.265)"], ["av1", "AV1"], ["vp9", "VP9"]]
+default = "h264"
+label = "Video codec"
+keywords = ["h264", "hevc", "av1", "vp9", "encoder"]
+help = "The video codec. WebM takes AV1 or VP9; MOV takes H.264 or HEVC."
+
+[[key]]
+path = "recording.frame_rate"
+group = "recording"
+type = "int"
+min = 1
+max = 120
+default = 30
+unit = "fps"
+label = "Frame rate"
+keywords = ["fps", "smoothness"]
+help = "Frames per second in the recording."
+
+[[key]]
+path = "recording.clip_width"
+group = "recording"
+type = "int"
+min = 64
+max = 3840
+default = 960
+unit = "px"
+label = "Animation width"
+keywords = ["gif", "webp", "apng", "size", "scale"]
+help = "GIF, WebP and APNG recordings wider than this are scaled down to it."
+
+[[key]]
+path = "recording.clip_frame_rate"
+group = "recording"
+type = "int"
+min = 1
+max = 50
+default = 15
+unit = "fps"
+label = "Animation frame rate"
+keywords = ["gif", "webp", "apng", "fps"]
+help = "The most frames per second a GIF, WebP or APNG recording keeps."
+
+[[key]]
+path = "recording.clip_length"
+group = "recording"
+type = "int"
+min = 1
+max = 600
+default = 30
+unit = "s"
+label = "Animation length"
+keywords = ["gif", "webp", "apng", "duration", "limit"]
+help = "GIF, WebP and APNG recordings stop on their own after this many seconds."
+
+[[key]]
+path = "recording.quality"
+group = "recording"
+type = "choice"
+choices = [["small", "Small file"], ["standard", "Standard"], ["high", "High"]]
+default = "standard"
+label = "Quality"
+keywords = ["bitrate", "size"]
+help = "Picture quality against file size."
+
+[[key]]
+path = "recording.encoder"
+group = "recording"
+type = "choice"
+choices = [["auto", "Automatic"], ["vaapi", "VA-API (Intel, AMD)"], ["nvenc", "NVENC (NVIDIA)"], ["vulkan", "Vulkan Video"], ["software", "Software"]]
+default = "auto"
+label = "Encoder"
+keywords = ["hardware acceleration", "gpu", "vaapi", "nvenc", "vulkan"]
+help = "Automatic tries the graphics card first and falls back to software encoding."
+advanced = true
+
+[[key]]
+path = "recording.cursor"
+group = "recording"
+type = "bool"
+default = true
+label = "Include the pointer"
+keywords = ["cursor", "mouse"]
+help = "Draw the mouse pointer into recordings."
+
+[[key]]
+path = "recording.countdown"
+group = "recording"
+type = "int"
+min = 0
+max = 10
+default = 3
+unit = "s"
+label = "Countdown"
+keywords = ["timer", "delay", "wait"]
+help = "Seconds counted down on screen before recording starts."
+
+[[key]]
+path = "recording.audio_codec"
+group = "audio"
+type = "choice"
+choices = [["aac", "AAC"], ["opus", "Opus"], ["flac", "FLAC"]]
+default = "aac"
+label = "Audio codec"
+keywords = ["aac", "opus", "flac", "sound"]
+help = "The audio codec. WebM takes Opus; MOV takes AAC or FLAC."
+
+[[key]]
+path = "recording.system_audio"
+group = "audio"
+type = "bool"
+default = false
+label = "Record system sound"
+keywords = ["desktop audio", "speakers", "monitor"]
+help = "Record what plays through the default output."
+
+[[key]]
+path = "recording.system_volume"
+group = "audio"
+type = "int"
+min = 0
+max = 200
+default = 100
+unit = "%"
+label = "System sound volume"
+keywords = ["level", "gain"]
+help = "The level of system sound in the recording."
+
+[[key]]
+path = "recording.microphone"
+group = "audio"
+type = "bool"
+default = false
+label = "Record the microphone"
+keywords = ["voice", "mic", "input"]
+help = "Record the default input device."
+
+[[key]]
+path = "recording.microphone_volume"
+group = "audio"
+type = "int"
+min = 0
+max = 200
+default = 100
+unit = "%"
+label = "Microphone volume"
+keywords = ["level", "gain"]
+help = "The level of the microphone in the recording."
+
+[[command]]
+name = "accept"
+chord = "Enter"
+scope = "global"
+label = "Capture the choice"
+
+[[command]]
+name = "cancel"
+chord = "Escape"
+scope = "global"
+label = "Cancel"
+
+[[command]]
+name = "toggle_mode"
+chord = "Space"
+scope = "global"
+label = "Switch between area and window"
+
+[[command]]
+name = "copy_only"
+chord = "Ctrl+C"
+scope = "global"
+label = "Copy without saving"
+
+[[command]]
+name = "toggle_loupe"
+chord = "Z"
+scope = "global"
+label = "Show or hide the magnifier"
+
+[[command]]
+name = "move_left"
+chord = "Left"
+scope = "global"
+label = "Move left one pixel"
+
+[[command]]
+name = "move_right"
+chord = "Right"
+scope = "global"
+label = "Move right one pixel"
+
+[[command]]
+name = "move_up"
+chord = "Up"
+scope = "global"
+label = "Move up one pixel"
+
+[[command]]
+name = "move_down"
+chord = "Down"
+scope = "global"
+label = "Move down one pixel"
+
+[[command]]
+name = "narrow"
+chord = "Shift+Left"
+scope = "global"
+label = "Make the area narrower"
+
+[[command]]
+name = "widen"
+chord = "Shift+Right"
+scope = "global"
+label = "Make the area wider"
+
+[[command]]
+name = "shorten"
+chord = "Shift+Up"
+scope = "global"
+label = "Make the area shorter"
+
+[[command]]
+name = "lengthen"
+chord = "Shift+Down"
+scope = "global"
+label = "Make the area taller"

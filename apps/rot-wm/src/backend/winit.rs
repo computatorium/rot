@@ -119,8 +119,14 @@ pub fn render(rot: &mut Rot, output: &Output) {
         return;
     };
     let mut elements = std::mem::take(&mut c.elements);
-    let clear =
-        crate::render::output_elements(c, w.backend.renderer(), output, true, &mut elements);
+    let clear = crate::render::output_elements(
+        c,
+        w.backend.renderer(),
+        output,
+        true,
+        crate::render::Scene::Screen,
+        &mut elements,
+    );
     crate::render::magnify(c, output, &mut elements);
     let age = w.backend.buffer_age().unwrap_or(0);
     let result = w

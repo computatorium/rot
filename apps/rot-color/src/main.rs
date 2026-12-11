@@ -25,7 +25,7 @@ palettes. COLOR is any CSS color such as #3366cc, rgb(51 102 204) or
 oklch(55% 0.15 260).
 
 pick   Choose a pixel on the screen, print it in the format asked for and exit.
-       Needs grim and slurp and a compositor that offers wlr-screencopy.
+       Uses rot-capture's picker.
 
 Palettes are GIMP .gpl files in ~/.local/share/rot/color/palettes. They can be
 imported from and exported to .gpl, .css, .json and plain list files.";

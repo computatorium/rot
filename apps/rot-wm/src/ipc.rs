@@ -21,6 +21,7 @@ pub enum Request {
     Windows {},
     Tags {},
     Keyboard {},
+    Capturing {},
     Action { action: String },
     Subscribe { events: Vec<EventKind> },
 }
@@ -41,6 +42,8 @@ pub enum EventKind {
     Switcher,
 
     Keyboard,
+
+    Capture,
 }
 
 impl EventKind {
@@ -53,6 +56,7 @@ impl EventKind {
             EventKind::Menu => 16,
             EventKind::Switcher => 32,
             EventKind::Keyboard => 64,
+            EventKind::Capture => 128,
         }
     }
 }
@@ -289,7 +293,7 @@ pub fn run_client(args: &[String]) -> anyhow::Result<()> {
     };
     let Some((first, rest)) = args.split_first() else {
         bail!(
-            "usage: rot-wm msg <action…> | version | outputs | windows | tags | keyboard | subscribe [focus window tags outputs menu switcher keyboard] | '<json>'"
+            "usage: rot-wm msg <action…> | version | outputs | windows | tags | keyboard | capturing | subscribe [focus window tags outputs menu switcher keyboard capture] | '<json>'"
         );
     };
     let first = first.as_str();
@@ -297,7 +301,9 @@ pub fn run_client(args: &[String]) -> anyhow::Result<()> {
         (args.join(" "), args.join(" ").contains("\"subscribe\""))
     } else {
         match first {
-            "version" | "outputs" | "windows" | "tags" | "keyboard" if rest.is_empty() => {
+            "version" | "outputs" | "windows" | "tags" | "keyboard" | "capturing"
+                if rest.is_empty() =>
+            {
                 (json!({"v": VERSION, "request": first}).to_string(), false)
             }
             "subscribe" => {

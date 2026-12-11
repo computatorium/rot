@@ -244,3 +244,15 @@ pub fn fit_box(frame: &Frame, size: u32) -> Frame {
         ((f64::from(frame.h) * k) as u32).max(1),
     )
 }
+
+pub(crate) fn opaque(rgba: &[u8]) -> bool {
+    rgba.as_chunks::<4>().0.iter().all(|p| p[3] == u8::MAX)
+}
+
+pub(crate) fn drop_alpha(rgba: &[u8]) -> Vec<u8> {
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect()
+}

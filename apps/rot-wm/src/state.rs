@@ -52,6 +52,8 @@ pub struct ClientState {
     pub locker: bool,
 
     pub protected: bool,
+
+    pub program: String,
 }
 
 impl ClientData for ClientState {
@@ -430,7 +432,21 @@ impl Core {
             "scratchpad": w.scratchpad,
             "visible": self.wm.state.is_visible(id),
             "focused": self.wm.state.focused() == Some(id),
+            "geometry": self.window_geometry_json(id),
+            "identifier": self.toplevels.identifier(id),
+            "stack": self.windows.get(&id).and_then(|e| self.space.elements().position(|x| x == e)),
         })
+    }
+
+    fn window_geometry_json(&self, id: WindowId) -> Value {
+        let Some(g) = self
+            .windows
+            .get(&id)
+            .and_then(|w| self.space.element_geometry(w))
+        else {
+            return Value::Null;
+        };
+        json!({"x": g.loc.x, "y": g.loc.y, "width": g.size.w, "height": g.size.h})
     }
 
     pub fn windows_json(&self) -> Value {
@@ -1249,6 +1265,20 @@ impl Rot {
         crate::capture::refresh(self);
     }
 
+    pub fn capture_json(&self) -> Value {
+        let programs = self.c.capture.programs();
+        json!({"active": !programs.is_empty(), "programs": programs})
+    }
+
+    fn announce_capture(&mut self) {
+        let programs = self.c.capture.programs();
+        if programs != self.c.capture.announced {
+            self.c.capture.announced = programs;
+            let v = self.capture_json();
+            self.c.broadcast(EventKind::Capture, v);
+        }
+    }
+
     pub fn queue_redraw_all(&mut self) {
         for i in 0..self.c.outputs.len() {
             let Some(o) = self.c.outputs.get(i).map(|e| e.output.clone()) else {
@@ -1445,6 +1475,7 @@ impl Rot {
             self.c.outputs.iter().map(|e| e.output.clone()).collect()
         };
         self.c.lock.phase = LockPhase::Pending { locker, remaining };
+        self.c.capture.lock_engaged();
         self.c.lock.surfaces.clear();
         self.c.lock.confirm_if_done();
         self.sync_lock_hint();
@@ -1715,8 +1746,11 @@ impl Rot {
                 self.magnify(m);
                 return Ok(());
             }
-            Action::Screenshot(shot) => {
-                self.screenshot(shot, f);
+            Action::Capture(c) => {
+                crate::spawn::spawn_client(
+                    &["rot-capture".to_string(), c.name().to_string()],
+                    &self.c.child_env,
+                );
                 return Ok(());
             }
             Action::Dpms(on) => {
@@ -1813,6 +1847,7 @@ impl Rot {
     }
 
     pub fn refresh(&mut self) {
+        self.announce_capture();
         self.c.space.refresh();
         self.c.popups.cleanup();
         for e in &self.c.outputs {

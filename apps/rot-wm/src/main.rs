@@ -19,7 +19,6 @@ mod places;
 mod protocols;
 mod render;
 mod screencopy;
-mod screenshot;
 mod server;
 mod session;
 mod shellui;
@@ -165,8 +164,16 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
     event_loop
         .handle()
         .insert_source(socket, |stream, _, rot| {
-            let trusted =
-                protocols::is_trusted_peer(&stream, &rot.c.config.raw.privacy.trusted_clients);
+            let exe = protocols::peer_exe(&stream);
+            let trusted = protocols::is_trusted_exe(
+                exe.as_deref(),
+                &rot.c.config.raw.privacy.trusted_clients,
+            );
+            let program = exe
+                .as_deref()
+                .and_then(|e| e.file_name())
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             let locker = rot.c.lock.locker_pid().is_some()
                 && protocols::peer_pid(&stream) == rot.c.lock.locker_pid();
             let protected = protocols::is_protected_peer(&stream);
@@ -174,6 +181,7 @@ fn run(nested: bool, paths: Paths) -> Result<()> {
                 trusted,
                 locker,
                 protected,
+                program,
                 ..state::ClientState::default()
             };
             if let Err(e) = rot.c.dh.insert_client(stream, Arc::new(client)) {

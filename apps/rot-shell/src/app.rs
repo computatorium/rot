@@ -179,6 +179,7 @@ fn report(notes: &[String]) {
 }
 
 const MAX_SCROLL_STEPS: f64 = 16.0;
+const CAPTURE_PROGRAM: &str = "rot-capture";
 
 fn notches(dy: f32, steps120: i32) -> f64 {
     const PIXELS_PER_NOTCH: f64 = 15.0;
@@ -638,6 +639,9 @@ impl Shell {
             (Target::Bar, PointerEvent::Leave) => self.bar_left(),
             (Target::Media, PointerEvent::Click { button, .. }) => self.media_click(button),
             (Target::Keyboard, PointerEvent::Click { button, .. }) => self.keyboard_click(button),
+            (Target::Capture, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
+                self.stop_capture();
+            }
             (Target::Bluetooth, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
                 self.bluetooth_toggle();
             }
@@ -930,6 +934,18 @@ impl Shell {
         }
     }
 
+    fn stop_capture(&self) {
+        if !self.model.capturing.others().contains(&CAPTURE_PROGRAM) {
+            return;
+        }
+        crate::wmlink::background("stop recording", || {
+            rot_sys::process::Cmd::tool(CAPTURE_PROGRAM)?
+                .arg("stop")
+                .run_checked(&rot_sys::cancel::CancelToken::new(), CAPTURE_PROGRAM)
+                .map(|_| ())
+        });
+    }
+
     fn keyboard_click(&self, button: u32) {
         let step = match button {
             BUTTON_LEFT => "next",
@@ -1027,6 +1043,10 @@ impl Shell {
             WmEvent::Switcher(None) => self.close_switcher(host),
             WmEvent::Keyboard(k) => {
                 self.model.keyboard = k;
+                self.bars_dirty = true;
+            }
+            WmEvent::Capture(c) => {
+                self.model.capturing = c;
                 self.bars_dirty = true;
             }
         }

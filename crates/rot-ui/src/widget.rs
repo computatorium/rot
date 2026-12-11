@@ -414,6 +414,8 @@ pub enum CursorShape {
     ResizeCol,
 
     ResizeRow,
+
+    Crosshair,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

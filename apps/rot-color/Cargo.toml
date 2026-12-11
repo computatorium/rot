@@ -24,6 +24,7 @@ rot-sys.workspace = true
 rot-theme.workspace = true
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 serde.workspace = true
+serde_json.workspace = true
 toml.workspace = true
 
 [lints]

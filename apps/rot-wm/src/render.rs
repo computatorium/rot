@@ -166,12 +166,35 @@ fn surface_has_buffer(
         .unwrap_or(false)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scene {
+    Screen,
+    Capture,
+}
+
+impl Scene {
+    fn shows(
+        self,
+        surface: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
+    ) -> bool {
+        self == Scene::Screen || !crate::protocols::protected_surface(surface)
+    }
+
+    fn unprotected(self) -> Option<bool> {
+        match self {
+            Scene::Screen => None,
+            Scene::Capture => Some(false),
+        }
+    }
+}
+
 fn window_elements<R: RotRenderer>(
     c: &mut Core,
     renderer: &mut R,
     out: &mut Vec<RotElement<R>>,
     f: &Frame,
     scale: Scale<f64>,
+    scene: Scene,
 ) {
     let Some(w) = c.windows.get(&f.id) else {
         return;
@@ -179,7 +202,7 @@ fn window_elements<R: RotRenderer>(
     let Some(surface) = w.wl_surface() else {
         return;
     };
-    if !surface_has_buffer(&surface) {
+    if !surface_has_buffer(&surface) || !scene.shows(&surface) {
         return;
     }
     let geo = w.geometry();
@@ -448,6 +471,11 @@ pub fn window_capture_elements<R: RotRenderer>(
     let Some(w) = c.windows.get(&id) else {
         return;
     };
+    if w.wl_surface()
+        .is_none_or(|s| crate::protocols::protected_surface(&s))
+    {
+        return;
+    }
     let scale = Scale::from(scale);
     let loc = (Point::<i32, smithay::utils::Logical>::default() - w.geometry().loc)
         .to_physical_precise_round(scale);
@@ -465,6 +493,7 @@ pub fn output_elements<R: RotRenderer>(
     renderer: &mut R,
     output: &Output,
     cursor: bool,
+    scene: Scene,
     out: &mut Vec<RotElement<R>>,
 ) -> Color {
     out.clear();
@@ -504,7 +533,9 @@ pub fn output_elements<R: RotRenderer>(
         return black;
     }
 
-    layer_elements(renderer, out, output, Layer::Overlay, scale, Some(true));
+    if scene == Scene::Screen {
+        layer_elements(renderer, out, output, Layer::Overlay, scale, Some(true));
+    }
     x11_or_elements(c, renderer, out, og, scale);
     layer_elements(renderer, out, output, Layer::Overlay, scale, Some(false));
     let Some(oid) = c.output_id(output) else {
@@ -514,20 +545,48 @@ pub fn output_elements<R: RotRenderer>(
     let top = c.frames.iter().rev().find(|f| f.output == oid);
     let fullscreen = top.is_some_and(|f| f.fullscreen);
     if !fullscreen {
-        layer_elements(renderer, out, output, Layer::Top, scale, None);
+        layer_elements(
+            renderer,
+            out,
+            output,
+            Layer::Top,
+            scale,
+            scene.unprotected(),
+        );
     }
     for i in (0..c.frames.len()).rev() {
         let Some(&f) = c.frames.get(i) else { continue };
         if f.output == oid {
-            window_elements(c, renderer, out, &f, scale);
+            window_elements(c, renderer, out, &f, scale, scene);
         }
     }
     header_elements(c, renderer, out, oid, scale.x);
     if fullscreen {
-        layer_elements(renderer, out, output, Layer::Top, scale, None);
+        layer_elements(
+            renderer,
+            out,
+            output,
+            Layer::Top,
+            scale,
+            scene.unprotected(),
+        );
     }
-    layer_elements(renderer, out, output, Layer::Bottom, scale, None);
-    layer_elements(renderer, out, output, Layer::Background, scale, None);
+    layer_elements(
+        renderer,
+        out,
+        output,
+        Layer::Bottom,
+        scale,
+        scene.unprotected(),
+    );
+    layer_elements(
+        renderer,
+        out,
+        output,
+        Layer::Background,
+        scale,
+        scene.unprotected(),
+    );
     if let Some(buf) = c
         .wallpaper
         .buffer(&output.name(), (full.size.w as u32, full.size.h as u32))

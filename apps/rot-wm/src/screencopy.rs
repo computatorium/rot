@@ -180,15 +180,25 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for Rot {
         let What::Output(output) = info.what.clone() else {
             return;
         };
-        rot.c.capture.push(Pending {
-            reply: Reply::Wlr {
-                frame: frame.clone(),
-                with_damage,
+        let locked = rot.c.lock.is_locked();
+        if !locked {
+            crate::capture::saw_wlr(&mut rot.c, frame.client());
+        }
+        rot.c.capture.push(
+            Pending {
+                reply: Reply::Wlr {
+                    frame: frame.clone(),
+                    with_damage,
+                },
+                buffer,
+                target: info,
+                wait_damage: with_damage,
             },
-            buffer,
-            target: info,
-            wait_damage: with_damage,
-        });
+            locked,
+        );
+        if locked {
+            return;
+        }
 
         if let Some(e) = rot.c.outputs.iter_mut().find(|e| e.output == output) {
             e.redraw.needed = true;
