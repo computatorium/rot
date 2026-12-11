@@ -9,6 +9,8 @@ pub enum Interest {
     Readable,
 
     Priority,
+
+    Writable,
 }
 
 pub struct Entry<'a> {
@@ -39,6 +41,7 @@ pub fn wait(entries: &mut [Entry<'_>], timeout: Option<Duration>) -> io::Result<
             events: match e.interest {
                 Interest::Readable => libc::POLLIN,
                 Interest::Priority => libc::POLLPRI,
+                Interest::Writable => libc::POLLOUT,
             },
             revents: 0,
         })
@@ -61,6 +64,15 @@ pub fn wait(entries: &mut [Entry<'_>], timeout: Option<Duration>) -> io::Result<
         e.ready = p.revents != 0;
     }
     Ok(r as usize)
+}
+
+pub fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
+    let raw = fd.as_raw_fd();
+    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {

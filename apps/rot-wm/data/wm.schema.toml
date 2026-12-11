@@ -900,7 +900,7 @@ path = "privacy.trusted_clients"
 group = "privacy"
 type = "list"
 item = { type = "path", kind = "file" }
-default = ["/usr/bin/rot-shell", "/usr/bin/rot-secrets", "/usr/bin/wl-copy", "/usr/bin/wl-paste", "/usr/bin/grim", "/usr/bin/wf-recorder", "/usr/lib/xdg-desktop-portal-wlr"]
+default = ["/usr/bin/rot-shell", "/usr/bin/rot-secrets", "/usr/bin/wl-copy", "/usr/bin/wl-paste", "/usr/bin/rot-capture", "/usr/bin/wf-recorder", "/usr/lib/xdg-desktop-portal-wlr"]
 label = "Programs allowed to read the clipboard and screen"
 help = "Full paths of programs that may watch every clipboard change and capture the screen. Other programs cannot use these protocols."
 

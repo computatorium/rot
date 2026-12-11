@@ -492,18 +492,19 @@ impl Cmd {
     }
 
     pub fn spawn_feed(&self) -> Result<Feed> {
-        let pipes = self.open_pipes()?;
-        let mut c = self.build(&pipes);
+        let mut c = self.build();
         c.process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
-        let spawned = c.spawn();
-        drop(pipes);
-        let mut child =
-            spawned.with_context(|| format!("could not start {}", self.program.display()))?;
+        let mut child = c
+            .spawn()
+            .with_context(|| format!("could not start {}", self.program.display()))?;
         let pgid = child.id() as i32;
         let stdin = child.stdin.take();
+        if let Some(s) = &stdin {
+            poll::set_nonblocking(s.as_fd()).context("making the program's input non-blocking")?;
+        }
         let stderr = child.stderr.take().map(|e| {
             thread::spawn(move || {
                 let mut buf = Vec::new();
@@ -747,11 +748,28 @@ pub struct Feed {
 const FEED_STDERR_MAX: u64 = 64 << 10;
 
 impl Feed {
-    pub fn write(&mut self, data: &[u8]) -> std::io::Result<()> {
-        match self.stdin.as_mut() {
-            Some(s) => s.write_all(data),
-            None => Err(std::io::ErrorKind::BrokenPipe.into()),
+    pub fn write(&mut self, mut data: &[u8], deadline: Instant) -> std::io::Result<()> {
+        use std::io::ErrorKind;
+        let Some(s) = self.stdin.as_mut() else {
+            return Err(ErrorKind::BrokenPipe.into());
+        };
+        while !data.is_empty() {
+            match s.write(data) {
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                Ok(n) => data = data.get(n..).unwrap_or_default(),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
+                        return Err(ErrorKind::TimedOut.into());
+                    }
+                    let mut e = [poll::Entry::new(s.as_fd(), poll::Interest::Writable)];
+                    poll::wait(&mut e, Some(left))?;
+                }
+                Err(e) => return Err(e),
+            }
         }
+        Ok(())
     }
 
     pub fn running(&mut self) -> bool {
@@ -764,8 +782,8 @@ impl Feed {
         drop(self.stdin.take());
         let mut child = self.child.take().context("the program was already reaped")?;
         let start = Instant::now();
-        let deadline = start + grace;
-        let mut interrupt = Some(start + grace / 2);
+        let mut interrupt = Some(start + grace);
+        let deadline = start + grace * 2;
         let mut timed_out = None;
         let status = loop {
             if let Some(st) = child.try_wait()? {
@@ -777,7 +795,7 @@ impl Feed {
             }
             if Instant::now() >= deadline {
                 unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
-                timed_out = Some(grace);
+                timed_out = Some(grace * 2);
                 break child.wait()?;
             }
             thread::sleep(Duration::from_millis(10));

@@ -444,7 +444,7 @@ impl Writer {
             let (Some(live), Some(f)) = (self.live.as_mut(), self.frame.as_ref()) else {
                 return Ok(());
             };
-            let wrote = live.feed.write(&f.data);
+            let wrote = live.feed.write(&f.data, Instant::now() + PROBATION);
             let trial = live.since.elapsed() < PROBATION;
             let alive = !trial || live.feed.running();
             if wrote.is_ok() && alive {

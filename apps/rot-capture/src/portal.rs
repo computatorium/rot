@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, anyhow};
 use rot_desktop::abus;
-use zbus::ObjectServer;
+use zbus::message::Header;
+use zbus::Connection;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 use crate::config::ImageFormat;
@@ -14,6 +15,7 @@ use crate::overlay::{Mode, Purpose};
 use crate::shot::{self, config, grab_all, resolve, select};
 
 const NAME: &str = "org.freedesktop.impl.portal.desktop.rot.capture";
+const FRONTEND: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const SUCCESS: u32 = 0;
 const CANCELLED: u32 = 1;
@@ -66,8 +68,34 @@ fn owned(v: Value<'_>) -> Option<OwnedValue> {
     v.try_to_owned().ok()
 }
 
+async fn from_frontend(conn: &Connection, hdr: &Header<'_>) -> bool {
+    let Some(sender) = hdr.sender() else {
+        return false;
+    };
+    let Ok(dbus) = zbus::fdo::DBusProxy::new(conn).await else {
+        return false;
+    };
+    let Ok(name) = zbus::names::BusName::try_from(FRONTEND) else {
+        return false;
+    };
+    dbus.get_name_owner(name)
+        .await
+        .is_ok_and(|owner| owner.as_str() == sender.as_str())
+}
+
 impl Screenshot {
-    async fn ask(&self, server: &ObjectServer, handle: ObjectPath<'_>, kind: Kind) -> (u32, Results) {
+    async fn ask(
+        &self,
+        conn: &Connection,
+        hdr: &Header<'_>,
+        handle: ObjectPath<'_>,
+        kind: Kind,
+    ) -> (u32, Results) {
+        let server = conn.object_server();
+        if !from_frontend(conn, hdr).await {
+            eprintln!("rot-capture: portal: refused a request that did not come from {FRONTEND}");
+            return (ENDED, Results::new());
+        }
         let closed = Arc::new(AtomicBool::new(false));
         let registered = server
             .at(
@@ -128,7 +156,8 @@ impl Screenshot {
 
     async fn screenshot(
         &self,
-        #[zbus(object_server)] server: &ObjectServer,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(header)] hdr: Header<'_>,
         handle: ObjectPath<'_>,
         _app_id: &str,
         _parent_window: &str,
@@ -136,19 +165,20 @@ impl Screenshot {
     ) -> (u32, Results) {
         let interactive =
             flag(&options, "interactive") || !flag(&options, "permission_store_checked");
-        self.ask(server, handle, Kind::Screenshot { interactive })
+        self.ask(conn, &hdr, handle, Kind::Screenshot { interactive })
             .await
     }
 
     async fn pick_color(
         &self,
-        #[zbus(object_server)] server: &ObjectServer,
+        #[zbus(connection)] conn: &Connection,
+        #[zbus(header)] hdr: Header<'_>,
         handle: ObjectPath<'_>,
         _app_id: &str,
         _parent_window: &str,
         _options: HashMap<String, OwnedValue>,
     ) -> (u32, Results) {
-        self.ask(server, handle, Kind::Color).await
+        self.ask(conn, &hdr, handle, Kind::Color).await
     }
 }
 

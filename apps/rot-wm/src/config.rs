@@ -23,9 +23,20 @@ pub const MIGRATIONS: Migrations<'static> = &[
 
 const DEFAULT_TAGS: usize = 9;
 
+const CAPTURE_CLIENT: &str = "/usr/bin/rot-capture";
+const RETIRED_CAPTURE_CLIENT: &str = "/usr/bin/grim";
+
 fn migrate_capture(t: &mut toml::Table) {
     use toml::Value;
     t.remove("screenshot");
+    if let Some(Value::Table(privacy)) = t.get_mut("privacy")
+        && let Some(Value::Array(clients)) = privacy.get_mut("trusted_clients")
+    {
+        clients.retain(|c| c.as_str() != Some(RETIRED_CAPTURE_CLIENT));
+        if !clients.iter().any(|c| c.as_str() == Some(CAPTURE_CLIENT)) {
+            clients.push(Value::String(CAPTURE_CLIENT.to_string()));
+        }
+    }
     let Some(Value::Table(bindings)) = t.get_mut("bindings") else {
         return;
     };
