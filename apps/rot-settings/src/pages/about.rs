@@ -100,7 +100,11 @@ impl About {
         gfx.extend(list(&groups_rec).map(|v| ("Recommended driver groups".to_string(), v)));
         gfx.extend(list(&aur).map(|v| ("Recommended from the AUR".to_string(), v)));
         gfx.extend(rec.notes.iter().map(|n| ("Note".to_string(), n.clone())));
-        gfx.extend(hw.displays.iter().map(|d| ("Display".to_string(), d.clone())));
+        gfx.extend(
+            hw.displays
+                .iter()
+                .map(|d| ("Display".to_string(), d.clone())),
+        );
         if !gfx.is_empty() {
             groups.push(("Graphics".to_string(), gfx));
         }

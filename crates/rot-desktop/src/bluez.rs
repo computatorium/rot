@@ -212,7 +212,11 @@ pub async fn set_discoverable(conn: &Connection, adapter: &str, on: bool) -> Res
 }
 
 pub async fn scan(conn: &Connection, adapter: &str, on: bool) -> Result<(), String> {
-    let method = if on { "StartDiscovery" } else { "StopDiscovery" };
+    let method = if on {
+        "StartDiscovery"
+    } else {
+        "StopDiscovery"
+    };
     call(conn, adapter, I_ADAPTER, method).await
 }
 

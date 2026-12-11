@@ -2,8 +2,8 @@ use anyhow::{Result, anyhow};
 use clap::{Args, Subcommand, ValueEnum};
 use rot_core::cli::emit;
 use rot_core::{fmt, usage};
-use rot_desktop::store::{Env, Layers, Scope, Target};
 use rot_desktop::outputs::{self, HeadCfg, Transform};
+use rot_desktop::store::{Env, Layers, Scope, Target};
 use serde::Serialize;
 use toml::{Table, Value};
 
@@ -122,7 +122,13 @@ fn existing(env: &Env) -> Result<Vec<Value>> {
 }
 
 fn write(env: &Env, records: Vec<Value>) -> Result<()> {
-    crate::store::write(env, Scope::User, Target::WM, "output", &Value::Array(records))?;
+    crate::store::write(
+        env,
+        Scope::User,
+        Target::WM,
+        "output",
+        &Value::Array(records),
+    )?;
     eprintln!("Saved to {}", Target::WM.user_path(env).display());
     Ok(())
 }

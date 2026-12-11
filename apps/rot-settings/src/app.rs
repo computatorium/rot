@@ -32,11 +32,11 @@ use crate::pages::{
 use crate::programs::{self, ProgramsCtl};
 use crate::store::{self, Env, Layers, Target};
 use crate::sys;
-use rot_core::service::UnitState;
-use rot_desktop::datetime as clock;
 use rot_core::config::{LayerTexts, Loaded};
 use rot_core::pacman::Recorded;
 use rot_core::schema::{Applies, PathKind, Source, Ty};
+use rot_core::service::UnitState;
+use rot_desktop::datetime as clock;
 use rot_ui::fields::Field;
 use rot_ui::standard::{Component, problem_line};
 

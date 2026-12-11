@@ -2,7 +2,9 @@ use std::collections::HashMap;
 
 use rot_desktop::abus::watch;
 use rot_desktop::backend::Reporter;
-use rot_desktop::nm::{I_CONNECTION, I_DEVICE, I_NM, I_WIRELESS, NM, NM_PATH, proxy, read, saved_wifi};
+use rot_desktop::nm::{
+    I_CONNECTION, I_DEVICE, I_NM, I_WIRELESS, NM, NM_PATH, proxy, read, saved_wifi,
+};
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
 use zbus::Connection;

@@ -219,13 +219,23 @@ pub fn set_default(id: u32) -> Result<(), String> {
 pub fn set_volume(id: u32, percent: f64) -> Result<(), String> {
     run_tool(
         "wpctl",
-        &["set-volume", "-l", "1.5", &id.to_string(), &volume_arg(percent)],
+        &[
+            "set-volume",
+            "-l",
+            "1.5",
+            &id.to_string(),
+            &volume_arg(percent),
+        ],
     )
     .map(|_| ())
 }
 
 pub fn set_mute(id: u32, on: bool) -> Result<(), String> {
-    run_tool("wpctl", &["set-mute", &id.to_string(), if on { "1" } else { "0" }]).map(|_| ())
+    run_tool(
+        "wpctl",
+        &["set-mute", &id.to_string(), if on { "1" } else { "0" }],
+    )
+    .map(|_| ())
 }
 
 pub fn event_kind(line: &str) -> Option<&str> {

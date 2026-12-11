@@ -1,6 +1,8 @@
 use anyhow::{Result, anyhow};
 use clap::{Subcommand, ValueEnum};
+use rot_core::cli::emit;
 use rot_core::{charge, fingerprint, helper};
+use serde::Serialize;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Switch {
@@ -32,13 +34,41 @@ pub enum FingerprintCmd {
     },
 }
 
-pub fn battery(cmd: BatteryCmd) -> Result<()> {
+#[derive(Serialize)]
+struct Limit {
+    limit: Option<u8>,
+}
+
+impl BatteryCmd {
+    pub fn reports(&self) -> bool {
+        matches!(self, BatteryCmd::Limit { percent: None })
+    }
+}
+
+impl FingerprintCmd {
+    pub fn reports(&self) -> bool {
+        matches!(
+            self,
+            FingerprintCmd::Lock {
+                state: Switch::Status
+            }
+        )
+    }
+}
+
+pub fn battery(json: bool, cmd: BatteryCmd) -> Result<()> {
     let BatteryCmd::Limit { percent } = cmd;
     match percent {
-        None => match charge::current() {
-            Some(now) => println!("The battery charges up to {now}%."),
-            None => println!("This computer's battery does not support a charge limit."),
-        },
+        None => emit(
+            json,
+            &Limit {
+                limit: charge::current(),
+            },
+            |l| match l.limit {
+                Some(now) => println!("The battery charges up to {now}%."),
+                None => println!("This computer's battery does not support a charge limit."),
+            },
+        )?,
         Some(p) => {
             charge::request(p).map_err(|e| anyhow!(e))?;
             println!("The battery will charge up to {p}%.");
@@ -47,17 +77,26 @@ pub fn battery(cmd: BatteryCmd) -> Result<()> {
     Ok(())
 }
 
-pub fn fingerprint(cmd: FingerprintCmd) -> Result<()> {
+#[derive(Serialize)]
+struct Lock {
+    enabled: bool,
+}
+
+pub fn fingerprint(json: bool, cmd: FingerprintCmd) -> Result<()> {
     let FingerprintCmd::Lock { state } = cmd;
     match state {
-        Switch::Status => println!(
-            "Fingerprint unlock of the lock screen is {}.",
-            if fingerprint::lock_enabled() {
-                "on"
-            } else {
-                "off"
-            }
-        ),
+        Switch::Status => emit(
+            json,
+            &Lock {
+                enabled: fingerprint::lock_enabled(),
+            },
+            |l| {
+                println!(
+                    "Fingerprint unlock of the lock screen is {}.",
+                    if l.enabled { "on" } else { "off" }
+                )
+            },
+        )?,
         Switch::On | Switch::Off => {
             let verb = if matches!(state, Switch::On) {
                 "enable"

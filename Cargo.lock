@@ -4407,6 +4407,7 @@ dependencies = [
  "rot-base",
  "rot-codec",
  "rot-core",
+ "rot-search",
  "rot-sys",
  "rot-theme",
  "secret-service",

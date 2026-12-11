@@ -685,4 +685,3 @@ pub async fn read(conn: &Connection) -> zbus::Result<NetState> {
     }
     Ok(st)
 }
-

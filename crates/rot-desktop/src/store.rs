@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use rot_core::config::{Diagnostic, Invalid};
-use rot_core::schema::{Schema, same};
+use rot_core::schema::{Key, Schema, same};
+use rot_search::{Field, Index};
 use toml::{Table, Value};
 
 pub type WmCheck = fn(&[(Option<&Path>, &str)]) -> Result<(), Vec<String>>;
@@ -297,14 +298,77 @@ pub fn reset_in(env: &Env, scope: Scope, keys: &[(Target, String)]) -> Result<Sa
     let mut changed = false;
     let mut theme = false;
     for (target, key) in keys {
-        let removed = rot_core::config::unset_key(
-            &scope.path(env, *target),
-            key,
-            &validator(env, *target),
-        )
-        .map_err(|e| format!("{e:#}"))?;
+        let removed =
+            rot_core::config::unset_key(&scope.path(env, *target), key, &validator(env, *target))
+                .map_err(|e| format!("{e:#}"))?;
         changed |= removed;
         theme |= removed && affects_theme(*target, key);
     }
     Ok(settle(changed, scope == Scope::User && theme))
+}
+
+pub fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(['.', '_', '-', ' '])
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+}
+
+pub fn group_title<'a>(schema: &'a Schema, key: &Key) -> &'a str {
+    schema
+        .groups()
+        .iter()
+        .find(|g| g.id == key.group)
+        .map(|g| g.title.as_str())
+        .unwrap_or_default()
+}
+
+pub fn key_keywords(schema: &Schema, key: &Key) -> Vec<String> {
+    words(&key.path)
+        .chain(words(group_title(schema, key)))
+        .chain(words(schema.title()))
+        .chain(key.keywords.iter().cloned())
+        .collect()
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct KeyHit {
+    pub component: String,
+    pub key: String,
+    pub label: String,
+    pub group: String,
+    pub help: String,
+}
+
+pub fn find_keys(catalog: &[Schema], query: &str) -> Vec<KeyHit> {
+    let mut index = Index::new();
+    let mut hits: Vec<KeyHit> = Vec::new();
+    for schema in catalog {
+        for key in schema.keys() {
+            let group = group_title(schema, key);
+            index.add(
+                hits.len() as u32,
+                [
+                    (Field::Title, key.label.as_str()),
+                    (
+                        Field::Keywords,
+                        key_keywords(schema, key).join(" ").as_str(),
+                    ),
+                    (Field::Description, key.help.as_str()),
+                    (Field::Crumb, format!("{} {group}", schema.title()).as_str()),
+                ],
+            );
+            hits.push(KeyHit {
+                component: schema.component().to_string(),
+                key: key.path.clone(),
+                label: key.label.clone(),
+                group: group.to_string(),
+                help: key.help.clone(),
+            });
+        }
+    }
+    index
+        .search(query)
+        .into_iter()
+        .filter_map(|h| hits.get(h.id as usize).cloned())
+        .collect()
 }

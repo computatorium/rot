@@ -25,6 +25,7 @@ pub mod thumbnailer;
 pub mod thumbs;
 pub mod trash;
 pub mod upower;
+pub mod users;
 pub mod wm;
 
 pub use entry::{

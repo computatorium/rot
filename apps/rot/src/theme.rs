@@ -8,9 +8,9 @@ use rot_theme::{Extra, Mode, Overrides, Palette, Schemes, Tokens};
 use serde::Serialize;
 
 use rot_core::appearance::{self, themes_dir};
-use rot_desktop::store::{Scope, Target};
 use rot_core::cli::emit;
 use rot_core::fmt;
+use rot_desktop::store::{Scope, Target};
 
 #[derive(Subcommand)]
 pub enum ThemeCmd {

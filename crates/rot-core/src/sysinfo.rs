@@ -22,7 +22,11 @@ fn os_release() -> (String, String) {
 }
 
 fn firmware() -> &'static str {
-    if system::uefi_booted() { "UEFI" } else { "BIOS" }
+    if system::uefi_booted() {
+        "UEFI"
+    } else {
+        "BIOS"
+    }
 }
 
 #[derive(Serialize)]

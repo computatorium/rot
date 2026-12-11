@@ -31,7 +31,11 @@ pub fn state() -> Result<TimeState, String> {
 }
 
 pub fn set_ntp(on: bool) -> Result<(), String> {
-    run_tool("timedatectl", &["set-ntp", if on { "true" } else { "false" }]).map(|_| ())
+    run_tool(
+        "timedatectl",
+        &["set-ntp", if on { "true" } else { "false" }],
+    )
+    .map(|_| ())
 }
 
 pub fn zones() -> Result<Vec<String>, String> {

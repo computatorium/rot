@@ -6,7 +6,7 @@ use rot_core::config;
 use rot_core::fmt;
 use rot_core::schema;
 use rot_core::sysinfo;
-use rot_desktop::store::{Scope, Target};
+use rot_desktop::store::{self, Scope, Target};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use serde::Serialize;
@@ -292,6 +292,16 @@ pub enum ConfigCmd {
     },
 
     #[command(
+        about = "Search every setting",
+        long_about = "Search the name, description and keywords of every setting of every component, with the same ranking Settings uses, and print the best matches with the command that changes each.",
+        after_help = "Examples:\n  rot config find dark mode\n  rot config find wifi --json"
+    )]
+    Find {
+        #[arg(required = true, value_name = "WORD", help = "Words to look for")]
+        query: Vec<String>,
+    },
+
+    #[command(
         about = "List the components",
         long_about = "List the components that have a schema, with their number of settings and commands."
     )]
@@ -308,6 +318,7 @@ impl ConfigCmd {
 }
 
 const DEFAULT_COMPONENT: &str = "rot";
+const FIND_LIMIT: usize = 20;
 
 fn scope(system: bool) -> Scope {
     if system { Scope::Machine } else { Scope::User }
@@ -437,6 +448,24 @@ fn defaults(component: Option<String>, file: Option<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+fn find_keys(json: bool, query: &str) -> Result<()> {
+    let hits: Vec<_> = store::find_keys(crate::store::catalog(), query)
+        .into_iter()
+        .take(FIND_LIMIT)
+        .collect();
+    emit(json, &hits, |hits| {
+        if hits.is_empty() {
+            println!("No setting matches {query:?}.");
+        }
+        for h in hits {
+            println!("{}: {}  ({})", h.component, h.key, h.label);
+            if !h.help.is_empty() {
+                println!("    {}", h.help);
+            }
+        }
+    })
+}
+
 fn find(name: &str) -> Result<&'static schema::Schema> {
     crate::store::catalog()
         .iter()
@@ -497,7 +526,10 @@ fn with_schema(json: bool, s: &'static schema::Schema, cmd: ConfigCmd) -> Result
             }
             Ok(())
         }
-        ConfigCmd::Check { .. } | ConfigCmd::Defaults { .. } | ConfigCmd::List => Ok(()),
+        ConfigCmd::Check { .. }
+        | ConfigCmd::Defaults { .. }
+        | ConfigCmd::Find { .. }
+        | ConfigCmd::List => Ok(()),
     }
 }
 
@@ -506,6 +538,11 @@ pub fn config(json: bool, component: Option<String>, cmd: ConfigCmd) -> Result<(
         ConfigCmd::List => list(json),
         ConfigCmd::Check { schema } => check(json, component, &schema),
         ConfigCmd::Defaults { schema } => defaults(component, schema),
-        cmd => with_schema(json, find(component.as_deref().unwrap_or(DEFAULT_COMPONENT))?, cmd),
+        ConfigCmd::Find { query } => find_keys(json, &query.join(" ")),
+        cmd => with_schema(
+            json,
+            find(component.as_deref().unwrap_or(DEFAULT_COMPONENT))?,
+            cmd,
+        ),
     }
 }
