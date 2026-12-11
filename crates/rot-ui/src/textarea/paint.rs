@@ -243,22 +243,26 @@ impl TextArea {
         cx.painter.text(cx.text, &e.layout, oxp, oyp, look.fg);
         if sel.start < next && sel.end > ls && pre.is_none() {
             let (a, b) = (sel.start.max(ls) - ls, sel.end.min(le).saturating_sub(ls));
-            let sel_rects = e.layout.selection_rects(disp(a.min(b))..disp(b));
             let tail = (line + 1 < n && sel.end > le && sel.start <= le).then(|| {
                 let end = e.layout.caret(e.layout.text_len());
                 rect_px(&Rect::new(end.x, end.y, cw, end.h))
             });
             let src = e.plain.as_ref().unwrap_or(&e.layout);
             let clip = cx.painter.clip();
-            for r in sel_rects.iter().map(&rect_px).chain(tail) {
+            let mut shade = |r: PxRect| {
                 let r = r.intersect(&clip);
                 if r.is_empty() {
-                    continue;
+                    return;
                 }
                 cx.painter.set_clip(r);
                 cx.painter
                     .fill(r, look.text_selection(cx.focused && cx.window_focused));
                 cx.painter.text(cx.text, src, oxp, oyp, look.fg);
+            };
+            e.layout
+                .selection_rects_with(disp(a.min(b))..disp(b), |r| shade(rect_px(&r)));
+            if let Some(r) = tail {
+                shade(r);
             }
             cx.painter.set_clip(clip);
         }

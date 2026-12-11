@@ -1,4 +1,4 @@
-use rot_text::{Canvas, PixelOrder, TextLayout, TextSystem};
+use rot_text::{Canvas, PixelOrder, TextLayout, TextSystem, mul255};
 use rot_theme::Rgba;
 
 use crate::geom::PxRect;
@@ -6,12 +6,6 @@ use crate::geom::PxRect;
 pub struct Painter<'a> {
     pub(crate) canvas: Canvas<'a>,
     scratch: Option<tiny_skia::Pixmap>,
-}
-
-#[inline]
-fn mul255(a: u32, b: u32) -> u32 {
-    let t = a * b + 128;
-    (t + (t >> 8)) >> 8
 }
 
 impl<'a> Painter<'a> {
@@ -185,53 +179,69 @@ impl<'a> Painter<'a> {
     }
 
     fn composite(&mut self, area: PxRect, vis: PxRect, src: &[u8], sw: usize, tint: Option<Rgba>) {
+        let bgra = self.canvas.order == PixelOrder::Bgra;
+        let stride = self.canvas.width as usize * 4;
+        let n = vis.w() as usize * 4;
         for y in vis.y0..vis.y1 {
-            for x in vis.x0..vis.x1 {
-                let si = ((y - area.y0) as usize * sw + (x - area.x0) as usize) * 4;
-                if let Some(px) = src
-                    .get(si..si + 4)
-                    .and_then(|p| <[u8; 4]>::try_from(p).ok())
-                {
-                    self.put(x, y, px, tint);
-                }
+            let si = ((y - area.y0) as usize * sw + (vis.x0 - area.x0) as usize) * 4;
+            let di = y as usize * stride + vis.x0 as usize * 4;
+            let (Some(d), Some(s)) = (self.canvas.data.get_mut(di..di + n), src.get(si..si + n))
+            else {
+                continue;
+            };
+            for (d, s) in d
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(s.as_chunks::<4>().0)
+            {
+                over(d, *s, tint, bgra);
             }
         }
     }
 
     fn put(&mut self, x: i32, y: i32, s: [u8; 4], tint: Option<Rgba>) {
-        let a = u32::from(s[3]);
-        if a == 0 {
-            return;
-        }
-        let px = match tint {
-            Some(c) => {
-                let ca = mul255(a, u32::from(c.a));
-                [
-                    mul255(u32::from(c.r), ca) as u8,
-                    mul255(u32::from(c.g), ca) as u8,
-                    mul255(u32::from(c.b), ca) as u8,
-                    ca as u8,
-                ]
-            }
-            None => s,
-        };
-        let a = u32::from(px[3]);
-        let stride = self.canvas.width as usize * 4;
-        let di = y as usize * stride + x as usize * 4;
-        let sc = if self.canvas.order == PixelOrder::Bgra {
-            [px[2], px[1], px[0], px[3]]
-        } else {
-            px
-        };
-        if let Some(d) = self.canvas.data.get_mut(di..di + 4) {
-            for (dst, src) in d.iter_mut().zip(sc) {
-                *dst = (u32::from(src) + mul255(u32::from(*dst), 255 - a)) as u8;
-            }
+        let bgra = self.canvas.order == PixelOrder::Bgra;
+        let di = y as usize * self.canvas.width as usize * 4 + x as usize * 4;
+        if let Some(d) = self
+            .canvas
+            .data
+            .get_mut(di..di + 4)
+            .and_then(|d| <&mut [u8; 4]>::try_from(d).ok())
+        {
+            over(d, s, tint, bgra);
         }
     }
 
     pub fn pixel(&self, x: u32, y: u32) -> Rgba {
         read_pixel(self.canvas.data, self.canvas.width, self.canvas.order, x, y)
+    }
+}
+
+fn over(d: &mut [u8; 4], s: [u8; 4], tint: Option<Rgba>, bgra: bool) {
+    if s[3] == 0 {
+        return;
+    }
+    let px = match tint {
+        Some(c) => {
+            let ca = mul255(u32::from(s[3]), u32::from(c.a));
+            [
+                mul255(u32::from(c.r), ca) as u8,
+                mul255(u32::from(c.g), ca) as u8,
+                mul255(u32::from(c.b), ca) as u8,
+                ca as u8,
+            ]
+        }
+        None => s,
+    };
+    let sc = if bgra {
+        [px[2], px[1], px[0], px[3]]
+    } else {
+        px
+    };
+    let inv = 255 - u32::from(px[3]);
+    for (dst, src) in d.iter_mut().zip(sc) {
+        *dst = (u32::from(src) + mul255(u32::from(*dst), inv)) as u8;
     }
 }
 

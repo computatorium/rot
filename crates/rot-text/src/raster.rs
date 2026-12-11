@@ -52,7 +52,7 @@ impl<'a> Canvas<'a> {
 }
 
 #[inline]
-fn mul255(a: u32, b: u32) -> u32 {
+pub fn mul255(a: u32, b: u32) -> u32 {
     let t = a * b + 128;
     (t + (t >> 8)) >> 8
 }

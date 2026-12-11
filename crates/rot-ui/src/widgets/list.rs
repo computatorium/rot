@@ -217,11 +217,23 @@ impl List {
     }
 
     fn set_selected(&mut self, cx: &mut Cx<'_>, i: usize) {
-        if self.selected != Some(i) {
+        let (was, offset) = (self.selected, self.offset);
+        if was != Some(i) {
             self.set_value(Some(i));
             cx.emit(Event::SelectionChanged(cx.id, i));
         }
-        cx.repaint();
+        if self.offset == offset {
+            self.repaint_rows(cx, [was, Some(i)]);
+        } else {
+            cx.repaint();
+        }
+    }
+
+    fn repaint_rows(&self, cx: &mut Cx<'_>, rows: [Option<usize>; 2]) {
+        for i in rows.into_iter().flatten() {
+            let y0 = cx.bounds.y0 + i as f32 * self.row_h - self.offset;
+            cx.repaint_rect(Bounds::new(cx.bounds.x0, y0, cx.bounds.x1, y0 + self.row_h));
+        }
     }
 }
 
@@ -428,14 +440,14 @@ impl Widget for List {
             Input::PointerMove { y, .. } => {
                 let r = self.row_at(*y);
                 if r != self.hover_row {
-                    self.hover_row = r;
-                    cx.repaint();
+                    let was = std::mem::replace(&mut self.hover_row, r);
+                    self.repaint_rows(cx, [was, r]);
                 }
                 false
             }
             Input::PointerLeave => {
-                self.hover_row = None;
-                cx.repaint();
+                let was = self.hover_row.take();
+                self.repaint_rows(cx, [was, None]);
                 false
             }
             Input::Press {
