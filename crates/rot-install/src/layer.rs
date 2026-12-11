@@ -4,7 +4,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use rot_core::catalog::{self, Catalog};
 use rot_core::greeter::{Greeter, TUIGREET, command_of, with_command};
-use rot_core::pacman::{KEYRING_DB, ROT_KEYRING, UPDATES_STATE};
+use rot_core::pacman::{CONFIG as PACMAN_CONF, KEYRING_DB, ROT_KEYRING, UPDATES_STATE};
 use rot_storage::receipt::RECEIPT_PATH;
 use rot_storage::{Receipt, Step, write_file_step};
 use rot_sys::cancel::CancelToken;
@@ -22,7 +22,6 @@ const GREETD_DEFAULT: &str = "[terminal]\nvt = 1\n\n[default_session]\ncommand =
 
 pub const ROT_UNITS: &[(&str, &str)] = &[("rot-update-check.timer", "timers.target.wants")];
 
-pub const PACMAN_CONF: &str = "/etc/pacman.conf";
 pub const GREETD_CONF: &str = "/etc/greetd/config.toml";
 pub const PLYMOUTHD_CONF: &str = "/etc/plymouth/plymouthd.conf";
 pub const ROT_TRUSTED: &str = "/usr/share/pacman/keyrings/rot-trusted";

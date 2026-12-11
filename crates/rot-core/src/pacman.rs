@@ -128,7 +128,7 @@ pub fn installed_info(orphans: bool) -> Result<String> {
 }
 
 pub fn multilib_enabled() -> bool {
-    rot_sys::fsutil::read_capped(std::path::Path::new("/etc/pacman.conf"), 1 << 20)
+    rot_sys::fsutil::read_capped(std::path::Path::new(CONFIG), 1 << 20)
         .map(|t| t.lines().any(|l| l.trim() == "[multilib]"))
         .unwrap_or(false)
 }
