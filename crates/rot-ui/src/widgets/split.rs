@@ -319,17 +319,9 @@ impl Widget for SplitPane {
             1 => (Pane::Second, self.min.1),
             _ => return,
         };
-        if self.narrow {
-            child.width = Size::Px(0.0);
-            child.height = Size::Px(0.0);
-            child.grow = 1.0;
-            child.shrink = 1.0;
-            child.min_w = 0.0;
-            child.min_h = 0.0;
-            return;
-        }
-        let fixed = pane == self.anchor;
+        let fixed = pane == self.anchor && !self.narrow;
         let len = Size::Px(if fixed { self.position } else { 0.0 });
+        let min = if self.narrow { 0.0 } else { min };
         child.grow = if fixed { 0.0 } else { 1.0 };
         child.shrink = 1.0;
         match self.dir {
