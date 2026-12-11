@@ -8,7 +8,7 @@ use sctk::subcompositor::SubcompositorState;
 use smithay_client_toolkit as sctk;
 
 use crate::video::{NativeSurface, VideoPlace};
-use crate::widget::WidgetId;
+use crate::widget::{Event, WidgetId};
 
 use super::State;
 use super::win::WinId;
@@ -92,16 +92,32 @@ impl State {
     }
 
     pub(super) fn remove_video(&mut self, win: WinId, widget: WidgetId) {
-        if let Some(k) = self
+        if self
             .videos
             .iter()
-            .position(|v| v.win == win && v.widget == widget)
+            .any(|v| v.win == win && v.widget == widget)
         {
-            self.videos.swap_remove(k).destroy();
+            self.on_event(win, Event::SurfaceLost(widget));
+            if let Some(k) = self
+                .videos
+                .iter()
+                .position(|v| v.win == win && v.widget == widget)
+            {
+                self.videos.swap_remove(k).destroy();
+            }
         }
     }
 
     pub(super) fn drop_videos_of(&mut self, win: WinId) {
+        let widgets: Vec<WidgetId> = self
+            .videos
+            .iter()
+            .filter(|v| v.win == win)
+            .map(|v| v.widget)
+            .collect();
+        for widget in widgets {
+            self.on_event(win, Event::SurfaceLost(widget));
+        }
         let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.videos)
             .into_iter()
             .partition(|v| v.win == win);
