@@ -81,3 +81,80 @@ pub async fn events(conn: &Connection) -> zbus::Result<EventStream> {
         });
     Ok(Box::pin(sleep.race(lock).race(unlock).race(hint)))
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leave {
+    Lock,
+    Suspend,
+    Logout,
+    Reboot,
+    Poweroff,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LeaveError {
+    #[error("{0}")]
+    Wm(#[from] crate::wm::Error),
+    #[error("logind refused to {what}: {why}")]
+    Logind { what: &'static str, why: String },
+}
+
+impl Leave {
+    pub const ALL: [Leave; 5] = [
+        Leave::Lock,
+        Leave::Suspend,
+        Leave::Logout,
+        Leave::Reboot,
+        Leave::Poweroff,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Leave::Lock => "Lock",
+            Leave::Suspend => "Sleep",
+            Leave::Logout => "Log out",
+            Leave::Reboot => "Restart",
+            Leave::Poweroff => "Shut down",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Leave::Lock => "system-lock-screen-symbolic",
+            Leave::Suspend => "weather-clear-night-symbolic",
+            Leave::Logout => "system-log-out-symbolic",
+            Leave::Reboot => "system-reboot-symbolic",
+            Leave::Poweroff => "system-shutdown-symbolic",
+        }
+    }
+
+    pub fn loses_work(self) -> bool {
+        matches!(self, Leave::Logout | Leave::Reboot | Leave::Poweroff)
+    }
+
+    fn logind(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Leave::Suspend => Some(("Suspend", "suspend")),
+            Leave::Reboot => Some(("Reboot", "restart")),
+            Leave::Poweroff => Some(("PowerOff", "shut down")),
+            Leave::Lock | Leave::Logout => None,
+        }
+    }
+
+    pub fn run(self) -> Result<(), LeaveError> {
+        match (self, self.logind()) {
+            (_, Some((method, what))) => crate::abus::block_on_bus(true, async |conn| {
+                uncached(conn, LOGIND, MANAGER_PATH, I_MANAGER)
+                    .await
+                    .map_err(|e| e.to_string())?
+                    .call_method(method, &(true,))
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            })
+            .map_err(|why| LeaveError::Logind { what, why }),
+            (Leave::Logout, None) => crate::wm::action("exit").map(|_| ()).map_err(Into::into),
+            (_, None) => crate::wm::action("lock").map(|_| ()).map_err(Into::into),
+        }
+    }
+}

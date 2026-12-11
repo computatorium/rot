@@ -75,6 +75,7 @@ pub fn handle(line: &str, dnd: &AtomicBool) -> (Value, Option<Command>) {
             Some("clear") => ok(Command::History(History::Clear)),
             _ => err("notifications: action must be \"toggle\" or \"clear\""),
         },
+        Some("session") => ok(Command::Session),
         Some(other) => err(&format!("unknown request {other:?}")),
         None => err("missing \"request\""),
     }

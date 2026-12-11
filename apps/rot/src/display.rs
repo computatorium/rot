@@ -140,8 +140,8 @@ fn write(env: &Env, records: Vec<Value>) -> Result<()> {
 }
 
 pub fn lock() -> Result<()> {
-    rot_desktop::wm::action("lock")
-        .map(|_| ())
+    rot_desktop::session::Leave::Lock
+        .run()
         .map_err(|e| anyhow!("{e}; start a rot-wm session first"))
 }
 

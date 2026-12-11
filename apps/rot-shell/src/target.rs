@@ -15,6 +15,10 @@ pub enum Target {
     Bell,
     Bluetooth,
     Capture,
+    Launcher,
+    Session,
+    Network,
+    Battery,
 }
 
 const KIND_SHIFT: u32 = 32;
@@ -36,6 +40,10 @@ impl Target {
             Target::Bell => (10, 0),
             Target::Bluetooth => (11, 0),
             Target::Capture => (12, 0),
+            Target::Launcher => (13, 0),
+            Target::Session => (14, 0),
+            Target::Network => (15, 0),
+            Target::Battery => (16, 0),
         };
         kind << KIND_SHIFT | value
     }
@@ -56,6 +64,10 @@ impl Target {
             10 => Some(Target::Bell),
             11 => Some(Target::Bluetooth),
             12 => Some(Target::Capture),
+            13 => Some(Target::Launcher),
+            14 => Some(Target::Session),
+            15 => Some(Target::Network),
+            16 => Some(Target::Battery),
             _ => None,
         }
     }

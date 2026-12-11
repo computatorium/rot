@@ -8,9 +8,8 @@ use jiff::Zoned;
 use rot_core::locale::CivilDate;
 use rot_ui::{
     Anchor, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, DateGrid, Event, Extent, Host, KeyboardMode,
-    Layer, LayerSpec, Menu, MenuItem, Message, Metrics, MultiApp, OutputEvent, OutputId,
-    OutputInfo, Point, PointerEvent, PopupSpec, SurfaceId, Tokens, Ui, Waker, WidgetId,
-    WidgetPopup, WindowSpec,
+    Layer, LayerSpec, Message, Metrics, MultiApp, OutputEvent, OutputId, OutputInfo, Point,
+    PointerEvent, PopupSpec, SurfaceId, Tokens, Ui, Waker, WidgetId, WidgetPopup, WindowSpec,
 };
 
 use crate::bar::{self, Bar, BarData};
@@ -21,8 +20,10 @@ use crate::notes::{self, Notes};
 use crate::notify::{Pushed, REASON_CLOSED, REASON_DISMISSED, REASON_EXPIRED};
 use crate::overlay::{self, HistoryIds, IconNames, MenuSpot, OsdIds};
 use crate::polkit_ui::{self, Dialogs};
+use crate::popover::{Edge, Popover};
 use crate::preview::Job;
 use crate::proto::{Protos, Tracker};
+use crate::quick::{self, Act, Pane};
 use crate::shell::Model;
 use crate::sys::{self, VolumeAction};
 use crate::target::Target;
@@ -93,6 +94,7 @@ struct Shell {
     brightness: Option<rot_desktop::audio::Reader>,
     system: Option<zbus::Connection>,
     menu: Option<MenuSurface>,
+    popover: Option<Popover>,
     history: Option<HistorySurface>,
     history_dirty: bool,
     switcher: Option<SurfaceId>,
@@ -152,6 +154,7 @@ pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
                 brightness: None,
                 system: None,
                 menu: None,
+                popover: None,
                 history: None,
                 history_dirty: false,
                 switcher: None,
@@ -371,6 +374,7 @@ impl Shell {
         self.sync_notes(host);
         self.sync_bars(host);
         self.sync_history(host);
+        self.sync_popover(host);
     }
 
     fn dismiss(&mut self, id: u32, reason: u32) {
@@ -645,6 +649,12 @@ impl Shell {
             (Target::Bluetooth, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
                 self.bluetooth_toggle();
             }
+            (Target::Launcher, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
+                self.run_command(&self.model.cfg.launcher.command);
+            }
+            (Target::Session, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
+                self.toggle_pane(host, Some((surface, target)), Pane::Session);
+            }
             (Target::Bell, PointerEvent::Click { button, .. }) => {
                 self.bell_click(host, surface, button);
             }
@@ -756,42 +766,7 @@ impl Shell {
         }
     }
 
-    fn open_power_menu(&mut self, host: &mut Host<'_>, surface: SurfaceId, button: WidgetId) {
-        let Some(ui) = host.ui(surface) else { return };
-        let Some(b) = ui.bounds(button) else { return };
-        self.popup_hold = true;
-        let menu = Menu::new(vec![
-            MenuItem::new("Lock", "power:lock"),
-            MenuItem::new("Suspend", "power:suspend"),
-            MenuItem::separator(),
-            MenuItem::new("Log out", "power:logout"),
-            MenuItem::new("Restart", "power:reboot"),
-            MenuItem::new("Shut down", "power:poweroff"),
-        ]);
-        ui.open_menu_at(Point::new(b.x0, b.y1), menu, false);
-    }
-
-    fn power_chosen(&self, what: &str) {
-        let p = &self.model.cfg.power;
-        match what {
-            "lock" => self.run_command(&p.lock),
-            "suspend" => self.run_command(&p.suspend),
-            "reboot" => self.run_command(&p.reboot),
-            "poweroff" => self.run_command(&p.poweroff),
-            "logout" => {
-                crate::wmlink::background("log out", || {
-                    rot_desktop::wm::action("exit").map(|_| ())
-                });
-            }
-            _ => {}
-        }
-    }
-
     fn menu_chosen(&mut self, command: &str) {
-        if let Some(what) = command.strip_prefix("power:") {
-            self.power_chosen(what);
-            return;
-        }
         let Some(item) = self.open_menu.take() else {
             return;
         };
@@ -862,11 +837,7 @@ impl Shell {
             self.dismiss(id, REASON_DISMISSED);
         } else if let Some(b) = self.bar_of(surface) {
             let key = b.key.clone();
-            if let Some(button) = b.bar.power_button(w) {
-                self.open_power_menu(host, surface, button);
-            } else if b.bar.is_launcher(w) {
-                self.run_command(&self.model.cfg.launcher.command);
-            } else if let (Some(index), Some(key), Some(p)) =
+            if let (Some(index), Some(key), Some(p)) =
                 (b.bar.tag_of(w), key.as_deref(), &self.proto)
             {
                 p.activate(key, index);
@@ -896,6 +867,7 @@ impl Shell {
             Command::Media(c) => self.media(c),
             Command::History(History::Toggle) => self.toggle_history(host, None),
             Command::History(History::Clear) => self.clear_history(),
+            Command::Session => self.toggle_pane(host, None, Pane::Session),
         }
     }
 
@@ -1052,9 +1024,97 @@ impl Shell {
         }
     }
 
+    fn quick_cx(&self) -> quick::Cx {
+        let tracked = self.model.uses(Module::Title) || self.model.uses(Module::Taskbar);
+        quick::Cx {
+            windows: tracked.then(|| self.protos.outputs.values().map(|o| o.windows.len()).sum()),
+        }
+    }
+
+    fn toggle_pane(&mut self, host: &mut Host<'_>, under: Option<(SurfaceId, Target)>, pane: Pane) {
+        let same = self.popover.as_ref().is_some_and(|p| p.pane() == pane);
+        self.close_popups(host);
+        if !same {
+            self.open_pane(host, under, pane);
+        }
+    }
+
+    fn open_pane(&mut self, host: &mut Host<'_>, under: Option<(SurfaceId, Target)>, pane: Pane) {
+        let m = self.metrics();
+        let edge = under
+            .and_then(|(surface, target)| {
+                let (_, area) = self.area_bounds(host, surface, target)?;
+                let ui = host.ui(surface)?;
+                let width = ui.bounds(ui.root())?.x1;
+                Some(Edge::under(area, width))
+            })
+            .unwrap_or(Edge::Right(0));
+        let output = under.and_then(|(s, _)| host.output_of(s));
+        let max_h = output
+            .and_then(|o| host.output(o))
+            .and_then(|o| o.logical_size)
+            .and_then(|(_, h)| u32::try_from(h).ok())
+            .unwrap_or(u32::MAX);
+        let spec = crate::popover::spec_for(
+            &m,
+            bar::height(&m),
+            self.model.cfg.bar.position == Position::Bottom,
+            edge,
+            max_h,
+        );
+        let (ui, view) = Popover::build(&self.tokens, pane, &self.quick_cx());
+        match host.open(WindowSpec::layer("Rot quick settings", spec), output, ui) {
+            Ok(surface) => {
+                self.popup_hold = true;
+                self.popover = Some(Popover {
+                    surface,
+                    view,
+                    dirty: false,
+                });
+            }
+            Err(e) => eprintln!("rot-shell: cannot show quick settings: {e:#}"),
+        }
+    }
+
+    fn sync_popover(&mut self, host: &mut Host<'_>) {
+        let cx = self.quick_cx();
+        let Some(p) = &mut self.popover else { return };
+        if !std::mem::take(&mut p.dirty) {
+            return;
+        }
+        if let Some(ui) = host.ui(p.surface) {
+            p.view.sync(ui, &cx);
+        }
+    }
+
+    fn popover_event(&mut self, host: &mut Host<'_>, e: &Event) {
+        if matches!(e, Event::Cancel) {
+            self.close_popups(host);
+            return;
+        }
+        let Some(p) = &mut self.popover else { return };
+        let act = p.view.event(e);
+        p.dirty = true;
+        if let Some(act) = act {
+            self.act(host, act);
+        }
+    }
+
+    fn act(&mut self, host: &mut Host<'_>, act: Act) {
+        match act {
+            Act::Leave(what) => {
+                self.close_popups(host);
+                crate::wmlink::background("session", move || what.run());
+            }
+        }
+    }
+
     fn close_popups(&mut self, host: &mut Host<'_>) {
         if let Some(m) = self.menu.take() {
             host.close(m.surface);
+        }
+        if let Some(p) = self.popover.take() {
+            host.close(p.surface);
         }
         if let Some(h) = self.history.take() {
             host.close(h.surface);
@@ -1331,6 +1391,11 @@ impl MultiApp for Shell {
             self.polkit_ui_event(host, &e);
             return;
         }
+        if self.popover.as_ref().is_some_and(|p| p.surface == surface) {
+            self.popover_event(host, &e);
+            self.settle(host);
+            return;
+        }
         match e {
             Event::Clicked(w) => self.clicked(host, surface, w),
             Event::Pointer(_, tag, ev) => self.pointer(host, surface, tag, ev),
@@ -1395,6 +1460,9 @@ impl MultiApp for Shell {
         self.bars.retain(|b| b.surface != surface);
         if self.menu.as_ref().is_some_and(|m| m.surface == surface) {
             self.menu = None;
+        }
+        if self.popover.as_ref().is_some_and(|p| p.surface == surface) {
+            self.popover = None;
         }
         if self.history.as_ref().is_some_and(|h| h.surface == surface) {
             self.history = None;

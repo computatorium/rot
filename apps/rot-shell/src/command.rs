@@ -20,4 +20,5 @@ pub enum Command {
     Brightness(Dim),
     Media(Control),
     History(History),
+    Session,
 }

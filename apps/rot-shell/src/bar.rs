@@ -414,8 +414,8 @@ impl Tasks {
 
 pub struct Bar {
     tasks: Option<Tasks>,
-    launcher: Option<Id<Button>>,
-    power: Option<Id<Button>>,
+    launcher: Option<Text>,
+    power: Option<Text>,
     tags: Option<Tags>,
     title: Option<Text>,
     clock: Option<Text>,
@@ -514,28 +514,24 @@ impl Bar {
                 });
             }
             Module::Launcher => {
-                self.launcher = Some(ui.add(
-                    group,
-                    Button::new("Apps").style(ButtonStyle::Compact),
-                    Layout::default().shrink(0.0),
-                ));
+                self.launcher = Some(Text::build(ui, group, Some(Target::Launcher), false));
             }
             Module::Power => {
-                self.power = Some(ui.add(
-                    group,
-                    Button::new("Power").style(ButtonStyle::Compact),
-                    Layout::default().shrink(0.0),
-                ));
+                self.power = Some(Text::build(ui, group, Some(Target::Session), false));
             }
             Module::Title => self.title = Some(Text::build(ui, group, None, true)),
             Module::Clock => {
                 self.clock = Some(Text::build(ui, group, Some(Target::Clock), false));
             }
-            Module::Battery => self.battery = Some(Text::build(ui, group, None, false)),
+            Module::Battery => {
+                self.battery = Some(Text::build(ui, group, Some(Target::Battery), false));
+            }
             Module::Volume => {
                 self.volume = Some(Text::build(ui, group, Some(Target::Volume), false));
             }
-            Module::Network => self.network = Some(Text::build(ui, group, None, false)),
+            Module::Network => {
+                self.network = Some(Text::build(ui, group, Some(Target::Network), false));
+            }
             Module::Bluetooth => {
                 self.bluetooth = Some(Text::build(ui, group, Some(Target::Bluetooth), false));
             }
@@ -565,6 +561,14 @@ impl Bar {
     pub fn sync(&mut self, ui: &mut Ui, d: &BarData<'_>) {
         let colors = ui.theme().tokens.colors.clone();
         let m = d.model;
+        if let Some(t) = &mut self.launcher {
+            let content = Content::icon("view-app-grid-symbolic", "Apps", "");
+            t.set(ui, &colors, Some(content), Tone::Normal, Level::Normal);
+        }
+        if let Some(t) = &mut self.power {
+            let content = Content::icon("system-shutdown-symbolic", "Session", "");
+            t.set(ui, &colors, Some(content), Tone::Normal, Level::Normal);
+        }
         if let Some(tags) = &mut self.tags {
             let ws = d.output.map_or(&[][..], |o| d.protos.tags(o));
             tags.sync(ui, &colors, &modules::tags(ws));
@@ -800,14 +804,6 @@ impl Bar {
             .map(|b| b.windows.as_slice())
     }
 
-    pub fn is_launcher(&self, w: WidgetId) -> bool {
-        self.launcher.is_some_and(|b| b.id() == w)
-    }
-
-    pub fn power_button(&self, w: WidgetId) -> Option<WidgetId> {
-        self.power.map(|b| b.id()).filter(|b| *b == w)
-    }
-
     pub fn area(&self, t: Target) -> Option<WidgetId> {
         match t {
             Target::Tags => self.tags.as_ref().map(|t| t.area.id()),
@@ -825,6 +821,10 @@ impl Bar {
             Target::Bell => self.bell.as_ref()?.area.map(|a| a.id()),
             Target::Capture => self.capture.as_ref()?.area.map(|a| a.id()),
             Target::Bluetooth => self.bluetooth.as_ref()?.area.map(|a| a.id()),
+            Target::Launcher => self.launcher.as_ref()?.area.map(|a| a.id()),
+            Target::Session => self.power.as_ref()?.area.map(|a| a.id()),
+            Target::Network => self.network.as_ref()?.area.map(|a| a.id()),
+            Target::Battery => self.battery.as_ref()?.area.map(|a| a.id()),
             Target::Bar => Some(self.frame.id()),
             Target::Card(_) => None,
         }

@@ -13,8 +13,10 @@ mod notifyd;
 mod overlay;
 mod polkit;
 mod polkit_ui;
+mod popover;
 mod preview;
 mod proto;
+mod quick;
 mod shell;
 mod sys;
 mod target;
@@ -80,6 +82,7 @@ The Rot bar, notifications, tray and on-screen displays.
   msg media play-pause|next|previous
   msg notifications toggle|clear
   msg osk on|off|toggle
+  msg session     Open the session menu (lock, sleep, log out, restart, shut down).
   --version       Show the version.
   -h, --help      Show this help.
 
@@ -122,6 +125,7 @@ fn main() -> ExitCode {
         ["msg", "notifications", action @ ("toggle" | "clear")] => {
             send(json!({"v":1,"request":"notifications","action":action}))
         }
+        ["msg", "session"] => send(json!({"v":1,"request":"session"})),
         ["msg", "osk", mode @ ("on" | "off" | "toggle")] => {
             match rot_desktop::wm::action(&format!("osk {mode}")) {
                 Ok(_) => ExitCode::SUCCESS,
