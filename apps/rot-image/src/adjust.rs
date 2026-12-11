@@ -1,10 +1,12 @@
+use std::sync::Arc;
+
 use rot_codec::Frame;
 use rot_ui::{
     Align, Button, ButtonStyle, Container, Id, Image, ImageView, Label, Layout, Separator, Slider,
     Space, Ui, WidgetId,
 };
 
-use crate::edit::{self, Adjust, Op};
+use crate::edit::Adjust;
 
 const PREVIEW_PIXELS: u64 = 4_000_000;
 const RANGE: f64 = 100.0;
@@ -19,13 +21,18 @@ pub enum Control {
 
 struct Preview {
     original: Image,
-    small: Frame,
+    small: Arc<Frame>,
+}
+
+pub struct Job {
+    pub small: Arc<Frame>,
+    pub adjust: Adjust,
 }
 
 pub struct Panel {
     rule: Id<Separator>,
     container: Id<Container>,
-    sliders: [Id<Slider>; 3],
+    sliders: [Id<Slider>; 5],
     reset: Id<Button>,
     apply: Id<Button>,
     cancel: Id<Button>,
@@ -46,18 +53,20 @@ impl Panel {
                 .width(width),
         );
         ui.add(container, Label::new("Adjust colours"), Layout::default());
-        let mut slider = |label: &str| {
+        let mut slider = |label: &str, low: f64| {
             ui.add(container, Label::new(label), Layout::default());
             ui.add(
                 container,
-                Slider::new(-RANGE, RANGE, 0.0).step(1.0).show_value(true),
+                Slider::new(low, RANGE, 0.0).step(1.0).show_value(true),
                 Layout::default(),
             )
         };
         let sliders = [
-            slider("Brightness"),
-            slider("Contrast"),
-            slider("Saturation"),
+            slider("Brightness", -RANGE),
+            slider("Contrast", -RANGE),
+            slider("Saturation", -RANGE),
+            slider("Sharpen", 0.0),
+            slider("Reduce noise", 0.0),
         ];
         let row = ui.add(
             container,
@@ -124,7 +133,10 @@ impl Panel {
         } else {
             full
         };
-        self.preview = Some(Preview { original, small });
+        self.preview = Some(Preview {
+            original,
+            small: Arc::new(small),
+        });
         for s in self.sliders {
             ui.update(s, |s| s.set_value(0.0));
         }
@@ -142,29 +154,35 @@ impl Panel {
             brightness: level(self.sliders[0]),
             contrast: level(self.sliders[1]),
             saturation: level(self.sliders[2]),
+            sharpen: level(self.sliders[3]).max(0) as u8,
+            denoise: level(self.sliders[4]).max(0) as u8,
         }
     }
 
-    pub fn show_preview(&self, ui: &mut Ui, view: Id<ImageView>) {
-        let Some(p) = &self.preview else { return };
+    pub fn request(&self, ui: &mut Ui, view: Id<ImageView>) -> Option<Job> {
+        let p = self.preview.as_ref()?;
         let adjust = self.values(ui);
-        let shown = if adjust.is_neutral() {
-            Some(p.original.clone())
-        } else {
-            edit::apply(&p.small, Op::Adjust(adjust))
-                .ok()
-                .and_then(|f| Image::from_rgba(f.w, f.h, f.rgba).ok())
-        };
-        if shown.is_some() {
-            ui.update(view, |v| v.set_image(shown));
+        if adjust.is_neutral() {
+            let original = p.original.clone();
+            ui.update(view, |v| v.set_image(Some(original)));
+            return None;
+        }
+        Some(Job {
+            small: p.small.clone(),
+            adjust,
+        })
+    }
+
+    pub fn show(&self, ui: &mut Ui, view: Id<ImageView>, image: Image) {
+        if self.preview.is_some() {
+            ui.update(view, |v| v.set_image(Some(image)));
         }
     }
 
-    pub fn reset(&mut self, ui: &mut Ui, view: Id<ImageView>) {
+    pub fn reset(&mut self, ui: &mut Ui) {
         for s in self.sliders {
             ui.update(s, |s| s.set_value(0.0));
         }
-        self.show_preview(ui, view);
     }
 
     pub fn close(&mut self, ui: &mut Ui, view: Id<ImageView>) {

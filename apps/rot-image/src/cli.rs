@@ -12,6 +12,7 @@ pub const USAGE: &str = "\
 Usage: rot-image [OPTIONS] [FILE | FOLDER]...
        rot-image info FILE... [--json]
        rot-image convert IN OUT [--resize WxH|N%] [--rotate 90|180|270] [--flip h|v] [--quality N]
+       rot-image convert IN... --to FORMAT [--out-dir DIR] [--name PATTERN] [--force] [--json] [same options]
        rot-image thumbnail FILE...
 
 View pictures. A file opens with its folder as the browsing set; several files
@@ -26,7 +27,8 @@ Options:
 
 Subcommands run without a window:
   info        Print size, format and EXIF of each file (--json for machines).
-  convert     Re-encode IN as OUT (the format follows OUT's extension).
+  convert     Re-encode IN as OUT (the format follows OUT's extension), or
+              every IN as FORMAT; PATTERN may use {name} and {n}.
   thumbnail   Fill the shared thumbnail cache for the files.";
 
 #[derive(Serialize)]
@@ -106,9 +108,150 @@ fn parse_resize(spec: &str, w: u32, h: u32) -> Result<(u32, u32)> {
     }
 }
 
+struct Plan {
+    resize: Option<String>,
+    ops: Vec<Op>,
+    quality: u8,
+}
+
+impl Plan {
+    fn new(
+        resize: Option<String>,
+        rotate: Option<&str>,
+        flip: Option<&str>,
+        quality: u8,
+    ) -> Result<Plan> {
+        let mut ops = Vec::new();
+        match rotate {
+            None => {}
+            Some("90") => ops.push(Op::Orient(edit::ROTATE_RIGHT)),
+            Some("180") => ops.push(Op::Orient(edit::ROTATE_HALF)),
+            Some("270") => ops.push(Op::Orient(edit::ROTATE_LEFT)),
+            Some(_) => usage!("--rotate takes 90, 180 or 270"),
+        }
+        match flip {
+            None => {}
+            Some("h") => ops.push(Op::Orient(edit::FLIP_H)),
+            Some("v") => ops.push(Op::Orient(edit::FLIP_V)),
+            Some(_) => usage!("--flip takes h or v"),
+        }
+        if let Some(spec) = &resize {
+            parse_resize(spec, 1, 1)?;
+        }
+        Ok(Plan {
+            resize,
+            ops,
+            quality: quality.clamp(1, 100),
+        })
+    }
+}
+
+fn convert_one(input: &Path, output: &Path, plan: &Plan) -> Result<()> {
+    let bytes = rot_sys::fsutil::read_bytes_capped(input, rot_codec::FILE_MAX_BYTES)
+        .with_context(|| format!("reading {}", input.display()))?;
+    let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let mut d = rot_codec::decode(&bytes, ext, rot_codec::SOURCE_MAX_PIXELS)
+        .with_context(|| format!("decoding {}", input.display()))?;
+    d.normalize();
+    let mut f: Frame = d
+        .frames
+        .into_iter()
+        .next()
+        .context("the file has no frames")?;
+    for op in &plan.ops {
+        f = edit::apply(f, op)?;
+    }
+    if let Some(spec) = &plan.resize {
+        let (w, h) = parse_resize(spec, f.w, f.h)?;
+        f = edit::apply(f, &Op::Resize { w, h })?;
+    }
+    let data = edit::encode(output, &f, plan.quality)?;
+    rot_sys::fsutil::atomic_write(output, &data, 0o644)
+        .with_context(|| format!("writing {}", output.display()))
+}
+
+fn batch_target(input: &Path, dir: Option<&Path>, pattern: &str, to: &str, n: usize) -> PathBuf {
+    let stem = input
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    let name = pattern
+        .replace("{name}", &stem)
+        .replace("{n}", &n.to_string());
+    let folder = dir
+        .map(Path::to_path_buf)
+        .or_else(|| input.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    folder.join(format!("{name}.{to}"))
+}
+
+#[derive(Serialize)]
+struct Converted {
+    input: String,
+    output: String,
+}
+
+fn batch(
+    files: &[PathBuf],
+    to: &str,
+    dir: Option<&Path>,
+    pattern: &str,
+    force: bool,
+    plan: &Plan,
+) -> Result<Vec<Converted>> {
+    if files.is_empty() {
+        usage!("convert --to needs at least one input file");
+    }
+    if rot_codec::Format::from_extension(to).is_none() {
+        usage!("--to takes a format Image can write, such as png, jpg or webp");
+    }
+    if pattern.contains(['/', '\\']) || pattern.is_empty() {
+        usage!("--name is a file name pattern and cannot contain a folder");
+    }
+    let targets: Vec<PathBuf> = files
+        .iter()
+        .enumerate()
+        .map(|(i, f)| batch_target(f, dir, pattern, to, i + 1))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    for (input, out) in files.iter().zip(&targets) {
+        if !seen.insert(out.clone()) {
+            usage!(
+                "{} would be written more than once; use {{n}} in --name",
+                out.display()
+            );
+        }
+        if !force && (out == input || out.exists()) {
+            usage!(
+                "{} already exists; pass --force to overwrite it",
+                out.display()
+            );
+        }
+    }
+    let mut done = Vec::new();
+    let mut failed = 0usize;
+    for (input, out) in files.iter().zip(&targets) {
+        match convert_one(input, out, plan) {
+            Ok(()) => done.push(Converted {
+                input: input.display().to_string(),
+                output: out.display().to_string(),
+            }),
+            Err(e) => {
+                failed += 1;
+                eprintln!("rot-image: {}: {e:#}", input.display());
+            }
+        }
+    }
+    if failed > 0 {
+        anyhow::bail!("{failed} file(s) could not be converted");
+    }
+    Ok(done)
+}
+
 fn convert(args: Vec<String>) -> Result<()> {
     let mut files: Vec<PathBuf> = Vec::new();
     let (mut resize, mut rotate, mut flip, mut quality) = (None, None, None, 90u8);
+    let (mut to, mut dir, mut pattern) = (None, None, "{name}".to_string());
+    let (mut force, mut json) = (false, false);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         let mut value = |name: &str| match it.next() {
@@ -121,6 +264,11 @@ fn convert(args: Vec<String>) -> Result<()> {
             "--resize" => resize = Some(value("--resize")?),
             "--rotate" => rotate = Some(value("--rotate")?),
             "--flip" => flip = Some(value("--flip")?),
+            "--to" => to = Some(value("--to")?),
+            "--out-dir" => dir = Some(PathBuf::from(value("--out-dir")?)),
+            "--name" => pattern = value("--name")?,
+            "--force" => force = true,
+            "--json" => json = true,
             "--quality" => {
                 quality = value("--quality")?
                     .parse()
@@ -130,46 +278,25 @@ fn convert(args: Vec<String>) -> Result<()> {
             _ => files.push(PathBuf::from(a)),
         }
     }
-    let [input, output] = files.as_slice() else {
-        usage!("convert takes exactly an input and an output file");
+    let plan = Plan::new(resize, rotate.as_deref(), flip.as_deref(), quality)?;
+    let done = match to {
+        Some(to) => batch(&files, &to, dir.as_deref(), &pattern, force, &plan)?,
+        None => {
+            let [input, output] = files.as_slice() else {
+                usage!("convert takes an input and an output file, or inputs with --to FORMAT");
+            };
+            convert_one(input, output, &plan)?;
+            vec![Converted {
+                input: input.display().to_string(),
+                output: output.display().to_string(),
+            }]
+        }
     };
-    let bytes = rot_sys::fsutil::read_bytes_capped(input, rot_codec::FILE_MAX_BYTES)
-        .with_context(|| format!("reading {}", input.display()))?;
-    let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let mut d = rot_codec::decode(&bytes, ext, rot_codec::SOURCE_MAX_PIXELS)
-        .with_context(|| format!("decoding {}", input.display()))?;
-    d.normalize();
-    let mut f: Frame = d
-        .frames
-        .into_iter()
-        .next()
-        .context("the file has no frames")?;
-    let mut ops = Vec::new();
-    match rotate.as_deref() {
-        None => {}
-        Some("90") => ops.push(Op::Orient(edit::ROTATE_RIGHT)),
-        Some("180") => ops.push(Op::Orient(edit::ROTATE_HALF)),
-        Some("270") => ops.push(Op::Orient(edit::ROTATE_LEFT)),
-        Some(_) => usage!("--rotate takes 90, 180 or 270"),
-    }
-    match flip.as_deref() {
-        None => {}
-        Some("h") => ops.push(Op::Orient(edit::FLIP_H)),
-        Some("v") => ops.push(Op::Orient(edit::FLIP_V)),
-        Some(_) => usage!("--flip takes h or v"),
-    }
-    for op in ops {
-        f = edit::apply(&f, op)?;
-    }
-    if let Some(spec) = resize {
-        let (w, h) = parse_resize(&spec, f.w, f.h)?;
-        f = edit::apply(&f, Op::Resize { w, h })?;
-    }
-    let data = edit::encode(output, &f, quality.clamp(1, 100))?;
-    rot_sys::fsutil::atomic_write(output, &data, 0o644)
-        .with_context(|| format!("writing {}", output.display()))?;
-    println!("{}", output.display());
-    Ok(())
+    rot_core::cli::emit(json, &done, |done| {
+        for c in done {
+            println!("{}", c.output);
+        }
+    })
 }
 
 fn thumbnail(args: Vec<String>) -> Result<()> {

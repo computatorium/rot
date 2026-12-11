@@ -328,6 +328,98 @@ label = "Crop"
 menu = "Edit"
 
 [[command]]
+name = "annotate"
+chord = "a"
+scope = "focused"
+label = "Annotate"
+menu = "Edit"
+
+[[command]]
+name = "tool_select"
+chord = "s"
+scope = "focused"
+label = "Select tool"
+
+[[command]]
+name = "tool_arrow"
+chord = "Shift+A"
+scope = "focused"
+label = "Arrow tool"
+
+[[command]]
+name = "tool_line"
+chord = "l"
+scope = "focused"
+label = "Line tool"
+
+[[command]]
+name = "tool_rect"
+chord = "r"
+scope = "focused"
+label = "Rectangle tool"
+
+[[command]]
+name = "tool_ellipse"
+chord = "e"
+scope = "focused"
+label = "Ellipse tool"
+
+[[command]]
+name = "tool_pen"
+chord = "p"
+scope = "focused"
+label = "Pen tool"
+
+[[command]]
+name = "tool_text"
+chord = "t"
+scope = "focused"
+label = "Text tool"
+
+[[command]]
+name = "tool_highlight"
+chord = "Shift+H"
+scope = "focused"
+label = "Highlight tool"
+
+[[command]]
+name = "tool_redact"
+chord = "b"
+scope = "focused"
+label = "Blur tool"
+
+[[command]]
+name = "nudge_left"
+chord = "Alt+Left"
+scope = "global"
+label = "Nudge the selected mark left"
+
+[[command]]
+name = "nudge_right"
+chord = "Alt+Right"
+scope = "global"
+label = "Nudge the selected mark right"
+
+[[command]]
+name = "nudge_up"
+chord = "Alt+Up"
+scope = "global"
+label = "Nudge the selected mark up"
+
+[[command]]
+name = "nudge_down"
+chord = "Alt+Down"
+scope = "global"
+label = "Nudge the selected mark down"
+
+[[command]]
+name = "straighten"
+chord = ""
+scope = "focused"
+label = "Straighten"
+menu = "Edit"
+
+[[command]]
 name = "resize"
 chord = "Shift+R"
 scope = "focused"

@@ -5,6 +5,9 @@ use anyhow::{Context, Result, bail};
 use rot_codec::{EncodeOptions, Format, Frame};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
+use rot_ui::marks::{self, Mark};
+
+const DETAIL_DIVISOR: usize = 1500;
 
 pub const ROTATE_RIGHT: u8 = 6;
 pub const ROTATE_LEFT: u8 = 8;
@@ -12,13 +15,15 @@ pub const ROTATE_HALF: u8 = 3;
 pub const FLIP_H: u8 = 2;
 pub const FLIP_V: u8 = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     Orient(u8),
     Crop { x: u32, y: u32, w: u32, h: u32 },
     Resize { w: u32, h: u32 },
     Adjust(Adjust),
     Effect(Effect),
+    Straighten(i32),
+    Annotate(Arc<[Mark]>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -26,6 +31,8 @@ pub struct Adjust {
     pub brightness: i8,
     pub contrast: i8,
     pub saturation: i8,
+    pub sharpen: u8,
+    pub denoise: u8,
 }
 
 impl Adjust {
@@ -44,7 +51,17 @@ impl Adjust {
         table
     }
 
-    fn apply(self, rgba: &mut [u8]) {
+    fn apply(self, f: &mut Frame) {
+        self.tone(&mut f.rgba);
+        if self.denoise > 0 {
+            blend_blur(f, f32::from(self.denoise) / 100.0, false);
+        }
+        if self.sharpen > 0 {
+            blend_blur(f, f32::from(self.sharpen) / 50.0, true);
+        }
+    }
+
+    fn tone(self, rgba: &mut [u8]) {
         let curve = self.curve();
         let sat = 1.0 + f32::from(self.saturation) / 100.0;
         for [r, g, b, _] in rgba.as_chunks_mut::<4>().0 {
@@ -57,6 +74,37 @@ impl Adjust {
             *b = lookup(mix(fb));
         }
     }
+}
+
+fn blend_blur(f: &mut Frame, amount: f32, unsharp: bool) {
+    let radius = (f.w.max(f.h) as usize / DETAIL_DIVISOR).max(1);
+    rot_codec::premultiply(&mut f.rgba);
+    let mut blurred = f.rgba.clone();
+    rot_codec::box_blur(&mut blurred, f.w as usize, f.h as usize, radius, 1);
+    for (px, bl) in f
+        .rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(blurred.as_chunks::<4>().0)
+    {
+        for (v, b) in px.iter_mut().zip(bl) {
+            let (own, blur) = (f32::from(*v), f32::from(*b));
+            let out = if unsharp {
+                own + (own - blur) * amount
+            } else {
+                own + (blur - own) * amount.min(1.0)
+            };
+            *v = (out + 0.5).clamp(0.0, 255.0) as u8;
+        }
+    }
+    for p in f.rgba.as_chunks_mut::<4>().0 {
+        let a = p[3];
+        for v in &mut p[..3] {
+            *v = (*v).min(a);
+        }
+    }
+    rot_codec::unpremultiply(&mut f.rgba);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +151,7 @@ impl Effect {
 }
 
 impl Op {
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             Op::Orient(ROTATE_RIGHT) => "Rotate right",
             Op::Orient(ROTATE_LEFT) => "Rotate left",
@@ -114,33 +162,34 @@ impl Op {
             Op::Resize { .. } => "Resize",
             Op::Adjust(_) => "Adjust colours",
             Op::Effect(t) => t.label(),
+            Op::Straighten(_) => "Straighten",
+            Op::Annotate(_) => "Annotate",
         }
     }
 }
 
-pub fn apply(f: &Frame, op: Op) -> Result<Frame> {
-    match op {
+pub fn apply(mut f: Frame, op: &Op) -> Result<Frame> {
+    match *op {
         Op::Orient(o) => {
-            let mut out = f.clone();
-            rot_codec::orient(&mut out, o);
-            Ok(out)
+            rot_codec::orient(&mut f, o);
+            Ok(f)
         }
         Op::Resize { w, h } => {
             if w == 0 || h == 0 || u64::from(w) * u64::from(h) > rot_codec::SOURCE_MAX_PIXELS {
                 bail!("{w}\u{d7}{h} is not a size Image can produce");
             }
-            Ok(rot_codec::scale(f, w, h))
+            Ok(rot_codec::scale(&f, w, h))
         }
         Op::Adjust(a) => {
-            let mut out = f.clone();
-            a.apply(&mut out.rgba);
-            Ok(out)
+            a.apply(&mut f);
+            Ok(f)
         }
         Op::Effect(t) => {
-            let mut out = f.clone();
-            t.apply(&mut out.rgba);
-            Ok(out)
+            t.apply(&mut f.rgba);
+            Ok(f)
         }
+        Op::Straighten(centi) => rot_codec::rotate_by(&f, centi as f32 / 100.0),
+        Op::Annotate(_) => bail!("marks stay editable until a pixel edit or a save"),
         Op::Crop { x, y, w, h } => {
             if w == 0 || h == 0 || x.saturating_add(w) > f.w || y.saturating_add(h) > f.h {
                 bail!("the selection is outside the image");
@@ -160,10 +209,55 @@ pub fn apply(f: &Frame, op: Op) -> Result<Frame> {
     }
 }
 
-pub fn replay(original: &Frame, ops: &[Op]) -> Result<Frame> {
-    let mut cur = original.clone();
+#[derive(Clone)]
+pub struct State {
+    pub frame: Arc<Frame>,
+    pub overlay: Arc<[Mark]>,
+}
+
+impl State {
+    pub fn new(frame: Arc<Frame>) -> State {
+        State {
+            frame,
+            overlay: Arc::from(Vec::new()),
+        }
+    }
+
+    pub fn flattened(&self) -> Arc<Frame> {
+        if self.overlay.is_empty() {
+            return self.frame.clone();
+        }
+        let mut out = (*self.frame).clone();
+        marks::flatten(&mut out, &self.overlay);
+        Arc::new(out)
+    }
+
+    pub fn step(&self, op: &Op) -> Result<State> {
+        match op {
+            Op::Annotate(set) => Ok(State {
+                frame: self.frame.clone(),
+                overlay: set.clone(),
+            }),
+            _ => {
+                let mut owned = (*self.frame).clone();
+                marks::flatten(&mut owned, &self.overlay);
+                Ok(State::new(Arc::new(apply(owned, op)?)))
+            }
+        }
+    }
+}
+
+pub fn overlay_after(ops: &[Op]) -> Arc<[Mark]> {
+    match ops.last() {
+        Some(Op::Annotate(m)) => m.clone(),
+        _ => Arc::from(Vec::new()),
+    }
+}
+
+pub fn replay(original: &Arc<Frame>, ops: &[Op]) -> Result<State> {
+    let mut cur = State::new(original.clone());
     for op in ops {
-        cur = apply(&cur, *op)?;
+        cur = cur.step(op)?;
     }
     Ok(cur)
 }
@@ -172,6 +266,7 @@ pub struct Session {
     pub path: PathBuf,
     pub original: Arc<Frame>,
     pub current: Arc<Frame>,
+    pub overlay: Arc<[Mark]>,
     pub history: rot_core::undo::Undo<Op>,
 }
 
@@ -182,7 +277,15 @@ impl Session {
             path,
             original: frame.clone(),
             current: frame,
+            overlay: Arc::from(Vec::new()),
             history: rot_core::undo::Undo::default(),
+        }
+    }
+
+    pub fn state(&self) -> State {
+        State {
+            frame: self.current.clone(),
+            overlay: self.overlay.clone(),
         }
     }
 

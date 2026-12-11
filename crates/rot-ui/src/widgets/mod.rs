@@ -1,3 +1,4 @@
+mod annotate;
 mod ansi;
 mod breadcrumbs;
 mod button;
@@ -44,6 +45,7 @@ mod color_picker;
 mod date_edit;
 mod date_grid;
 
+pub use annotate::Style as MarkStyle;
 pub use ansi::Ansi;
 pub use breadcrumbs::Breadcrumbs;
 pub use button::{Button, ButtonStyle};
@@ -60,7 +62,8 @@ pub use icon::Icon;
 pub(crate) use icon::paint_icon;
 pub use icon_grid::IconGrid;
 pub use image_view::{
-    ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Backdrop, ImageView, Wheel,
+    ACTIVATE_DOUBLE, ACTIVATE_MARKS, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, ACTIVATE_TEXT, Backdrop,
+    ImageView, Wheel,
 };
 pub use key_capture::{Capture, KeyCapture};
 pub use label::Label;

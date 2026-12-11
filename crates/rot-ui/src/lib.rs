@@ -17,6 +17,7 @@ pub mod geom;
 mod image;
 mod keys_window;
 pub mod layout;
+pub mod marks;
 mod paint;
 mod popup;
 pub mod prefs;
@@ -121,8 +122,8 @@ pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};
 
 pub use widgets::{
     Clock, ColorButton, ColorModel, ColorPart, ColorPicker, DateEdit, DateGrid, DayItem,
-    GridGeometry, MonthView, PickerGeometry, Segment, TimeEdit, TimeModel, WEEKS, alpha_pixels,
-    fraction_at, hue_pixels, plane_pixels,
+    FontPicker, GridGeometry, MonthView, PickerGeometry, Segment, TimeEdit, TimeModel, WEEKS,
+    alpha_pixels, fraction_at, hue_pixels, plane_pixels,
 };
 
 pub use dialog::{DialogLogic, Finish, LogicOut, PATHS_KEY};
@@ -130,8 +131,8 @@ pub use file_dialog::{
     Choice, FILE_CANCEL, FILE_OK, FILTER_KEY, FileDialog, Filter, choice_key, glob_match,
 };
 pub use widgets::{
-    ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Ansi, Backdrop, Canvas, CanvasDelegate,
-    FindBar, FindOpts, ImageView, Matcher, Wheel,
+    ACTIVATE_DOUBLE, ACTIVATE_MARKS, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, ACTIVATE_TEXT, Ansi,
+    Backdrop, Canvas, CanvasDelegate, FindBar, FindOpts, ImageView, MarkStyle, Matcher, Wheel,
 };
 
 mod file_dialog;

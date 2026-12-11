@@ -9,7 +9,10 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 use crate::zoom::{Fit, Pair, WHEEL_STEP, Zoom};
 
 use super::Empty;
+use super::annotate::{Annotation, Release, Style};
 use super::canvas::{Canvas, CanvasDelegate};
+use crate::marks::{Mark, Pt, Tool};
+use std::sync::Arc;
 
 pub fn mip_level(zoom: f32) -> usize {
     if zoom >= 1.0 || zoom <= 0.0 {
@@ -173,6 +176,8 @@ struct Crop {
 pub const ACTIVATE_DOUBLE: usize = 0;
 pub const ACTIVATE_NEXT: usize = 1;
 pub const ACTIVATE_PREVIOUS: usize = 2;
+pub const ACTIVATE_MARKS: usize = 3;
+pub const ACTIVATE_TEXT: usize = 4;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Wheel {
@@ -212,6 +217,7 @@ struct ImageDelegate {
     drag: Option<Drag>,
     pending: Option<(Point, Point)>,
     crop: Option<Crop>,
+    annot: Option<Annotation>,
     hover: Option<(f32, f32)>,
     empty: Option<Empty>,
     grab: f32,
@@ -275,6 +281,18 @@ impl ImageDelegate {
             c.rect = None;
         }
         self.init_crop();
+    }
+
+    fn mark_tol(&self) -> f32 {
+        let fw = self.annot.as_ref().map_or(1.0, |a| a.frame.0);
+        self.grab / self.zoom.level() * fw / self.size().0.max(1.0)
+    }
+
+    fn to_pt(&self, at: Point) -> Pt {
+        let (x, y) = self.to_image(at);
+        let (iw, ih) = self.size();
+        let (fw, fh) = self.annot.as_ref().map_or((iw, ih), |a| a.frame);
+        Pt::new(x * fw / iw.max(1.0), y * fh / ih.max(1.0))
     }
 
     fn image_bounds(&self) -> (i32, i32) {
@@ -444,6 +462,11 @@ impl CanvasDelegate for ImageDelegate {
         if let Some(rect) = self.crop.as_ref().and_then(|c| c.rect) {
             paint_crop(cx, dest, (iw, ih), rect);
         }
+        if let Some(mip) = self.mips.get(level).cloned()
+            && let Some(a) = &mut self.annot
+        {
+            a.paint(cx, dest, &mip);
+        }
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input, at: Option<Point>) -> bool {
@@ -504,6 +527,21 @@ impl CanvasDelegate for ImageDelegate {
                 },
                 Some(at),
             ) => {
+                if self.annot.as_ref().is_some_and(|a| a.editing) {
+                    let (p, tol) = (self.to_pt(at), self.mark_tol());
+                    if let Some(a) = &mut self.annot {
+                        if *count == 2 && a.double_click(p, tol) {
+                            cx.emit(Event::Activated(cx.id, ACTIVATE_TEXT));
+                            return true;
+                        }
+                        if a.press(p, tol) {
+                            cx.emit(Event::Changed(cx.id));
+                            return true;
+                        }
+                    }
+                    self.drag = Some(Drag::Pan(at));
+                    return true;
+                }
                 if *count == 2 {
                     cx.emit(Event::Activated(cx.id, ACTIVATE_DOUBLE));
                     self.drag = None;
@@ -528,6 +566,13 @@ impl CanvasDelegate for ImageDelegate {
             }
             (Input::PointerMove { .. }, Some(at)) => {
                 self.hover = self.crop.is_some().then(|| self.to_image(at));
+                if self.annot.as_ref().is_some_and(Annotation::is_busy) {
+                    let (p, tol) = (self.to_pt(at), self.mark_tol());
+                    if let Some(a) = &mut self.annot {
+                        a.drag(p, tol);
+                    }
+                    return true;
+                }
                 match self.drag {
                     Some(Drag::Pan(grab)) => {
                         self.pending = Some((at, grab));
@@ -539,6 +584,17 @@ impl CanvasDelegate for ImageDelegate {
                     }
                     None => false,
                 }
+            }
+            (Input::Release { button, .. }, _)
+                if *button == BUTTON_LEFT
+                    && self.annot.as_ref().is_some_and(Annotation::is_busy) =>
+            {
+                match self.annot.as_mut().map(Annotation::release) {
+                    Some(Release::Edited) => cx.emit(Event::Activated(cx.id, ACTIVATE_MARKS)),
+                    Some(Release::Text) => cx.emit(Event::Activated(cx.id, ACTIVATE_TEXT)),
+                    _ => {}
+                }
+                true
             }
             (Input::Release { button, .. }, _)
                 if (*button == BUTTON_LEFT || *button == BUTTON_MIDDLE) && self.drag.is_some() =>
@@ -714,6 +770,20 @@ fn downscale(src: &Image, size: (u32, u32), region: (i32, i32, i32, i32)) -> Opt
     Image::from_premultiplied(rw as u32, rh as u32, out)
 }
 
+pub(super) fn paint_grip(
+    p: &mut crate::paint::Painter<'_>,
+    x: i32,
+    y: i32,
+    hs: i32,
+    w: i32,
+    fill: rot_theme::Rgba,
+    edge: rot_theme::Rgba,
+) {
+    let r = PxRect::new(x - hs / 2, y - hs / 2, x - hs / 2 + hs, y - hs / 2 + hs);
+    p.fill(r, fill);
+    p.frame(r, w, edge);
+}
+
 fn paint_crop(cx: &mut PaintCx<'_, '_>, dest: PxRect, img: (f32, f32), r: IRect) {
     let c = &cx.theme.tokens.colors;
     let (kx, ky) = (dest.w() as f32 / img.0, dest.h() as f32 / img.1);
@@ -745,9 +815,7 @@ fn paint_crop(cx: &mut PaintCx<'_, '_>, dest: PxRect, img: (f32, f32), r: IRect)
         (mx, sel.y1),
         (sel.x1, sel.y1),
     ] {
-        let hr = PxRect::new(x - hs / 2, y - hs / 2, x - hs / 2 + hs, y - hs / 2 + hs);
-        p.fill(hr, c.focused);
-        p.frame(hr, w, c.background);
+        paint_grip(p, x, y, hs, w, c.focused, c.background);
     }
 }
 
@@ -777,6 +845,7 @@ impl ImageView {
                 drag: None,
                 pending: None,
                 crop: None,
+                annot: None,
                 hover: None,
                 empty: None,
                 grab: 0.0,
@@ -961,6 +1030,132 @@ impl ImageView {
 
     pub fn viewport(&self) -> Bounds {
         self.canvas.viewport()
+    }
+
+    pub fn set_annotating(&mut self, on: bool, style: Style, frame: (u32, u32)) -> bool {
+        self.canvas.update(|d| {
+            d.drag = None;
+            if on {
+                let a = d.annot.get_or_insert_with(|| Annotation::new(style, frame));
+                a.frame = (frame.0 as f32, frame.1 as f32);
+                a.editing = true;
+            } else if let Some(a) = &mut d.annot {
+                a.editing = false;
+                a.deselect();
+                a.tool = Tool::Select;
+                if a.marks().is_empty() {
+                    d.annot = None;
+                }
+            }
+            true
+        })
+    }
+
+    pub fn annotating(&self) -> bool {
+        self.canvas
+            .delegate()
+            .annot
+            .as_ref()
+            .is_some_and(|a| a.editing)
+    }
+
+    pub fn tool(&self) -> Tool {
+        self.canvas
+            .delegate()
+            .annot
+            .as_ref()
+            .map_or(Tool::Select, |a| a.tool)
+    }
+
+    pub fn set_tool(&mut self, tool: Tool) -> bool {
+        self.canvas.update(|d| {
+            if let Some(a) = &mut d.annot {
+                a.tool = tool;
+                if tool != Tool::Select {
+                    a.deselect();
+                }
+            }
+            true
+        })
+    }
+
+    pub fn style(&self) -> Option<Style> {
+        self.canvas
+            .delegate()
+            .annot
+            .as_ref()
+            .map(|a| a.style.clone())
+    }
+
+    pub fn selected_mark(&self) -> Option<Mark> {
+        self.canvas
+            .delegate()
+            .annot
+            .as_ref()
+            .and_then(|a| a.selected().cloned())
+    }
+
+    pub fn restyle(&mut self, style: Style) -> Option<Arc<[Mark]>> {
+        self.canvas
+            .update(|d| d.annot.as_mut().and_then(|a| a.restyle(style)))
+    }
+
+    pub fn marks(&self) -> Arc<[Mark]> {
+        self.canvas
+            .delegate()
+            .annot
+            .as_ref()
+            .map_or_else(|| Arc::from(Vec::new()), Annotation::marks)
+    }
+
+    pub fn set_marks(&mut self, marks: Arc<[Mark]>, style: Style, frame: (u32, u32)) -> bool {
+        self.canvas.update(|d| {
+            if marks.is_empty() && d.annot.as_ref().is_some_and(|a| !a.editing) {
+                d.annot = None;
+                return true;
+            }
+            d.annot
+                .get_or_insert_with(|| Annotation::new(style, frame))
+                .set_marks(marks, frame);
+            true
+        })
+    }
+
+    pub fn deselect(&mut self) -> bool {
+        self.canvas
+            .update(|d| d.annot.as_mut().is_some_and(Annotation::deselect))
+    }
+
+    pub fn delete_selected(&mut self) -> Option<Arc<[Mark]>> {
+        self.canvas
+            .update(|d| d.annot.as_mut().and_then(Annotation::delete_selected))
+    }
+
+    pub fn nudge(&mut self, dx: f32, dy: f32) -> Option<Arc<[Mark]>> {
+        self.canvas
+            .update(|d| d.annot.as_mut().and_then(|a| a.nudge(dx, dy)))
+    }
+
+    pub fn text_target(&self) -> Option<(String, String)> {
+        self.canvas
+            .delegate()
+            .annot
+            .as_ref()
+            .and_then(Annotation::text_target)
+    }
+
+    pub fn set_text(&mut self, text: &str) -> Option<Arc<[Mark]>> {
+        self.canvas
+            .update(|d| d.annot.as_mut().and_then(|a| a.set_text(text)))
+    }
+
+    pub fn cancel_text(&mut self) -> bool {
+        self.canvas.update(|d| {
+            if let Some(a) = &mut d.annot {
+                a.cancel_text();
+            }
+            true
+        })
     }
 }
 

@@ -5,6 +5,7 @@ mod config;
 mod edit;
 mod folder;
 mod load;
+mod markup;
 mod strip;
 
 use std::ffi::OsString;

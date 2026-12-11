@@ -7,6 +7,6 @@ Exec=rot-image %F
 Icon=image-x-generic
 Terminal=false
 Categories=Graphics;Viewer;2DGraphics;RasterGraphics;
-MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/svg+xml;image/heif;image/heic;image/avif;image/jxl;image/vnd.microsoft.icon;image/x-icon;image/x-tga;image/x-portable-anymap;image/x-portable-graymap;image/x-portable-bitmap;image/x-portable-pixmap;image/qoi;image/x-qoi;image/x-exr;image/vnd.radiance;image/x-dcraw;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-canon-crw;image/x-nikon-nef;image/x-sony-arw;image/x-fuji-raf;image/x-olympus-orf;image/x-panasonic-rw2;image/x-pentax-pef;
+MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/svg+xml;image/heif;image/heic;image/avif;image/jxl;image/vnd.microsoft.icon;image/x-icon;image/x-tga;image/x-portable-anymap;image/x-portable-graymap;image/x-portable-bitmap;image/x-portable-pixmap;image/qoi;image/x-qoi;image/x-exr;image/vnd.radiance;image/x-dcraw;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-canon-crw;image/x-nikon-nef;image/x-sony-arw;image/x-fuji-raf;image/x-olympus-orf;image/x-panasonic-rw2;image/x-pentax-pef;image/apng;image/svg+xml-compressed;image/x-ms-bmp;image/x-nikon-nrw;image/x-sony-srf;image/x-sony-sr2;image/x-samsung-srw;image/x-sigma-x3f;image/x-hasselblad-3fr;image/x-epson-erf;image/x-kodak-kdc;image/x-kodak-dcr;image/x-mamiya-mef;image/x-phaseone-iiq;image/x-panasonic-raw;image/x-leica-rwl;image/x-gopro-gpr;
 Keywords=image;picture;photo;viewer;gallery;slideshow;
 StartupNotify=false
