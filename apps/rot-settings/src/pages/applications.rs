@@ -15,7 +15,11 @@ pub fn page(apps: &[&Page]) -> Page {
                     button: "Open".into(),
                 },
             )
-            .describe(format!("{count} settings"))
+            .describe(if count == 1 {
+                "1 setting".to_string()
+            } else {
+                format!("{count} settings")
+            })
             .keywords(p.keywords.iter().copied())
         })
         .collect();

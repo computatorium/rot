@@ -5,9 +5,10 @@ use anyhow::Result;
 use rot_sys::secret::Secret;
 use rot_ui::prefs::controls::{ListCtl, ListEdit, Mark, NumberCtl, SubsetCtl, applies_note};
 use rot_ui::{
-    Align, App, Button, ButtonStyle, Checkbox, ComboBox, Container, DialogId, DialogResult, Event,
+    Align, App, Button, ButtonStyle, Checkbox, ComboBox, Container, DialogId, DialogResult,
+    DialogWidth, Event,
     FormFill, Icon, Id, JobFailed, KeyCapture, Label, Layout, List, ListRow, LookOverride,
-    MESSAGE_CONFIRM, MenuItem, MenuSpec, Message, MessageDialog, RadioGroup, SearchField,
+    MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, RadioGroup, SearchField,
     Separator, SidebarStack, Space, StatusBar, Switch, TextInput, Tone, Ui, Waker, WidgetId, Wire,
     detail_grid, detail_row, form_row,
 };
@@ -39,6 +40,8 @@ use rot_core::service::UnitState;
 use rot_desktop::datetime as clock;
 use rot_ui::fields::Field;
 use rot_ui::standard::{Component, problem_line};
+
+const ABOUT: rot_ui::About = rot_ui::about!("Settings", "preferences-system");
 
 const FLASH: Duration = Duration::from_millis(1600);
 const LIST_INLINE_MAX: usize = 8;
@@ -417,6 +420,7 @@ pub struct Settings {
 
     login_busy: bool,
     config: Config,
+    menu: Id<MenuBar>,
     component: Component,
     preferences: Option<Option<String>>,
 }
@@ -455,7 +459,7 @@ impl Settings {
 
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
-        ui.add(
+        let menu = ui.add(
             root,
             rot_ui::standard_menu_bar(MenuSpec {
                 view: vec![
@@ -510,6 +514,7 @@ impl Settings {
         let status = ui.add(root, StatusBar::new(), Layout::default());
 
         let mut s = Settings {
+            menu,
             component,
             preferences,
             env,
@@ -1865,7 +1870,10 @@ impl Settings {
             dialog = dialog.change(format!("and {} more", n - RESET_LISTED));
         }
         let keys = modified.into_iter().map(|(t, k, _)| (t, k)).collect();
-        ui.open_dialog_tagged(dialog.spec(), Ask::ResetPage(keys));
+        ui.open_dialog_tagged(
+            dialog.spec().width(DialogWidth::Wide),
+            Ask::ResetPage(keys),
+        );
     }
 
     fn written(
@@ -2809,12 +2817,7 @@ impl Settings {
             "prev-category" => self.step_category(ui, -1),
             "next-category" => self.step_category(ui, 1),
             "preferences" => self.preferences(ui, None),
-            "about" => {
-                ui.open_dialog(rot_ui::about_dialog(&rot_ui::about!(
-                    "Settings",
-                    "preferences-system"
-                )));
-            }
+            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
             _ => {}
         }
     }
