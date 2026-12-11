@@ -21,7 +21,6 @@ pub struct Peer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
-    pub pid: u32,
     pub exe: PathBuf,
     pub parent_exe: PathBuf,
 }
@@ -116,6 +115,16 @@ fn still(fd: &OwnedFd, pid: u32) -> bool {
     })
 }
 
+pub fn peer_exe(s: &UnixStream) -> io::Result<PathBuf> {
+    let pid = peer(s)?.pid;
+    let own = pidfd_of_peer(s)?;
+    let exe = exe_of(pid)?;
+    if !still(&own, pid) {
+        return Err(invalid("the peer process changed while it was checked"));
+    }
+    Ok(exe)
+}
+
 pub fn process(s: &UnixStream) -> io::Result<Process> {
     let pid = peer(s)?.pid;
     let own = pidfd_of_peer(s)?;
@@ -126,11 +135,7 @@ pub fn process(s: &UnixStream) -> io::Result<Process> {
     if !still(&own, pid) || !still(&parent_fd, parent) || parent_of(pid)? != parent {
         return Err(invalid("the peer process changed while it was checked"));
     }
-    Ok(Process {
-        pid,
-        exe,
-        parent_exe,
-    })
+    Ok(Process { exe, parent_exe })
 }
 
 pub fn read_frame(

@@ -212,7 +212,7 @@ impl Shared {
 
     fn serve(&self, mut stream: UnixStream, _peer: Peer) {
         let mut client = Client {
-            exe: ipc::process(&stream).ok().map(|p| p.exe),
+            exe: ipc::peer_exe(&stream).ok(),
             bindings: Vec::new(),
         };
         let _ = stream.set_read_timeout(Some(IDLE));
