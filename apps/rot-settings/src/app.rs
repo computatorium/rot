@@ -209,6 +209,7 @@ fn act(op: &Op) -> Result<(), String> {
             .and_then(|c| rot_desktop::privacy::clean(&c.privacy))
             .map(|_| ())
             .map_err(|e| format!("{e:#}")),
+        Op::ChargeLimit { percent } => rot_core::charge::request(*percent),
         Op::FingerprintEnroll | Op::FingerprintRemove | Op::FingerprintLock { .. } => {
             fingerprint::act(op)
         }

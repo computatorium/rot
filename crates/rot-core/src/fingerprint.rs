@@ -2,33 +2,43 @@ use std::path::Path;
 
 use rot_sys::fsutil;
 
-pub const STACK: &str = "/etc/pam.d/rot-fingerprint";
 pub const LOCK: &str = "/etc/pam.d/swaylock";
 
-const STACK_ON: &str = "#%PAM-1.0\nauth sufficient pam_fprintd.so max-tries=1 timeout=10\n";
-const LOCK_ON: &str = "#%PAM-1.0\nauth include rot-fingerprint\nauth include login\n";
-const LOCK_OFF: &str = "#%PAM-1.0\nauth include login\n";
+const INCLUDE: &str = "auth       include    rot-fingerprint";
+const DEFAULT: &str = "#%PAM-1.0\nauth include login\n";
+
+fn is_ours(line: &str) -> bool {
+    let mut w = line.split_whitespace();
+    (w.next(), w.next(), w.next(), w.next())
+        == (Some("auth"), Some("include"), Some("rot-fingerprint"), None)
+}
+
+fn read() -> Result<String, String> {
+    fsutil::read_opt(Path::new(LOCK))
+        .map(|t| t.unwrap_or_else(|| DEFAULT.to_string()))
+        .map_err(|e| format!("{LOCK}: {e:#}"))
+}
 
 pub fn lock_enabled() -> bool {
-    fsutil::read_opt(Path::new(STACK))
-        .ok()
-        .flatten()
-        .is_some_and(|t| t.contains("pam_fprintd"))
+    read().is_ok_and(|t| t.lines().any(is_ours))
+}
+
+pub fn render(current: &str, on: bool) -> String {
+    let mut lines: Vec<&str> = current.lines().filter(|l| !is_ours(l)).collect();
+    if on {
+        let at = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("auth"))
+            .unwrap_or(lines.len());
+        lines.insert(at, INCLUDE);
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
 }
 
 pub fn set_lock(on: bool) -> Result<(), String> {
-    let write = |path: &str, text: &str| {
-        fsutil::atomic_write(Path::new(path), text.as_bytes(), 0o644)
-            .map_err(|e| format!("{path}: {e:#}"))
-    };
-    if on {
-        write(STACK, STACK_ON)?;
-        write(LOCK, LOCK_ON)
-    } else {
-        write(LOCK, LOCK_OFF)?;
-        match std::fs::remove_file(STACK) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{STACK}: {e}")),
-            _ => Ok(()),
-        }
-    }
+    let text = render(&read()?, on);
+    fsutil::atomic_write(Path::new(LOCK), text.as_bytes(), 0o644)
+        .map_err(|e| format!("{LOCK}: {e:#}"))
 }

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rot_desktop::outputs::{HeadCfg, Mode, Transform, identity_key};
+use rot_desktop::outputs::{HeadCfg, Mode, Transform, identity_key, resolve_keys};
 use rot_ui::{Waker, Wire, WlState};
 use sctk::dispatch2::Dispatch2;
 use sctk::reexports::client::protocol::wl_output::Transform as WlTransform;
@@ -71,6 +71,20 @@ pub fn cfg_of(h: &Head) -> HeadCfg {
         y: h.y,
         transform: h.transform,
     }
+}
+
+pub fn cfgs_of(heads: &[Head]) -> Vec<HeadCfg> {
+    let raw: Vec<(&str, String)> = heads
+        .iter()
+        .map(|h| (h.name.as_str(), identity_key(&h.make, &h.model, &h.serial)))
+        .collect();
+    let pairs: Vec<(&str, &str)> = raw.iter().map(|(n, k)| (*n, k.as_str())).collect();
+    let keys = resolve_keys(&pairs);
+    heads
+        .iter()
+        .zip(keys)
+        .map(|(h, key)| HeadCfg { key, ..cfg_of(h) })
+        .collect()
 }
 
 pub enum Cmd {

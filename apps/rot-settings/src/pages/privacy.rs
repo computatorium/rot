@@ -85,7 +85,7 @@ fn fingerprint() -> Vec<Item> {
         .keywords(["biometric", "fprintd", "touch id", "reader"]),
         Item::new(
             "privacy.fingerprint.use",
-            "Sign in and unlock with a fingerprint",
+            "Unlock the lock screen with a fingerprint",
             Kind::Do {
                 button: if on { "Turn off" } else { "Turn on" }.into(),
                 op: Op::FingerprintLock { on: !on },
@@ -94,11 +94,11 @@ fn fingerprint() -> Vec<Item> {
             },
         )
         .describe(if on {
-            "The sign-in screen and the lock screen accept an enrolled finger, then fall back to the password. Asks for your password (polkit)."
+            "The lock screen takes your password first. Press Enter on an empty password, then touch the reader. The sign-in screen never uses it. Asks for your password (polkit)."
         } else {
-            "Let the sign-in screen and the lock screen accept an enrolled finger, then fall back to the password. Asks for your password (polkit)."
+            "Let the lock screen accept an enrolled finger: press Enter on an empty password, then touch the reader. Passwords still work first, and the sign-in screen never uses the fingerprint. Asks for your password (polkit)."
         })
-        .keywords(["biometric", "fprintd", "login", "lock"]),
+        .keywords(["biometric", "fprintd", "lock"]),
     ]
 }
 

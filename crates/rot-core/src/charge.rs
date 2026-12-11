@@ -61,8 +61,5 @@ pub fn restore() -> Result<(), String> {
 
 pub fn request(limit: u8) -> Result<(), String> {
     let limit = check(limit)?;
-    if current().is_none_or(|c| c == limit) {
-        return Ok(());
-    }
     crate::helper::run(&["charge-limit", &limit.to_string()], None).map(|_| ())
 }

@@ -142,10 +142,17 @@ impl Core {
     }
 
     pub fn output_key(&self, name: &str) -> String {
-        self.output_keys
-            .get(name)
-            .filter(|k| !k.is_empty())
-            .map_or_else(|| name.to_string(), Clone::clone)
+        let mut all: Vec<(&str, &str)> = self
+            .output_keys
+            .iter()
+            .map(|(c, k)| (c.as_str(), k.as_str()))
+            .collect();
+        all.sort_unstable();
+        let keys = rot_desktop::outputs::resolve_keys(&all);
+        all.iter()
+            .zip(keys)
+            .find(|((c, _), _)| *c == name)
+            .map_or_else(|| name.to_string(), |(_, k)| k)
     }
 
     fn configured_settings(&self, name: &str) -> OutputSettings {

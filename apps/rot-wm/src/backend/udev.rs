@@ -660,6 +660,8 @@ fn scan_connectors(rot: &mut Rot, node: DrmNode) {
         if connected {
             let key = identity(dev.drm.device(), conn).key();
             rot.c.output_keys.insert(name.clone(), key);
+        } else {
+            rot.c.output_keys.remove(&name);
         }
         let enabled = rot.c.output_settings(&name).enabled;
         let Backend::Udev(u) = &mut rot.backend else {

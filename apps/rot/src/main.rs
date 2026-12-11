@@ -5,6 +5,7 @@ mod display;
 mod doctor;
 mod encryption;
 mod firewall;
+mod hardware;
 mod live;
 mod pkg;
 mod privacy;
@@ -446,6 +447,24 @@ enum Cmd {
     },
 
     #[command(
+        about = "Limit how far the battery charges",
+        long_about = "Show or set the battery charge limit of this computer."
+    )]
+    Battery {
+        #[command(subcommand)]
+        cmd: hardware::BatteryCmd,
+    },
+
+    #[command(
+        about = "Fingerprint unlock",
+        long_about = "Turn fingerprint unlock of the lock screen on or off."
+    )]
+    Fingerprint {
+        #[command(subcommand)]
+        cmd: hardware::FingerprintCmd,
+    },
+
+    #[command(
         about = "Show and change display layout",
         long_about = "Show the outputs the window manager is driving and change their mode, scale, position and rotation. Settings are written to ~/.config/rot/wm.toml and applied to the running session at once. Needs a running rot-wm.",
         after_help = "Examples:\n  rot display list\n  rot display set DP-1 --mode 2560x1440@144 --scale 1.25\n  rot display set HDMI-A-1 --position 2560,0 --transform 90\n  rot display save"
@@ -523,6 +542,7 @@ fn reports(cmd: &Cmd) -> bool {
         Cmd::Secureboot { cmd } => cmd.reports(),
         Cmd::Firewall { cmd } => cmd.reports(),
         Cmd::Display { cmd } => cmd.reports(),
+        Cmd::Battery { .. } | Cmd::Fingerprint { .. } => false,
         Cmd::Add { .. }
         | Cmd::Remove { .. }
         | Cmd::Info { .. }
@@ -602,6 +622,8 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Encryption { cmd } => encryption::run(yes, cmd),
         Cmd::Firewall { cmd } => firewall::run(json, cmd),
         Cmd::Display { cmd } => display::run(json, cmd),
+        Cmd::Battery { cmd } => hardware::battery(cmd),
+        Cmd::Fingerprint { cmd } => hardware::fingerprint(cmd),
         Cmd::Theme { cmd } => theme::run(json, cmd),
         Cmd::Uninstall { dry_run } => pkg::uninstall(yes, dry_run),
         Cmd::Manpage { dir } => {

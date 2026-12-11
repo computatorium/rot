@@ -60,6 +60,7 @@ _rot_ui_app() {
 
 package_rot-cli() {
   pkgdesc='Rot system management command'
+  install=rot-cli.install
   depends=(gcc-libs glibc pacman pacman-contrib fakeroot sudo curl systemd rot-data)
   optdepends=('polkit: rot-helper, the administrator actions of Rot Settings and Software (pkexec)'
               'cups: printer verbs of rot-helper (lpadmin, lpinfo)'
@@ -71,6 +72,7 @@ package_rot-cli() {
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot -t "$pkgdir/usr/bin"
   install -Dm755 target/release/rot-helper -t "$pkgdir/usr/lib/rot"
+  install -Dm644 arch/pam/rot-fingerprint -t "$pkgdir/usr/lib/pam.d"
   install -Dm644 arch/polkit/org.rot.helper.policy -t "$pkgdir/usr/share/polkit-1/actions"
   install -Dm644 man/*.1 -t "$pkgdir/usr/share/man/man1"
   install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
@@ -208,7 +210,7 @@ package_rot-greeter() {
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-greeter Greeter
   install -Dm644 arch/system/rot-greeter/usr/lib/tmpfiles.d/rot-greeter.conf -t "$pkgdir/usr/lib/tmpfiles.d"
-  install -Dm644 arch/system/rot-greeter/usr/lib/pam.d/rot-greeter arch/system/rot-greeter/usr/lib/pam.d/rot-fingerprint -t "$pkgdir/usr/lib/pam.d"
+  install -Dm644 arch/system/rot-greeter/usr/lib/pam.d/rot-greeter -t "$pkgdir/usr/lib/pam.d"
   install -Dm644 arch/system/rot-greeter/usr/lib/systemd/system/greetd.service.d/50-rot.conf -t "$pkgdir/usr/lib/systemd/system/greetd.service.d"
 }
 

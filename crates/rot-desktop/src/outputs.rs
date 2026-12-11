@@ -101,6 +101,20 @@ pub fn identity_key(make: &str, model: &str, serial: &str) -> String {
         .join(" ")
 }
 
+pub fn resolve_keys(heads: &[(&str, &str)]) -> Vec<String> {
+    heads
+        .iter()
+        .map(|(connector, raw)| {
+            let twins = heads.iter().filter(|(_, r)| r == raw).count();
+            match (raw.is_empty(), twins > 1) {
+                (true, _) => (*connector).to_string(),
+                (false, true) => format!("{raw} {connector}"),
+                (false, false) => (*raw).to_string(),
+            }
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeadCfg {
     pub name: String,

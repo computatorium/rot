@@ -903,11 +903,6 @@ impl Shell {
         }
     }
 
-    fn request_charge_limit(&self) {
-        let limit = self.model.cfg.battery.charge_limit;
-        crate::wmlink::background("charge limit", move || rot_core::charge::request(limit));
-    }
-
     fn bluetooth_toggle(&self) {
         if let (Some(bt), Some(c)) = (&self.model.bluetooth, &self.system) {
             sys::set_bluetooth_power(c, bt.adapter.clone(), !bt.powered);
@@ -1249,7 +1244,6 @@ impl MultiApp for Shell {
         self.volume = bus.volume();
         self.bus = Some(bus);
         self.brightness = Some(brightness);
-        self.request_charge_limit();
         wmlink::start(waker.clone());
         let (tags, title) = (
             self.model.uses(Module::Tags),
@@ -1324,12 +1318,7 @@ impl MultiApp for Shell {
         if cfg.bar.autohide != self.model.cfg.bar.autohide {
             self.bar_shown = !cfg.bar.autohide;
         }
-        let limit = cfg.battery.charge_limit;
-        let limit_changed = limit != self.model.cfg.battery.charge_limit;
         self.model.apply(cfg);
-        if limit_changed {
-            self.request_charge_limit();
-        }
         let uses = self.bus_uses();
         if let Some(bus) = &mut self.bus {
             bus.set_uses(uses);

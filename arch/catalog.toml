@@ -563,7 +563,7 @@ packages = ["fcitx5-chinese-addons"]
 id = "fingerprint"
 name = "Fingerprint login"
 category = "hardware"
-description = "fprintd for fingerprint readers. Enroll a finger and turn it on in Settings under Privacy & security."
+description = "fprintd for fingerprint readers. Enroll a finger and turn it on for the lock screen in Settings under Privacy & security."
 packages = ["fprintd"]
 
 [[group]]

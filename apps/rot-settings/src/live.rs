@@ -200,6 +200,9 @@ pub enum Op {
     ClearRecent,
     CleanNow,
 
+    ChargeLimit {
+        percent: u8,
+    },
     FingerprintEnroll,
     FingerprintRemove,
     FingerprintLock {

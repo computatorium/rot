@@ -287,7 +287,7 @@ pub async fn act(conn: &Connection, op: &Op) -> Result<(), String> {
             .map_err(|e| format!("Bluetooth: {e}"))
     };
     match op {
-        Op::BtPower { adapter, on } => set(adapter, I_ADAPTER, "Powered", *on).await,
+        Op::BtPower { adapter, on } => rot_desktop::bluez::set_power(conn, adapter, *on).await,
         Op::BtDiscoverable { adapter, on } => set(adapter, I_ADAPTER, "Discoverable", *on).await,
         Op::BtScan { adapter, on } => {
             let m = if *on {
