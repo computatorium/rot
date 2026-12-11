@@ -396,13 +396,25 @@ impl Secrets {
     }
 
     pub(crate) fn copy_plain(&mut self, ui: &mut Ui, text: String, what: &str) {
-        ui.set_clipboard(ClipData::text(text));
-        self.say(ui, format!("Copied {what}."));
+        let text = zeroize::Zeroizing::new(text);
+        match clip::text(&text, false) {
+            Ok(data) => {
+                ui.set_clipboard(data);
+                self.say(ui, format!("Copied {what}."));
+            }
+            Err(e) => self.problem(ui, format!("Cannot copy {what}: {e}")),
+        }
     }
 
     pub(crate) fn copy_secret_text(&mut self, ui: &mut Ui, text: &str, what: &str) {
         self.clear_clip(ui);
-        let data = clip::secret(text);
+        let data = match clip::text(text, true) {
+            Ok(data) => data,
+            Err(e) => {
+                self.problem(ui, format!("Cannot copy {what}: {e}"));
+                return;
+            }
+        };
         ui.set_clipboard(data.clone());
         self.clip = Some(data);
         self.clip_token += 1;

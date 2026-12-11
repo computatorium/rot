@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use rot_sys::secret::Secret;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::cipher::Cipher;
 use crate::error::Result;
@@ -51,6 +51,14 @@ impl Value {
 
     pub fn is_protected(&self) -> bool {
         matches!(self, Value::Protected(_))
+    }
+}
+
+impl Drop for Value {
+    fn drop(&mut self) {
+        if let Value::Plain(s) = self {
+            s.zeroize();
+        }
     }
 }
 
@@ -114,7 +122,7 @@ pub struct CustomItem {
 pub type CustomData = Vec<(String, CustomItem)>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unknown(pub Vec<u8>);
+pub struct Unknown(pub Zeroizing<Vec<u8>>);
 
 #[derive(Clone, Debug)]
 pub struct Entry {

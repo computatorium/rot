@@ -3,9 +3,11 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{ct_eq, sha256, sha256_secret};
 use crate::error::{Error, Result, random};
+use crate::limits::{KEY_FILE_MAX_BYTES, admit};
 use crate::xml::dom::{self, Node};
 
 pub fn derive(bytes: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+    admit(bytes, KEY_FILE_MAX_BYTES, "the key file")?;
     if let Some(key) = from_xml(bytes)? {
         return Ok(key);
     }
@@ -54,7 +56,9 @@ fn v1(data: &Node) -> Option<Zeroizing<[u8; 32]>> {
 }
 
 fn v2(data: &Node) -> Result<Zeroizing<[u8; 32]>> {
-    let hex: String = data.text().split_whitespace().collect();
+    let text = data.text();
+    let mut hex = Zeroizing::new(String::with_capacity(text.len()));
+    hex.extend(text.split_whitespace());
     let decoded = Zeroizing::new(
         HEXLOWER_PERMISSIVE
             .decode(hex.as_bytes())

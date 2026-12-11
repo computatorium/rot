@@ -8,6 +8,8 @@ pub enum Error {
     WrongKey,
     #[error("corrupt database: {0}")]
     Corrupt(&'static str),
+    #[error("{0} is larger than the limit Rot accepts")]
+    TooLarge(&'static str),
     #[error("unsupported: {0}")]
     Unsupported(String),
     #[error("the vault file changed on disk")]

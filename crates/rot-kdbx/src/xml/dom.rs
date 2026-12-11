@@ -1,12 +1,16 @@
+use std::borrow::Cow;
+
 use data_encoding::BASE64;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
+use rot_sys::secret::Grow;
 use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 use crate::inner::InnerStream;
+use crate::limits::{PAYLOAD_MAX_BYTES, XML_MAX_DEPTH, XML_MAX_NODES, admit};
 
-const MAX_DEPTH: usize = 128;
+const WHAT: &str = "the vault XML";
 
 pub(crate) enum Kid {
     Text(Zeroizing<String>),
@@ -51,12 +55,17 @@ impl Node {
         self.attrs.push((name.to_string(), value.to_string()));
     }
 
-    pub(crate) fn text(&self) -> String {
-        let mut out = String::new();
-        for k in &self.kids {
-            if let Kid::Text(t) = k {
-                out.push_str(t);
-            }
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        self.kids.iter().filter_map(|k| match k {
+            Kid::Text(t) => Some(t.as_str()),
+            Kid::Node(_) => None,
+        })
+    }
+
+    pub(crate) fn text(&self) -> Zeroizing<String> {
+        let mut out = Zeroizing::new(String::with_capacity(self.texts().map(str::len).sum()));
+        for t in self.texts() {
+            out.push_str(t);
         }
         out
     }
@@ -72,7 +81,7 @@ impl Node {
         self.elements().find(|n| n.name == name)
     }
 
-    pub(crate) fn child_text(&self, name: &str) -> Option<String> {
+    pub(crate) fn child_text(&self, name: &str) -> Option<Zeroizing<String>> {
         self.first(name).map(Node::text)
     }
 
@@ -125,15 +134,28 @@ fn start_node(e: &BytesStart<'_>) -> Result<Node> {
 
 fn append_text(node: &mut Node, text: &str) {
     if let Some(Kid::Text(t)) = node.kids.last_mut() {
-        if t.capacity() - t.len() < text.len() {
-            let mut grown = Zeroizing::new(String::with_capacity((t.len() + text.len()) * 2));
-            grown.push_str(t);
-            std::mem::swap(t, &mut grown);
-        }
+        t.reserve_wiped(text.len());
         t.push_str(text);
     } else {
         node.kids.push(Kid::Text(Zeroizing::new(text.to_string())));
     }
+}
+
+fn append_wiped(node: Option<&mut Node>, text: Cow<'_, str>) {
+    if let Some(node) = node {
+        append_text(node, &text);
+    }
+    if let Cow::Owned(owned) = text {
+        drop(Zeroizing::new(owned));
+    }
+}
+
+fn opened(nodes: &mut usize) -> Result<()> {
+    *nodes += 1;
+    if *nodes > XML_MAX_NODES {
+        return Err(Error::TooLarge(WHAT));
+    }
+    Ok(())
 }
 
 fn entity(name: &str) -> Option<char> {
@@ -148,16 +170,19 @@ fn entity(name: &str) -> Option<char> {
 }
 
 pub(crate) fn parse(bytes: &[u8]) -> Result<Node> {
+    admit(bytes, PAYLOAD_MAX_BYTES, WHAT)?;
     let xml = |e: quick_xml::Error| Error::Xml(e.to_string());
     let mut reader = Reader::from_reader(bytes);
     let mut stack: Vec<Node> = vec![Node::new("")];
+    let mut nodes = 0usize;
     loop {
         let event = reader.read_event().map_err(xml)?;
         match event {
             Event::Start(e) => {
-                if stack.len() > MAX_DEPTH {
+                if stack.len() > XML_MAX_DEPTH {
                     return Err(Error::Corrupt("xml nesting too deep"));
                 }
+                opened(&mut nodes)?;
                 stack.push(start_node(&e)?);
             }
             Event::End(_) => {
@@ -168,6 +193,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Node> {
                     .push(done);
             }
             Event::Empty(e) => {
+                opened(&mut nodes)?;
                 let n = start_node(&e)?;
                 stack
                     .last_mut()
@@ -176,17 +202,12 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Node> {
             }
             Event::Text(t) => {
                 let s = t.xml10_content().map_err(|e| Error::Xml(e.to_string()))?;
-                if stack.len() > 1
-                    && let Some(top) = stack.last_mut()
-                {
-                    append_text(top, &s);
-                }
+                let inside = stack.len() > 1;
+                append_wiped(stack.last_mut().filter(|_| inside), s);
             }
             Event::CData(t) => {
                 let s = t.decode().map_err(|e| Error::Xml(e.to_string()))?;
-                if let Some(top) = stack.last_mut() {
-                    append_text(top, &s);
-                }
+                append_wiped(stack.last_mut(), s);
             }
             Event::GeneralRef(r) => {
                 let c = match r.resolve_char_ref().map_err(xml)? {
@@ -214,47 +235,60 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Node> {
     }
 }
 
-fn escape(out: &mut Vec<u8>, text: &str, attr: bool) {
+type Out = Zeroizing<Vec<u8>>;
+
+fn put(out: &mut Out, bytes: &[u8]) {
+    out.reserve_wiped(bytes.len());
+    out.extend_from_slice(bytes);
+}
+
+fn escape(out: &mut Out, text: &str, attr: bool) {
     for c in text.chars() {
         match c {
-            '&' => out.extend_from_slice(b"&amp;"),
-            '<' => out.extend_from_slice(b"&lt;"),
-            '>' => out.extend_from_slice(b"&gt;"),
-            '"' if attr => out.extend_from_slice(b"&quot;"),
-            '\t' if attr => out.extend_from_slice(b"&#9;"),
-            '\n' if attr => out.extend_from_slice(b"&#10;"),
-            '\r' => out.extend_from_slice(b"&#13;"),
-            '\t' | '\n' => out.push(c as u8),
-            c if (c as u32) < 0x20 || c == '\u{fffe}' || c == '\u{ffff}' => {}
-            c => {
-                let mut buf = [0u8; 4];
-                out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
-            }
+            '&' => put(out, b"&amp;"),
+            '<' => put(out, b"&lt;"),
+            '>' => put(out, b"&gt;"),
+            '"' if attr => put(out, b"&quot;"),
+            '\t' if attr => put(out, b"&#9;"),
+            '\n' if attr => put(out, b"&#10;"),
+            '\r' => put(out, b"&#13;"),
+            c if (c as u32) < 0x20 && c != '\t' && c != '\n' => {}
+            '\u{fffe}' | '\u{ffff}' => {}
+            c => put(out, c.encode_utf8(&mut [0u8; 4]).as_bytes()),
         }
     }
 }
 
-pub(crate) fn serialize_into(node: &Node, out: &mut Vec<u8>) {
-    out.push(b'<');
-    out.extend_from_slice(node.name.as_bytes());
+fn escape_bytes(out: &mut Out, bytes: &[u8]) {
+    for chunk in bytes.utf8_chunks() {
+        escape(out, chunk.valid(), false);
+        if !chunk.invalid().is_empty() {
+            put(out, "\u{fffd}".as_bytes());
+        }
+    }
+}
+
+pub(crate) fn serialize_into(node: &Node, out: &mut Out) {
+    put(out, b"<");
+    put(out, node.name.as_bytes());
     for (k, v) in &node.attrs {
-        out.push(b' ');
-        out.extend_from_slice(k.as_bytes());
-        out.extend_from_slice(b"=\"");
+        put(out, b" ");
+        put(out, k.as_bytes());
+        put(out, b"=\"");
         escape(out, v, true);
-        out.push(b'"');
+        put(out, b"\"");
     }
     let secret = node.secret.as_ref();
     if node.kids.is_empty() && secret.is_none_or(|s| s.is_empty()) {
-        out.extend_from_slice(b"/>");
+        put(out, b"/>");
         return;
     }
-    out.push(b'>');
+    put(out, b">");
     if let Some(s) = secret {
         if node.is_protected() {
-            out.extend_from_slice(BASE64.encode(s).as_bytes());
+            put(out, BASE64.encode(s).as_bytes());
         } else {
-            escape(out, &String::from_utf8_lossy(s), false);
+            escape_bytes(out, s);
         }
     } else {
         for k in &node.kids {
@@ -264,13 +298,13 @@ pub(crate) fn serialize_into(node: &Node, out: &mut Vec<u8>) {
             }
         }
     }
-    out.extend_from_slice(b"</");
-    out.extend_from_slice(node.name.as_bytes());
-    out.push(b'>');
+    put(out, b"</");
+    put(out, node.name.as_bytes());
+    put(out, b">");
 }
 
-pub(crate) fn serialize(node: &Node) -> Vec<u8> {
-    let mut out = Vec::new();
+pub(crate) fn serialize(node: &Node) -> Out {
+    let mut out = Zeroizing::new(Vec::new());
     serialize_into(node, &mut out);
     out
 }

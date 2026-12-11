@@ -7,14 +7,16 @@ use std::time::Duration;
 use data_encoding::HEXLOWER;
 use rot_sys::fsutil;
 use rot_sys::lock::Lock;
+use rot_sys::secret;
+use zeroize::Zeroizing;
 
 use crate::crypto::sha256;
 use crate::error::{Error, Result};
 use crate::key::CompositeKey;
+use crate::limits::FILE_MAX_BYTES;
 use crate::merge::{MergeReport, merge};
 use crate::model::Database;
 
-const MAX_FILE: u64 = 512 << 20;
 const LOCK_WAIT: Duration = Duration::from_secs(5);
 const FILE_MODE: u32 = 0o600;
 
@@ -76,8 +78,11 @@ fn stat(path: &Path) -> io::Result<(u64, i128, u64)> {
     Ok((m.len(), mtime, m.ino()))
 }
 
-fn read_file(path: &Path) -> Result<Vec<u8>> {
-    Ok(fsutil::read_bytes_capped(path, MAX_FILE)?)
+fn read_file(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+    secret::read_file(path, FILE_MAX_BYTES).map_err(|e| match e.kind() {
+        io::ErrorKind::FileTooLarge => Error::TooLarge("the vault file"),
+        _ => Error::Io(e),
+    })
 }
 
 fn identity_of(path: &Path, bytes: &[u8]) -> Result<Identity> {

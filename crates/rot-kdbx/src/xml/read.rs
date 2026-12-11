@@ -1,23 +1,20 @@
 use std::collections::HashMap;
-use std::io::Read;
 use std::str::FromStr;
 use std::sync::Arc;
 
 use data_encoding::BASE64;
-use flate2::read::GzDecoder;
 use rot_sys::secret::Secret;
 use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
 use crate::inner::InnerStream;
+use crate::limits::Budget;
 use crate::model::{
     Association, Attachment, AutoType, Binary, CustomData, CustomIcon, CustomItem, DeletedObject,
     Entry, Group, MemoryProtection, Meta, Times, Unknown, Uuid, Value,
 };
 use crate::time;
 use crate::xml::dom::{self, Node};
-
-const MAX_BINARY: u64 = 512 << 20;
 
 type Pool = HashMap<usize, Arc<Binary>>;
 
@@ -80,7 +77,9 @@ pub(crate) fn read(
 }
 
 fn meta_binaries(n: &Node) -> Result<Pool> {
+    const WHAT: &str = "the attachments";
     let mut pool = Pool::new();
+    let mut budget = Budget::payload();
     let Some(list) = n.first("Binaries") else {
         return Ok(pool);
     };
@@ -92,10 +91,12 @@ fn meta_binaries(n: &Node) -> Result<Pool> {
         let raw = match b.secret_bytes() {
             Some(s) => Zeroizing::new(s.to_vec()),
             None => {
-                let text: String = b.text().split_whitespace().collect();
+                let text = b.text();
+                let mut packed = Zeroizing::new(String::with_capacity(text.len()));
+                packed.extend(text.split_whitespace());
                 Zeroizing::new(
                     BASE64
-                        .decode(text.as_bytes())
+                        .decode(packed.as_bytes())
                         .map_err(|_| Error::Corrupt("binary encoding"))?,
                 )
             }
@@ -104,18 +105,11 @@ fn meta_binaries(n: &Node) -> Result<Pool> {
             .attr("Compressed")
             .is_some_and(|v| v.eq_ignore_ascii_case("true"))
         {
-            let mut out = Zeroizing::new(Vec::new());
-            GzDecoder::new(raw.as_slice())
-                .take(MAX_BINARY + 1)
-                .read_to_end(&mut out)
-                .map_err(|_| Error::Corrupt("bad compressed binary"))?;
-            if out.len() as u64 > MAX_BINARY {
-                return Err(Error::Corrupt("binary too large"));
-            }
-            out
+            crate::gunzip(&raw, budget.left(), WHAT)?
         } else {
             raw
         };
+        budget.spend(data.len(), WHAT)?;
         pool.insert(
             id,
             Arc::new(Binary {
@@ -149,6 +143,10 @@ fn stamp(n: &Node) -> i64 {
 
 fn uuid(n: &Node) -> Option<Uuid> {
     Uuid::from_base64(&n.text()).filter(|u| !u.is_nil())
+}
+
+fn owned(mut text: Zeroizing<String>) -> String {
+    std::mem::take(&mut *text)
 }
 
 fn unknown(n: &Node) -> Unknown {
@@ -185,9 +183,9 @@ fn custom_data(n: &Node) -> CustomData {
         .filter(|i| i.name == "Item")
         .map(|i| {
             (
-                i.child_text("Key").unwrap_or_default(),
+                i.child_text("Key").map(owned).unwrap_or_default(),
                 CustomItem {
-                    value: i.child_text("Value").unwrap_or_default(),
+                    value: i.child_text("Value").map(owned).unwrap_or_default(),
                     modified: i
                         .child_text("LastModificationTime")
                         .and_then(|t| time::decode(&t)),
@@ -216,16 +214,16 @@ fn meta(n: &Node) -> Meta {
     let mut m = Meta::new("", 0);
     for c in n.elements() {
         match c.name.as_str() {
-            "Generator" => m.generator = c.text(),
+            "Generator" => m.generator = owned(c.text()),
             "SettingsChanged" => m.settings_changed = stamp(c),
-            "DatabaseName" => m.name = c.text(),
+            "DatabaseName" => m.name = owned(c.text()),
             "DatabaseNameChanged" => m.name_changed = stamp(c),
-            "DatabaseDescription" => m.description = c.text(),
+            "DatabaseDescription" => m.description = owned(c.text()),
             "DatabaseDescriptionChanged" => m.description_changed = stamp(c),
-            "DefaultUserName" => m.default_username = c.text(),
+            "DefaultUserName" => m.default_username = owned(c.text()),
             "DefaultUserNameChanged" => m.default_username_changed = stamp(c),
             "MaintenanceHistoryDays" => m.maintenance_history_days = num(c),
-            "Color" => m.color = c.text(),
+            "Color" => m.color = owned(c.text()),
             "MasterKeyChanged" => m.master_key_changed = stamp(c),
             "MasterKeyChangeRec" => m.master_key_change_rec = num(c),
             "MasterKeyChangeForce" => m.master_key_change_force = num(c),
@@ -279,7 +277,7 @@ fn custom_icons(n: &Node) -> Vec<CustomIcon> {
                 data: BASE64
                     .decode(i.child_text("Data")?.trim().as_bytes())
                     .ok()?,
-                name: i.child_text("Name").unwrap_or_default(),
+                name: i.child_text("Name").map(owned).unwrap_or_default(),
                 modified: i
                     .child_text("LastModificationTime")
                     .and_then(|t| time::decode(&t)),
@@ -297,13 +295,13 @@ fn group(n: &Node, binaries: &Pool) -> Result<Group> {
     for c in n.elements() {
         match c.name.as_str() {
             "UUID" => g.uuid = Uuid::from_base64(&c.text()).ok_or(Error::Corrupt("group uuid"))?,
-            "Name" => g.name = c.text(),
-            "Notes" => g.notes = c.text(),
+            "Name" => g.name = owned(c.text()),
+            "Notes" => g.notes = owned(c.text()),
             "IconID" => g.icon = num(c),
             "CustomIconUUID" => g.custom_icon = uuid(c),
             "Times" => g.times = times(c),
             "IsExpanded" => g.expanded = flag(c),
-            "DefaultAutoTypeSequence" => g.default_sequence = c.text(),
+            "DefaultAutoTypeSequence" => g.default_sequence = owned(c.text()),
             "EnableAutoType" => g.enable_auto_type = tri(c),
             "EnableSearching" => g.enable_searching = tri(c),
             "LastTopVisibleEntry" => g.last_top_visible_entry = uuid(c),
@@ -328,13 +326,13 @@ fn value(n: Option<&Node>) -> Result<Value> {
     if n.is_protected() || in_memory {
         let bytes = match n.secret_bytes() {
             Some(b) => b.to_vec(),
-            None => n.text().into_bytes(),
+            None => owned(n.text()).into_bytes(),
         };
         return Secret::from_utf8(bytes)
             .map(Value::Protected)
             .ok_or(Error::Corrupt("protected value is not text"));
     }
-    Ok(Value::Plain(n.text()))
+    Ok(Value::Plain(owned(n.text())))
 }
 
 fn entry(n: &Node, binaries: &Pool) -> Result<Entry> {
@@ -346,19 +344,19 @@ fn entry(n: &Node, binaries: &Pool) -> Result<Entry> {
             "UUID" => e.uuid = Uuid::from_base64(&c.text()).ok_or(Error::Corrupt("entry uuid"))?,
             "IconID" => e.icon = num(c),
             "CustomIconUUID" => e.custom_icon = uuid(c),
-            "ForegroundColor" => e.foreground = c.text(),
-            "BackgroundColor" => e.background = c.text(),
-            "OverrideURL" => e.override_url = c.text(),
+            "ForegroundColor" => e.foreground = owned(c.text()),
+            "BackgroundColor" => e.background = owned(c.text()),
+            "OverrideURL" => e.override_url = owned(c.text()),
             "QualityCheck" => e.quality_check = flag(c),
             "Tags" => e.tags = tags(&c.text()),
             "PreviousParentGroup" => e.previous_parent = uuid(c),
             "Times" => e.times = times(c),
             "String" => {
-                let key = c.child_text("Key").unwrap_or_default();
+                let key = c.child_text("Key").map(owned).unwrap_or_default();
                 e.fields.push((key, value(c.first("Value"))?));
             }
             "Binary" => {
-                let name = c.child_text("Key").unwrap_or_default();
+                let name = c.child_text("Key").map(owned).unwrap_or_default();
                 let index: usize = c
                     .first("Value")
                     .and_then(|v| v.attr("Ref"))
@@ -391,10 +389,13 @@ fn auto_type(n: &Node) -> AutoType {
         match c.name.as_str() {
             "Enabled" => a.enabled = flag(c),
             "DataTransferObfuscation" => a.obfuscation = num(c),
-            "DefaultSequence" => a.default_sequence = c.text(),
+            "DefaultSequence" => a.default_sequence = owned(c.text()),
             "Association" => a.associations.push(Association {
-                window: c.child_text("Window").unwrap_or_default(),
-                sequence: c.child_text("KeystrokeSequence").unwrap_or_default(),
+                window: c.child_text("Window").map(owned).unwrap_or_default(),
+                sequence: c
+                    .child_text("KeystrokeSequence")
+                    .map(owned)
+                    .unwrap_or_default(),
             }),
             _ => {}
         }

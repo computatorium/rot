@@ -13,11 +13,8 @@ use rot_ui::Rgba;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::store;
+use crate::store::{self, ITEM_CAP};
 use crate::xml::{self, Node};
-
-const BODY_CAP: u64 = 64 << 20;
-const ITEM_CAP: u64 = 8 << 20;
 const BATCH: usize = 30;
 const STATE_FILE: &str = ".caldav.json";
 const SERVICE: &str = "rot-calendar";
@@ -228,7 +225,7 @@ impl Http {
                 "--proto-redir",
                 scheme_of(url),
                 "--max-filesize",
-                "64M",
+                &xml::MAX_BYTES.to_string(),
                 "-A",
                 "rot-calendar",
                 "-X",
@@ -265,7 +262,7 @@ impl Http {
         }
         let status = done.stdout_str().trim().parse::<u16>().unwrap_or(0);
         let headers = fsutil::read_capped(&tmp.hdr, 1 << 20).unwrap_or_default();
-        let body = fsutil::read_capped(&tmp.out, BODY_CAP).unwrap_or_default();
+        let body = fsutil::read_capped(&tmp.out, xml::MAX_BYTES).unwrap_or_default();
         Ok(Response {
             status,
             etag: header_etag(&headers),
@@ -787,6 +784,13 @@ fn sync_collection(http: &Http, dir: &Path, url: &str, state: &mut State) -> Res
     }
 
     for (href, etag, text) in fetch(http, url, &to_fetch)? {
+        if text.len() as u64 > ITEM_CAP {
+            report.problems.push(format!(
+                "{href}: the event is larger than {} MiB and was skipped",
+                ITEM_CAP >> 20
+            ));
+            continue;
+        }
         let existing = state
             .items
             .iter()

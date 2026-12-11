@@ -9,7 +9,7 @@ use rot_ui::Rgba;
 
 use crate::model::{Item, new_uid};
 
-const ITEM_CAP: u64 = 8 << 20;
+pub(crate) const ITEM_CAP: u64 = 8 << 20;
 
 #[derive(Clone, Debug)]
 pub struct Calendar {

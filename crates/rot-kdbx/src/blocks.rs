@@ -5,7 +5,6 @@ use crate::cursor::Cursor;
 use crate::error::{Error, Result};
 
 const BLOCK_SIZE: usize = 1 << 20;
-pub(crate) const MAX_STREAM: usize = 1 << 30;
 
 pub(crate) fn hmac_base(master_seed: &[u8], transformed: &[u8]) -> Zeroizing<[u8; 64]> {
     sha512(&[master_seed, transformed, &[1u8]])
@@ -29,7 +28,7 @@ pub(crate) fn verify_header(base: &[u8; 64], header: &[u8], mac: &[u8]) -> Resul
 
 pub(crate) fn read(data: &[u8], base: &[u8; 64]) -> Result<Vec<u8>> {
     let mut c = Cursor::new(data);
-    let mut out = Vec::new();
+    let mut out = Vec::with_capacity(data.len());
     let mut index = 0u64;
     loop {
         let mac: [u8; 32] = c.array()?;
@@ -46,9 +45,6 @@ pub(crate) fn read(data: &[u8], base: &[u8; 64]) -> Result<Vec<u8>> {
         }
         if len == 0 {
             return Ok(out);
-        }
-        if out.len().saturating_add(len) > MAX_STREAM {
-            return Err(Error::Corrupt("payload too large"));
         }
         out.extend_from_slice(block);
         index += 1;
@@ -73,9 +69,9 @@ pub(crate) fn write(data: &[u8], base: &[u8; 64]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-pub(crate) fn read_hashed(data: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn read_hashed(data: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     let mut c = Cursor::new(data);
-    let mut out = Vec::new();
+    let mut out = Zeroizing::new(Vec::with_capacity(data.len()));
     let mut index = 0u32;
     loop {
         if c.u32()? != index {
@@ -89,9 +85,6 @@ pub(crate) fn read_hashed(data: &[u8]) -> Result<Vec<u8>> {
         }
         if !ct_eq(&sha256(&[block]), &hash) {
             return Err(Error::Corrupt("block hash mismatch"));
-        }
-        if out.len().saturating_add(len) > MAX_STREAM {
-            return Err(Error::Corrupt("payload too large"));
         }
         out.extend_from_slice(block);
         index = index.wrapping_add(1);

@@ -1,3 +1,9 @@
+use anyhow::{Context, Result, bail};
+
+pub const MAX_BYTES: u64 = 64 << 20;
+const MAX_DEPTH: usize = 64;
+const MAX_NODES: usize = 1 << 20;
+
 #[derive(Clone, Debug, Default)]
 pub struct Node {
     pub name: String,
@@ -81,42 +87,62 @@ fn local_name(tag: &str) -> Option<String> {
     Some(raw.rsplit(':').next()?.to_ascii_lowercase())
 }
 
-const MAX_DEPTH: usize = 64;
+const MALFORMED: &str = "the XML is malformed";
 
-pub fn parse(src: &str) -> Option<Node> {
+fn top(stack: &mut [Node]) -> Result<&mut Node> {
+    stack.last_mut().context(MALFORMED)
+}
+
+pub fn parse(src: &str) -> Result<Node> {
+    if src.len() as u64 > MAX_BYTES {
+        bail!("the XML is larger than {} MiB", MAX_BYTES >> 20);
+    }
     let mut stack: Vec<Node> = vec![Node::default()];
+    let mut nodes = 0usize;
     let mut rest = src;
     while !rest.is_empty() {
         let Some(at) = rest.find('<') else {
-            stack.last_mut()?.text.push_str(&unescape(rest));
+            top(&mut stack)?.text.push_str(&unescape(rest));
             break;
         };
-        stack.last_mut()?.text.push_str(&unescape(rest.get(..at)?));
-        rest = rest.get(at..)?;
+        top(&mut stack)?
+            .text
+            .push_str(&unescape(rest.get(..at).context(MALFORMED)?));
+        rest = rest.get(at..).context(MALFORMED)?;
         if let Some(r) = rest.strip_prefix("<!--") {
-            rest = r.split_once("-->")?.1;
+            rest = r.split_once("-->").context(MALFORMED)?.1;
         } else if let Some(r) = rest.strip_prefix("<![CDATA[") {
-            let (text, after) = r.split_once("]]>")?;
-            stack.last_mut()?.text.push_str(text);
+            let (text, after) = r.split_once("]]>").context(MALFORMED)?;
+            top(&mut stack)?.text.push_str(text);
             rest = after;
         } else if rest.starts_with("<?") || rest.starts_with("<!") {
-            rest = rest.split_once('>')?.1;
+            rest = rest.split_once('>').context(MALFORMED)?.1;
         } else if let Some(r) = rest.strip_prefix("</") {
-            let after = r.split_once('>')?.1;
-            let done = stack.pop()?;
-            stack.last_mut()?.children.push(done);
+            let (tag, after) = r.split_once('>').context(MALFORMED)?;
+            let done = stack.pop().context(MALFORMED)?;
+            if local_name(tag).as_deref() != Some(done.name.as_str()) {
+                bail!("the XML closes <{}> with </{}>", done.name, tag.trim());
+            }
+            top(&mut stack)?.children.push(done);
             rest = after;
         } else {
-            let (tag, after) = rest.get(1..)?.split_once('>')?;
+            let (tag, after) = rest
+                .get(1..)
+                .and_then(|r| r.split_once('>'))
+                .context(MALFORMED)?;
+            nodes += 1;
+            if nodes > MAX_NODES {
+                bail!("the XML has more than {MAX_NODES} elements");
+            }
             let node = Node {
-                name: local_name(tag)?,
+                name: local_name(tag).context(MALFORMED)?,
                 ..Node::default()
             };
             if tag.ends_with('/') {
-                stack.last_mut()?.children.push(node);
+                top(&mut stack)?.children.push(node);
             } else {
                 if stack.len() > MAX_DEPTH {
-                    return None;
+                    bail!("the XML nests deeper than {MAX_DEPTH} levels");
                 }
                 stack.push(node);
             }
@@ -124,7 +150,10 @@ pub fn parse(src: &str) -> Option<Node> {
         }
     }
     if stack.len() != 1 {
-        return None;
+        bail!(MALFORMED);
     }
-    stack.pop()?.children.into_iter().next()
+    stack
+        .pop()
+        .and_then(|root| root.children.into_iter().next())
+        .context("the XML has no root element")
 }

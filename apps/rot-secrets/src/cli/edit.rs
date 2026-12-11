@@ -233,7 +233,7 @@ fn attach(session: &mut Session, id: Uuid, kind: Kind, files: &[PathBuf]) -> Res
                 Change::AddAttachment {
                     id,
                     name: sshagent::SETTINGS_ATTACHMENT.to_string(),
-                    data: Zeroizing::new(keeagent::write(&sshagent::default_settings(&name))),
+                    data: keeagent::write(&sshagent::default_settings(&name)),
                 },
                 now(),
             )?;
