@@ -65,6 +65,7 @@ pub struct List {
     row_h: f32,
     view_h: f32,
     top: f32,
+    reveal: Option<usize>,
 
     detail_face: Faces<1>,
 
@@ -90,6 +91,7 @@ impl List {
             row_h: 0.0,
             view_h: 0.0,
             top: 0.0,
+            reveal: None,
             detail_face: Faces::default(),
             bar: None,
             bar_grab: None,
@@ -191,9 +193,11 @@ impl List {
     }
 
     fn ensure_visible(&mut self, i: usize) {
-        if self.row_h <= 0.0 {
+        if self.row_h <= 0.0 || self.view_h <= 0.0 {
+            self.reveal = Some(i);
             return;
         }
+        self.reveal = None;
         let y0 = i as f32 * self.row_h;
         let y1 = y0 + self.row_h;
         if y0 < self.offset {
@@ -252,6 +256,9 @@ impl Widget for List {
         self.row_h = device_step(self.height(cx.theme.metrics.control_h), cx.scale);
         self.view_h = cx.bounds.h();
         self.top = cx.bounds.y0;
+        if let Some(i) = self.reveal.take().filter(|i| *i < self.rows.len()) {
+            self.ensure_visible(i);
+        }
         self.offset = self.offset.clamp(0.0, self.max_offset());
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);
