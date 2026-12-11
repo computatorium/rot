@@ -670,21 +670,25 @@ impl Bar {
             t.set(ui, &colors, content, tone, Level::Normal);
         }
         if let Some(t) = &mut self.bluetooth {
-            let (content, tone) = match &m.bluetooth {
+            let adapter = m.bluetooth.as_ref().and_then(|s| {
+                let a = s.adapter.as_ref()?;
+                Some((a.powered, s.devices.iter().filter(|d| d.connected).count()))
+            });
+            let (content, tone) = match adapter {
                 None => (None, Tone::Normal),
-                Some(b) if !b.powered => (
+                Some((false, _)) => (
                     Some(Content::icon("bluetooth-disabled-symbolic", "bt off", "")),
                     Tone::Muted,
                 ),
-                Some(b) if b.connected == 0 => (
+                Some((true, 0)) => (
                     Some(Content::icon("bluetooth-active-symbolic", "bt", "")),
                     Tone::Normal,
                 ),
-                Some(b) => (
+                Some((true, n)) => (
                     Some(Content::icon(
                         "bluetooth-active-symbolic",
                         "bt",
-                        b.connected.to_string(),
+                        n.to_string(),
                     )),
                     Tone::Normal,
                 ),

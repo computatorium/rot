@@ -1,6 +1,6 @@
 use std::thread;
 
-use rot_desktop::audio::{self, Reader, event_kind, read_state};
+use rot_desktop::audio::{self, Reader, mixer_event, read_state};
 use rot_ui::Waker;
 
 use crate::live::Update;
@@ -15,13 +15,6 @@ pub fn act(op: &crate::live::Op) -> Result<(), String> {
     }
 }
 
-pub fn relevant(line: &str) -> bool {
-    matches!(
-        event_kind(line),
-        Some("sink" | "source" | "sink-input" | "source-output" | "server")
-    )
-}
-
 pub fn spawn(waker: Waker) -> Reader {
     let reader = Reader::spawn("rot-settings sound", read_state, move |st| {
         waker.send_latest("audio", Update::Audio(st.clone()))
@@ -32,7 +25,7 @@ pub fn spawn(waker: Waker) -> Reader {
             "rot-settings",
             "sound live updates",
             || r.refresh(),
-            relevant,
+            mixer_event,
         ));
     });
     reader

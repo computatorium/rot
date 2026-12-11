@@ -23,7 +23,7 @@ use crate::polkit_ui::{self, Dialogs};
 use crate::popover::{Edge, Popover};
 use crate::preview::Job;
 use crate::proto::{Protos, Tracker};
-use crate::quick::{self, Act, Pane};
+use crate::quick::{self, Act, Detail, Live, Pane};
 use crate::shell::Model;
 use crate::sys::{self, VolumeAction};
 use crate::target::Target;
@@ -95,6 +95,9 @@ struct Shell {
     system: Option<zbus::Connection>,
     menu: Option<MenuSurface>,
     popover: Option<Popover>,
+    fed: Option<Pane>,
+    quick_problem: Option<String>,
+    mixer: Option<quick::Mixer>,
     history: Option<HistorySurface>,
     history_dirty: bool,
     switcher: Option<SurfaceId>,
@@ -155,6 +158,9 @@ pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
                 system: None,
                 menu: None,
                 popover: None,
+                fed: None,
+                quick_problem: None,
+                mixer: None,
                 history: None,
                 history_dirty: false,
                 switcher: None,
@@ -173,6 +179,27 @@ pub fn run(read: rot_ui::standard::Config<Config>) -> Result<()> {
             }
         },
     )
+}
+
+fn quick_pane(t: Target) -> Option<Pane> {
+    match t {
+        Target::Session => Some(Pane::Session),
+        Target::Network => Some(Pane::Network),
+        Target::Battery | Target::Brightness => Some(Pane::Power),
+        Target::Volume => Some(Pane::Sound),
+        Target::Bluetooth => Some(Pane::Bluetooth),
+        _ => None,
+    }
+}
+
+fn quick_cx<'a>(model: &'a Model, protos: &Protos, problem: Option<&str>) -> quick::Cx<'a> {
+    let tracked = model.uses(Module::Title) || model.uses(Module::Taskbar);
+    quick::Cx {
+        windows: tracked.then(|| protos.outputs.values().map(|o| o.windows.len()).sum()),
+        model,
+        detail: &model.detail,
+        problem: problem.map(str::to_string),
+    }
 }
 
 fn report(notes: &[String]) {
@@ -485,6 +512,14 @@ impl Shell {
                 self.model.bluetooth = b;
                 self.bars_dirty = true;
             }
+            Msg::NetDetail(n) => self.model.detail.net = Live::of(n),
+            Msg::Profiles(p) => self.model.detail.profiles = Live::of(p),
+            Msg::Audio(Ok(a)) => self.model.detail.audio = Live::Ready(a),
+            Msg::Audio(Err(e)) => {
+                self.model.detail.audio = Live::Gone;
+                self.quick_problem = Some(e);
+            }
+            Msg::QuickProblem(e) => self.quick_problem = Some(e),
             Msg::Volume(v) => {
                 let changed = match (&self.model.volume, &v) {
                     (Some(old), Some(new)) if old != new => Some(new.clone()),
@@ -646,15 +681,10 @@ impl Shell {
             (Target::Capture, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
                 self.stop_capture();
             }
-            (Target::Bluetooth, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
-                self.bluetooth_toggle();
-            }
             (Target::Launcher, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
                 self.run_command(&self.model.cfg.launcher.command);
             }
-            (Target::Session, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
-                self.toggle_pane(host, Some((surface, target)), Pane::Session);
-            }
+
             (Target::Bell, PointerEvent::Click { button, .. }) => {
                 self.bell_click(host, surface, button);
             }
@@ -667,10 +697,24 @@ impl Shell {
             (_, PointerEvent::Scroll { dy, steps120_y, .. }) => {
                 self.scroll(host, surface, target, notches(dy, steps120_y))
             }
-            (Target::Volume, PointerEvent::Click { button, .. })
-                if button == BUTTON_LEFT || button == BUTTON_MIDDLE =>
-            {
+            (Target::Volume, PointerEvent::Click { button, .. }) if button == BUTTON_MIDDLE => {
                 self.volume(VolumeAction::ToggleMute);
+            }
+            (Target::Bluetooth, PointerEvent::Click { button, .. }) if button == BUTTON_MIDDLE => {
+                self.bluetooth_toggle();
+            }
+            (
+                Target::Volume
+                | Target::Network
+                | Target::Battery
+                | Target::Brightness
+                | Target::Bluetooth
+                | Target::Session,
+                PointerEvent::Click { button, .. },
+            ) if button == BUTTON_LEFT => {
+                if let Some(pane) = quick_pane(target) {
+                    self.toggle_pane(host, Some((surface, target)), pane);
+                }
             }
             (Target::Clock, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
                 self.open_calendar(host, surface);
@@ -901,9 +945,20 @@ impl Shell {
     }
 
     fn bluetooth_toggle(&self) {
-        if let (Some(bt), Some(c)) = (&self.model.bluetooth, &self.system) {
-            sys::set_bluetooth_power(c, bt.adapter.clone(), !bt.powered);
+        if let Some(a) = self
+            .model
+            .bluetooth
+            .as_ref()
+            .and_then(|s| s.adapter.as_ref())
+        {
+            self.bluetooth_power(a.path.clone(), !a.powered);
         }
+    }
+
+    fn bluetooth_power(&self, adapter: String, on: bool) {
+        self.bus_act(true, "Bluetooth", move |c| async move {
+            rot_desktop::bluez::set_power(&c, &adapter, on).await
+        });
     }
 
     fn stop_capture(&self) {
@@ -1024,13 +1079,6 @@ impl Shell {
         }
     }
 
-    fn quick_cx(&self) -> quick::Cx {
-        let tracked = self.model.uses(Module::Title) || self.model.uses(Module::Taskbar);
-        quick::Cx {
-            windows: tracked.then(|| self.protos.outputs.values().map(|o| o.windows.len()).sum()),
-        }
-    }
-
     fn toggle_pane(&mut self, host: &mut Host<'_>, under: Option<(SurfaceId, Target)>, pane: Pane) {
         let same = self.popover.as_ref().is_some_and(|p| p.pane() == pane);
         self.close_popups(host);
@@ -1062,26 +1110,58 @@ impl Shell {
             edge,
             max_h,
         );
-        let (ui, view) = Popover::build(&self.tokens, pane, &self.quick_cx());
+        self.quick_problem = None;
+        self.model.detail = Detail {
+            charge_limit: (pane == Pane::Power)
+                .then(rot_core::charge::current)
+                .flatten(),
+            ..Detail::default()
+        };
+        let cx = quick_cx(&self.model, &self.protos, self.quick_problem.as_deref());
+        let (ui, view) = Popover::build(&self.tokens, pane, &cx);
         match host.open(WindowSpec::layer("Rot quick settings", spec), output, ui) {
             Ok(surface) => {
                 self.popup_hold = true;
-                self.popover = Some(Popover {
-                    surface,
-                    view,
-                    dirty: false,
-                });
+                self.popover = Some(Popover { surface, view });
             }
             Err(e) => eprintln!("rot-shell: cannot show quick settings: {e:#}"),
+        }
+        self.feeds();
+    }
+
+    fn feeds(&mut self) {
+        let pane = self.popover.as_ref().map(Popover::pane);
+        if pane == self.fed {
+            return;
+        }
+        self.fed = pane;
+        let Some(bus) = &self.bus else { return };
+        bus.set_detail(match pane {
+            Some(Pane::Network) => Some(sys::Feed::Network),
+            Some(Pane::Power) => Some(sys::Feed::Power),
+            _ => None,
+        });
+        let sound = (pane == Some(Pane::Sound))
+            .then(|| self.waker.clone().map(sys::sound_reader))
+            .flatten();
+        bus.set_sound(sound);
+        if pane == Some(Pane::Network) {
+            self.bus_act(true, "Wi-Fi scan", |c| async move {
+                rot_desktop::nm::wifi_scan(&c).await
+            });
         }
     }
 
     fn sync_popover(&mut self, host: &mut Host<'_>) {
-        let cx = self.quick_cx();
-        let Some(p) = &mut self.popover else { return };
-        if !std::mem::take(&mut p.dirty) {
-            return;
-        }
+        let Shell {
+            popover,
+            model,
+            protos,
+            quick_problem,
+            ..
+        } = self;
+        let Some(p) = popover else { return };
+        let cx = quick_cx(model, protos, quick_problem.as_deref());
         if let Some(ui) = host.ui(p.surface) {
             p.view.sync(ui, &cx);
         }
@@ -1092,19 +1172,131 @@ impl Shell {
             self.close_popups(host);
             return;
         }
-        let Some(p) = &mut self.popover else { return };
-        let act = p.view.event(e);
-        p.dirty = true;
-        if let Some(act) = act {
+        let Shell {
+            popover,
+            model,
+            protos,
+            quick_problem,
+            ..
+        } = self;
+        let Some(p) = popover else { return };
+        let Some(ui) = host.ui(p.surface) else { return };
+        let cx = quick_cx(model, protos, quick_problem.as_deref());
+        if let Some(act) = p.view.event(ui, &cx, e) {
+            self.quick_problem = None;
             self.act(host, act);
         }
     }
 
+    fn bus_act<F>(&self, system: bool, name: &'static str, f: impl FnOnce(zbus::Connection) -> F)
+    where
+        F: std::future::Future<Output = Result<(), String>> + Send + 'static,
+    {
+        let conn = if system { &self.system } else { &self.dbus };
+        let (Some(conn), Some(w)) = (conn.clone(), self.waker.clone()) else {
+            return;
+        };
+        let job = f(conn.clone());
+        rot_desktop::abus::detach(&conn, sys::PROGRAM, name, async move {
+            if let Err(e) = job.await {
+                w.send(Msg::QuickProblem(format!("{name}: {e}")));
+            }
+            Ok(())
+        });
+    }
+
+    fn mixer(&mut self) -> Option<&quick::Mixer> {
+        if self.mixer.is_none() {
+            self.mixer = self.waker.clone().and_then(quick::Mixer::spawn);
+        }
+        self.mixer.as_ref()
+    }
+
     fn act(&mut self, host: &mut Host<'_>, act: Act) {
+        use rot_desktop::{bluez, nm, power};
         match act {
             Act::Leave(what) => {
                 self.close_popups(host);
                 crate::wmlink::background("session", move || what.run());
+            }
+            Act::Settings(page) => {
+                self.close_popups(host);
+                crate::wmlink::background("settings", move || {
+                    rot_desktop::launch::launch(
+                        &["rot-settings".to_string(), page.to_string()],
+                        None,
+                    )
+                });
+            }
+            Act::Airplane(on) => {
+                self.bus_act(true, "airplane mode", move |c| async move {
+                    nm::set_airplane(&c, on).await
+                });
+            }
+            Act::Wifi(on) => {
+                self.bus_act(
+                    true,
+                    "Wi-Fi",
+                    move |c| async move { nm::set_wifi(&c, on).await },
+                );
+            }
+            Act::WifiConnect { ap, secret } => {
+                self.bus_act(true, "Wi-Fi", move |c| async move {
+                    nm::wifi_connect(
+                        &c,
+                        &ap.device,
+                        &ap.path,
+                        &ap.ssid,
+                        ap.security,
+                        secret.as_ref(),
+                    )
+                    .await
+                });
+            }
+            Act::WifiDisconnect { device } => {
+                self.bus_act(true, "Wi-Fi", move |c| async move {
+                    nm::wifi_disconnect(&c, &device).await
+                });
+            }
+            Act::Vpn { uuid, on } => {
+                self.bus_act(true, "VPN", move |c| async move {
+                    if on {
+                        nm::vpn_connect(&c, &uuid).await
+                    } else {
+                        nm::vpn_disconnect(&c, &uuid).await
+                    }
+                });
+            }
+            Act::Profile(name) => {
+                self.bus_act(true, "power mode", move |c| async move {
+                    power::set_profile(&c, &name).await
+                });
+            }
+            Act::Brightness(p) => self.dim(Dim::Set(p)),
+            Act::Volume { id, percent } => {
+                if let Some(m) = self.mixer() {
+                    m.volume(id, percent);
+                }
+            }
+            Act::Mute { id, on } => {
+                if let Some(m) = self.mixer() {
+                    m.mute(id, on);
+                }
+            }
+            Act::DefaultSink(id) => {
+                if let Some(m) = self.mixer() {
+                    m.default_sink(id);
+                }
+            }
+            Act::BtPower { adapter, on } => self.bluetooth_power(adapter, on),
+            Act::BtLink { device, on } => {
+                self.bus_act(true, "Bluetooth", move |c| async move {
+                    if on {
+                        bluez::connect(&c, &device).await
+                    } else {
+                        bluez::disconnect(&c, &device).await
+                    }
+                });
             }
         }
     }
@@ -1116,6 +1308,7 @@ impl Shell {
         if let Some(p) = self.popover.take() {
             host.close(p.surface);
         }
+        self.feeds();
         if let Some(h) = self.history.take() {
             host.close(h.surface);
         }
@@ -1463,6 +1656,7 @@ impl MultiApp for Shell {
         }
         if self.popover.as_ref().is_some_and(|p| p.surface == surface) {
             self.popover = None;
+            self.feeds();
         }
         if self.history.as_ref().is_some_and(|h| h.surface == surface) {
             self.history = None;

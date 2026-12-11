@@ -30,7 +30,11 @@ use serde_json::json;
 pub enum Msg {
     Battery(Option<sys::Battery>),
     Network(sys::Net),
-    Bluetooth(Option<sys::Bt>),
+    Bluetooth(Option<rot_desktop::bluez::BtState>),
+    NetDetail(Option<rot_desktop::nm::NetState>),
+    Profiles(Option<rot_desktop::power::Profiles>),
+    Audio(Result<rot_desktop::audio::AudioState, String>),
+    QuickProblem(String),
     Volume(Option<sys::Vol>),
     Notify(Box<notify::Incoming>),
     CloseNotification(u32),

@@ -253,6 +253,13 @@ pub fn sink_event(line: &str) -> bool {
     matches!(event_kind(line), Some("sink" | "server"))
 }
 
+pub fn mixer_event(line: &str) -> bool {
+    matches!(
+        event_kind(line),
+        Some("sink" | "source" | "sink-input" | "source-output" | "server")
+    )
+}
+
 #[derive(Clone)]
 pub struct Reader {
     kick: mpsc::Sender<()>,

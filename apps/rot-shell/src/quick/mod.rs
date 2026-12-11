@@ -1,78 +1,141 @@
+mod bluetooth;
+mod mixer;
+mod network;
+mod power;
+mod rows;
 mod session;
+mod sound;
 
+pub use mixer::Mixer;
+
+use rot_desktop::audio::AudioState;
+use rot_desktop::nm::{Ap, NetState};
+use rot_desktop::power::Profiles;
 use rot_desktop::session::Leave;
-use rot_ui::{Align, Elide, Event, Label, Layout, LookOverride, Space, TextRole, Ui, WidgetId};
+use rot_sys::secret::Secret;
+use rot_ui::{Event, Ui};
 
-use crate::overlay::frame_root;
+use crate::shell::Model;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pane {
     Session,
+    Network,
+    Power,
+    Sound,
+    Bluetooth,
 }
 
-pub struct Cx {
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Live<T> {
+    #[default]
+    Waiting,
+    Gone,
+    Ready(T),
+}
+
+impl<T> Live<T> {
+    pub fn of(v: Option<T>) -> Live<T> {
+        v.map_or(Live::Gone, Live::Ready)
+    }
+
+    pub fn ready(&self) -> Option<&T> {
+        match self {
+            Live::Ready(v) => Some(v),
+            Live::Waiting | Live::Gone => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Detail {
+    pub net: Live<NetState>,
+    pub profiles: Live<Profiles>,
+    pub audio: Live<AudioState>,
+    pub charge_limit: Option<u8>,
+}
+
+pub struct Cx<'a> {
     pub windows: Option<usize>,
+    pub model: &'a Model,
+    pub detail: &'a Detail,
+    pub problem: Option<String>,
 }
 
 pub enum Act {
     Leave(Leave),
+    Settings(&'static str),
+    Airplane(bool),
+    Wifi(bool),
+    WifiConnect { ap: Ap, secret: Option<Secret> },
+    WifiDisconnect { device: String },
+    Vpn { uuid: String, on: bool },
+    Profile(String),
+    Brightness(u8),
+    Volume { id: u32, percent: f64 },
+    Mute { id: u32, on: bool },
+    DefaultSink(u32),
+    BtPower { adapter: String, on: bool },
+    BtLink { device: String, on: bool },
 }
 
-pub enum View {
+enum State {
     Session(session::View),
+    Network(network::View),
+    Power(power::View),
+    Sound(sound::View),
+    Bluetooth(bluetooth::View),
+}
+
+pub struct View {
+    state: State,
+    shown: rows::Rendered,
 }
 
 impl View {
     pub fn new(pane: Pane) -> View {
-        match pane {
-            Pane::Session => View::Session(session::View::default()),
+        let state = match pane {
+            Pane::Session => State::Session(session::View::default()),
+            Pane::Network => State::Network(network::View::default()),
+            Pane::Power => State::Power(power::View),
+            Pane::Sound => State::Sound(sound::View),
+            Pane::Bluetooth => State::Bluetooth(bluetooth::View),
+        };
+        View {
+            state,
+            shown: rows::Rendered::default(),
         }
     }
 
     pub fn pane(&self) -> Pane {
-        match self {
-            View::Session(_) => Pane::Session,
+        match self.state {
+            State::Session(_) => Pane::Session,
+            State::Network(_) => Pane::Network,
+            State::Power(_) => Pane::Power,
+            State::Sound(_) => Pane::Sound,
+            State::Bluetooth(_) => Pane::Bluetooth,
         }
     }
 
-    pub fn sync(&mut self, ui: &mut Ui, cx: &Cx) {
-        match self {
-            View::Session(v) => v.sync(ui, cx),
+    pub fn sync(&mut self, ui: &mut Ui, cx: &Cx<'_>) {
+        let rows = match &self.state {
+            State::Session(v) => v.rows(cx),
+            State::Network(v) => v.rows(cx),
+            State::Power(v) => v.rows(cx),
+            State::Sound(v) => v.rows(cx),
+            State::Bluetooth(v) => v.rows(cx),
+        };
+        self.shown.show(ui, rows);
+    }
+
+    pub fn event(&mut self, ui: &Ui, cx: &Cx<'_>, e: &Event) -> Option<Act> {
+        let (key, input) = self.shown.input(ui, e)?;
+        match &mut self.state {
+            State::Session(v) => v.input(key, input),
+            State::Network(v) => v.input(cx, key, input, || self.shown.secret(ui)),
+            State::Power(v) => v.input(cx, key, input),
+            State::Sound(v) => v.input(cx, key, input),
+            State::Bluetooth(v) => v.input(cx, key, input),
         }
     }
-
-    pub fn event(&mut self, e: &Event) -> Option<Act> {
-        match self {
-            View::Session(v) => v.event(e),
-        }
-    }
-}
-
-pub(crate) fn reset(ui: &mut Ui) -> WidgetId {
-    for child in ui.children(ui.root()).to_vec() {
-        ui.remove(child);
-    }
-    frame_root(
-        ui,
-        Layout::column()
-            .pad(Space::Md)
-            .gap(Space::Sm)
-            .align(Align::Stretch),
-    );
-    ui.root()
-}
-
-pub(crate) fn heading(ui: &mut Ui, parent: WidgetId, text: &str) {
-    let title = ui.add(
-        parent,
-        Label::new(text).elide(Elide::End),
-        Layout::default(),
-    );
-    ui.set_look(
-        title,
-        LookOverride {
-            text: Some(TextRole::Strong),
-            ..LookOverride::default()
-        },
-    );
 }

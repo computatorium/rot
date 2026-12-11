@@ -9,7 +9,6 @@ const NAMESPACE: &str = "rot-shell-popover";
 pub struct Popover {
     pub surface: SurfaceId,
     pub view: View,
-    pub dirty: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,7 +59,7 @@ pub fn spec_for(m: &Metrics, bar_h: u32, bottom: bool, edge: Edge, max_h: u32) -
 }
 
 impl Popover {
-    pub fn build(tokens: &rot_ui::Tokens, pane: Pane, cx: &Cx) -> (Ui, View) {
+    pub fn build(tokens: &rot_ui::Tokens, pane: Pane, cx: &Cx<'_>) -> (Ui, View) {
         let mut ui = Ui::new(tokens);
         let mut view = View::new(pane);
         view.sync(&mut ui, cx);
