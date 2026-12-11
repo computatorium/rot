@@ -250,6 +250,64 @@ impl<'de> Deserialize<'de> for AccentSetting {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NamedAccent {
+    pub name: &'static str,
+    pub color: Rgba,
+}
+
+pub const ACCENTS: [NamedAccent; 9] = [
+    NamedAccent {
+        name: "blue",
+        color: Rgba::rgb(0x35, 0x84, 0xe4),
+    },
+    NamedAccent {
+        name: "teal",
+        color: Rgba::rgb(0x21, 0x90, 0xa4),
+    },
+    NamedAccent {
+        name: "green",
+        color: Rgba::rgb(0x3a, 0x94, 0x4a),
+    },
+    NamedAccent {
+        name: "yellow",
+        color: Rgba::rgb(0xc8, 0x88, 0x00),
+    },
+    NamedAccent {
+        name: "orange",
+        color: Rgba::rgb(0xed, 0x5b, 0x00),
+    },
+    NamedAccent {
+        name: "red",
+        color: Rgba::rgb(0xe6, 0x2d, 0x42),
+    },
+    NamedAccent {
+        name: "pink",
+        color: Rgba::rgb(0xd5, 0x61, 0x99),
+    },
+    NamedAccent {
+        name: "purple",
+        color: Rgba::rgb(0x91, 0x41, 0xac),
+    },
+    NamedAccent {
+        name: "slate",
+        color: Rgba::rgb(0x6f, 0x83, 0x96),
+    },
+];
+
+impl NamedAccent {
+    pub fn nearest_name(c: Rgba) -> &'static str {
+        let d = |x: u8, y: u8| (i32::from(x) - i32::from(y)).pow(2);
+        let distance = |a: &NamedAccent| {
+            d(c.r, a.color.r) + d(c.g, a.color.g) + d(c.b, a.color.b)
+        };
+        ACCENTS
+            .iter()
+            .min_by_key(|a| distance(a))
+            .map_or("blue", |a| a.name)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Overrides {

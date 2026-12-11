@@ -15,6 +15,8 @@ pub struct ListRow {
 
     pub icon: Option<String>,
 
+    pub family: Option<String>,
+
     pub marks: Vec<std::ops::Range<usize>>,
 }
 
@@ -25,8 +27,13 @@ impl ListRow {
             detail: None,
             sub: None,
             icon: None,
+            family: None,
             marks: Vec::new(),
         }
+    }
+    pub fn family(mut self, family: impl Into<String>) -> ListRow {
+        self.family = Some(family.into());
+        self
     }
     pub fn marks(mut self, marks: Vec<std::ops::Range<usize>>) -> ListRow {
         self.marks = marks;
@@ -286,7 +293,14 @@ impl Widget for List {
                 cx.painter.fill(rp, bg);
             }
             let Some(row) = self.rows.get(i) else { break };
-            let title = cx.text.layout_cached(&row.text, st, None, s);
+            let title = match &row.family {
+                Some(f) => {
+                    let mut face = st.clone();
+                    face.families.insert(0, f.clone());
+                    cx.text.layout_cached(&row.text, &face, None, s)
+                }
+                None => cx.text.layout_cached(&row.text, st, None, s),
+            };
             let detail = row
                 .detail
                 .as_deref()

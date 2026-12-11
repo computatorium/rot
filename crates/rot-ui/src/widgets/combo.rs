@@ -21,6 +21,7 @@ pub(super) struct ComboList {
     search: Option<Id<TextInput>>,
 
     shown: Vec<usize>,
+    preview: bool,
 }
 
 pub fn filter_items(items: &[String], needle: &str) -> Vec<usize> {
@@ -41,6 +42,18 @@ impl ComboList {
             list: None,
             search: None,
             shown: Vec::new(),
+            preview: false,
+        })
+    }
+
+    pub(super) fn families(items: Vec<String>, selected: Option<usize>) -> Box<ComboList> {
+        Box::new(ComboList {
+            items,
+            selected,
+            list: None,
+            search: None,
+            shown: Vec::new(),
+            preview: true,
         })
     }
 
@@ -48,7 +61,10 @@ impl ComboList {
         self.shown
             .iter()
             .filter_map(|i| self.items.get(*i))
-            .map(|t| ListRow::new(t.clone()))
+            .map(|t| {
+                let row = ListRow::new(t.clone());
+                if self.preview { row.family(t.clone()) } else { row }
+            })
             .collect()
     }
 
@@ -71,7 +87,7 @@ impl PopupContent for ComboList {
         let look = ui.theme().panel();
         ui.set_look(root, look);
         self.shown = (0..self.items.len()).collect();
-        if self.items.len() > SEARCH_THRESHOLD {
+        if self.preview || self.items.len() > SEARCH_THRESHOLD {
             let s = ui.add(
                 root,
                 TextInput::new().placeholder("Search"),
@@ -141,6 +157,62 @@ impl PopupContent for ComboList {
         }
         KeyAction::Used
     }
+}
+
+pub(super) fn paint_dropdown(
+    cx: &mut PaintCx<'_, '_>,
+    text: &str,
+    family: Option<&str>,
+    open: bool,
+    arrow: &mut super::Glyph,
+) {
+    let look = cx.look(&cx.theme.button);
+    let s = cx.scale;
+    let bg = if open {
+        look.bg_pressed
+    } else if cx.hovered {
+        look.bg_hover
+    } else {
+        look.bg
+    };
+    if let Some(bg) = bg {
+        cx.painter.fill(cx.px, bg);
+    }
+    let inner = control_frame(cx, &look, cx.px, open);
+    let base = cx.theme.text_style(&look);
+    let style = match family {
+        Some(f) => {
+            let mut st = base.clone();
+            st.families.insert(0, f.to_string());
+            std::borrow::Cow::Owned(st)
+        }
+        None => std::borrow::Cow::Borrowed(base),
+    };
+    let l = cx.text.layout_cached(text, &style, None, s);
+    let arrow_w = crate::geom::px(cx.theme.metrics.control_h * 0.5, s);
+    let (tx, ty) = super::text_origin(cx.bounds, inner, crate::geom::px(look.pad_x, s), &l, s);
+    let clip = cx.painter.clip();
+    let mut text_clip = clip.intersect(&inner);
+    text_clip.x1 = text_clip.x1.min(inner.x1 - arrow_w);
+    cx.painter.set_clip(text_clip);
+    cx.painter.text(cx.text, &l, tx, ty, look.fg);
+    cx.painter.set_clip(clip);
+
+    let ah = arrow_w / 2;
+    let area = crate::geom::PxRect::new(
+        inner.x1 - arrow_w - ah / 2,
+        inner.y0 + (inner.h() - ah) / 2,
+        inner.x1 - ah / 2,
+        inner.y0 + (inner.h() - ah) / 2 + ah,
+    );
+    arrow.draw(cx.painter, area, look.fg, None, |w, h| {
+        let mut pb = tiny_skia::PathBuilder::new();
+        pb.move_to(0.0, 0.0);
+        pb.line_to(w, 0.0);
+        pb.line_to(w / 2.0, h);
+        pb.close();
+        pb.finish()
+    });
 }
 
 pub struct ComboBox {
@@ -245,49 +317,11 @@ impl Widget for ComboBox {
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
-        let look = cx.look(&cx.theme.button);
-        let s = cx.scale;
-        let bg = if self.open {
-            look.bg_pressed
-        } else if cx.hovered {
-            look.bg_hover
-        } else {
-            look.bg
-        };
-        if let Some(bg) = bg {
-            cx.painter.fill(cx.px, bg);
-        }
-        let inner = control_frame(cx, &look, cx.px, self.open);
-        let l = cx.text.layout_cached(
-            self.value_text().unwrap_or(""),
-            cx.theme.text_style(&look),
-            None,
-            s,
-        );
-        let arrow_w = crate::geom::px(cx.theme.metrics.control_h * 0.5, s);
-        let (tx, ty) = super::text_origin(cx.bounds, inner, crate::geom::px(look.pad_x, s), &l, s);
-        let clip = cx.painter.clip();
-        let mut text_clip = clip.intersect(&inner);
-        text_clip.x1 = text_clip.x1.min(inner.x1 - arrow_w);
-        cx.painter.set_clip(text_clip);
-        cx.painter.text(cx.text, &l, tx, ty, look.fg);
-        cx.painter.set_clip(clip);
-
-        let ah = arrow_w / 2;
-        let area = crate::geom::PxRect::new(
-            inner.x1 - arrow_w - ah / 2,
-            inner.y0 + (inner.h() - ah) / 2,
-            inner.x1 - ah / 2,
-            inner.y0 + (inner.h() - ah) / 2 + ah,
-        );
-        self.arrow.draw(cx.painter, area, look.fg, None, |w, h| {
-            let mut pb = tiny_skia::PathBuilder::new();
-            pb.move_to(0.0, 0.0);
-            pb.line_to(w, 0.0);
-            pb.line_to(w / 2.0, h);
-            pb.close();
-            pb.finish()
-        });
+        let text = self
+            .selected
+            .and_then(|i| self.items.get(i))
+            .map_or("", String::as_str);
+        paint_dropdown(cx, text, None, self.open, &mut self.arrow);
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
