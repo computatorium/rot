@@ -175,8 +175,7 @@ pub fn is_cli(first: Option<&OsStr>) -> bool {
     let flag = first.split('=').next().unwrap_or(first);
     let mut command = Cli::command();
     command.build();
-    GLOBAL_FLAGS.contains(&flag)
-        || command.get_subcommands().any(|c| c.get_name() == first)
+    GLOBAL_FLAGS.contains(&flag) || command.get_subcommands().any(|c| c.get_name() == first)
 }
 
 pub fn run(args: Vec<OsString>) -> ExitCode {

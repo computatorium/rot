@@ -91,10 +91,18 @@ impl TableModel for Rows {
 
 type Tbl = Table<Rows>;
 
+const FILL_MIN_CHARS: f32 = 24.0;
+
 fn table(ui: &mut Ui, parent: Id<Container>, spec: &[(&str, ColumnWidth)], multi: bool) -> Id<Tbl> {
     let cols = spec
         .iter()
-        .map(|(t, w)| Column::new(*t).width(*w))
+        .map(|(t, w)| {
+            let column = Column::new(*t).width(*w);
+            match w {
+                ColumnWidth::Fr(_) => column.min_chars(FILL_MIN_CHARS),
+                _ => column,
+            }
+        })
         .collect();
     ui.add(
         parent,

@@ -14,9 +14,9 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
-    Align, App, Column, ColumnWidth, Container, Event, Icon, IconGrid, Id, Image, Label, Layout, List, MenuBar,
-    Message, SearchField, Separator, Slider, Space, SplitPane, StatusBar, Table, TextRole, Toolbar,
-    Ui, Waker, WidgetId,
+    Align, App, Column, ColumnWidth, Container, Event, Icon, IconGrid, Id, Image, Label, Layout,
+    List, MenuBar, Message, SearchField, Separator, Slider, Space, SplitPane, StatusBar, Table,
+    TextRole, Toolbar, Ui, Waker, WidgetId,
 };
 
 mod browse;
@@ -375,9 +375,7 @@ impl Music {
                 Table::new(
                     vec![
                         Column::new("Name").width(ColumnWidth::Fr(1.0)),
-                        Column::new("Tracks")
-                            .width(ColumnWidth::Auto)
-                            .numeric(true),
+                        Column::new("Tracks").width(ColumnWidth::Auto).numeric(true),
                     ],
                     FacetModel::new(format!("All {all}")),
                 )
@@ -414,6 +412,7 @@ impl Music {
             root,
             Container::new(),
             Layout::row()
+                .wrap()
                 .gap(Space::Sm)
                 .pad(Space::Sm)
                 .align(Align::Center),

@@ -93,7 +93,8 @@ pub fn style(ui: &mut Ui, v: &View, paper: Paper, translucent: bool) {
         t.window.muted = ink.muted;
         t.label.fg = ink.text;
         t.label.muted = ink.muted;
-        t.editor.bg = None;
+        t.editor.bg = Some(bg);
+        t.editor.edge = Edge::Flat;
         t.editor.fg = ink.text;
         t.editor.muted = ink.muted;
         t.editor.selection_soft = ink.selection;

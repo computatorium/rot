@@ -122,9 +122,22 @@ impl ColorApp {
                 .pad(Space::Sm)
                 .grow(1.0),
         );
-        let picker = ui.add(main, ColorPicker::new(cur).alpha(true), Layout::default());
-        let format_row = ui.add(
+        let top = ui.add(
             main,
+            Container::new(),
+            Layout::row().gap(Space::Md).align(Align::Start),
+        );
+        let input = ui.add(
+            top,
+            Container::new(),
+            Layout::column()
+                .align(Align::Stretch)
+                .gap(Space::Sm)
+                .shrink(0.0),
+        );
+        let picker = ui.add(input, ColorPicker::new(cur).alpha(true), Layout::default());
+        let format_row = ui.add(
+            input,
             Container::new(),
             Layout::row().gap(Space::Sm).align(Align::Center),
         );
@@ -135,9 +148,11 @@ impl ColorApp {
             Layout::default(),
         );
         let rows = ui.add(
-            main,
+            top,
             Container::new(),
-            Layout::grid_cols(&[Track::Auto, Track::Fr(1.0), Track::Auto]).gap(Space::Sm),
+            Layout::grid_cols(&[Track::Auto, Track::Fr(1.0), Track::Auto])
+                .gap(Space::Sm)
+                .grow(1.0),
         );
         let mut values = Vec::new();
         let kinds = Format::ALL

@@ -204,6 +204,7 @@ impl CameraApp {
             main,
             Container::new(),
             Layout::row()
+                .wrap()
                 .gap(Space::Sm)
                 .pad(Space::Sm)
                 .align(Align::Center),
@@ -242,11 +243,7 @@ impl CameraApp {
             Layout::default().width(m.search_w),
         );
         let filters_button = ui.add(bar, Button::new("Filters"), Layout::default());
-        let rail = ui.add(
-            body,
-            Container::new(),
-            Layout::row().align(Align::Stretch),
-        );
+        let rail = ui.add(body, Container::new(), Layout::row().align(Align::Stretch));
         ui.add(rail, Separator::vertical(), Layout::default());
         let column = ui.add(
             rail,
@@ -541,9 +538,7 @@ impl CameraApp {
         self.shown = false;
         self.phase = Phase::Idle;
         self.next_token();
-        ui.update(self.overlay, |o| {
-            o.set_count(None) | o.set_timer(None)
-        });
+        ui.update(self.overlay, |o| o.set_count(None) | o.set_timer(None));
         let empty = notice.empty();
         self.notice = Some(notice);
         ui.update(self.preview, |v| {
@@ -590,6 +585,7 @@ impl CameraApp {
             .iter()
             .position(|c| Some(&c.path) == chosen.as_ref());
         let names: Vec<String> = self.cameras.iter().map(|c| c.name.clone()).collect();
+        ui.set_disabled(self.cameras_box, names.is_empty());
         ui.update(self.cameras_box, |c| {
             let a = c.set_items(names);
             c.set_value(at) | a
@@ -659,9 +655,7 @@ impl CameraApp {
         self.shown = false;
         self.phase = Phase::Idle;
         self.next_token();
-        ui.update(self.overlay, |o| {
-            o.set_count(None) | o.set_timer(None)
-        });
+        ui.update(self.overlay, |o| o.set_count(None) | o.set_timer(None));
         self.sync_controls(ui);
     }
 

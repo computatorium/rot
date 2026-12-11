@@ -321,7 +321,8 @@ fn thumbnail(args: Vec<String>) -> Result<()> {
 }
 
 pub fn run(sub: &str, args: Vec<String>) -> Option<Result<()>> {
-    if matches!(sub, "info" | "convert" | "thumbnail") && args.iter().any(|a| a == "-h" || a == "--help")
+    if matches!(sub, "info" | "convert" | "thumbnail")
+        && args.iter().any(|a| a == "-h" || a == "--help")
     {
         println!("{USAGE}");
         return Some(Ok(()));
