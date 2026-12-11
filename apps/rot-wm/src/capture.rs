@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use rot_layout::WindowId;
 use smithay::backend::allocator::Fourcc;
 use smithay::backend::renderer::damage::OutputDamageTracker;
-use smithay::backend::renderer::gles::{GlesRenderbuffer, GlesRenderer};
+use smithay::backend::renderer::gles::{GlesMapping, GlesRenderbuffer, GlesRenderer};
 use smithay::backend::renderer::sync::SyncPoint;
 use smithay::backend::renderer::{Bind, ExportMem, Offscreen};
 use smithay::output::{Output, WeakOutput};
@@ -72,6 +72,7 @@ struct Tracked {
     session: Session,
     size: Size<i32, BufferCoord>,
     damage: Option<OutputDamageTracker>,
+    canvas: Option<GlesRenderbuffer>,
 }
 
 pub struct Capture {
@@ -326,7 +327,7 @@ pub fn serve(c: &mut Core, r: &mut GlesRenderer, output: &Output, damaged: bool)
 enum Rendered {
     Dma(SyncPoint),
 
-    Shm(GlesRenderbuffer, SyncPoint),
+    Shm(GlesMapping, SyncPoint),
 }
 
 enum Damage {
@@ -334,34 +335,20 @@ enum Damage {
     Rects(Vec<Rectangle<i32, BufferCoord>>),
 }
 
-fn session_damage<E: smithay::backend::renderer::element::Element>(
-    c: &mut Core,
+fn to_buffer(rects: &[Rectangle<i32, Physical>]) -> Vec<Rectangle<i32, BufferCoord>> {
+    rects
+        .iter()
+        .map(|d| Rectangle::new((d.loc.x, d.loc.y).into(), (d.size.w, d.size.h).into()))
+        .collect()
+}
+
+fn judge(
+    found: Option<&Vec<Rectangle<i32, Physical>>>,
+    fresh: bool,
     p: &Pending,
-    size: Size<i32, Physical>,
-    scale: f64,
     transform: Transform,
-    elements: &[E],
 ) -> Option<Damage> {
-    let Reply::Ext { session, .. } = &p.reply else {
-        return Some(Damage::Full);
-    };
-    let Some(tracked) = c
-        .capture
-        .sessions
-        .iter_mut()
-        .find(|t| t.session == *session)
-    else {
-        return Some(Damage::Full);
-    };
-    let fresh = tracked.damage.is_none();
-    let dt = tracked
-        .damage
-        .get_or_insert_with(|| OutputDamageTracker::new(size, scale, transform));
-    let found = match dt.damage_output(1, elements) {
-        Ok((Some(rects), _)) => rects.clone(),
-        Ok((None, _)) => Vec::new(),
-        Err(_) => return Some(Damage::Full),
-    };
+    let found = found.map(|f| f.as_slice()).unwrap_or_default();
     if fresh || !p.wait_damage {
         return Some(Damage::Full);
     }
@@ -371,12 +358,77 @@ fn session_damage<E: smithay::backend::renderer::element::Element>(
     if transform != Transform::Normal {
         return Some(Damage::Full);
     }
-    Some(Damage::Rects(
-        found
-            .iter()
-            .map(|d| Rectangle::new((d.loc.x, d.loc.y).into(), (d.size.w, d.size.h).into()))
-            .collect(),
-    ))
+    Some(Damage::Rects(to_buffer(found)))
+}
+
+struct Scene<'a, E> {
+    elements: &'a [E],
+    clear: crate::theme::Color,
+    size: Size<i32, Physical>,
+    scale: f64,
+    transform: Transform,
+}
+
+fn render_session_shm<E>(
+    c: &mut Core,
+    r: &mut GlesRenderer,
+    p: &Pending,
+    sc: &Scene<'_, E>,
+) -> Result<Option<Option<(Rendered, Damage)>>, String>
+where
+    E: smithay::backend::renderer::element::RenderElement<GlesRenderer>,
+{
+    let Reply::Ext { session, .. } = &p.reply else {
+        return Ok(None);
+    };
+    let Some(tracked) = c.capture.sessions.iter_mut().find(|t| t.session == *session) else {
+        return Ok(None);
+    };
+    let fresh = tracked.damage.is_none() || tracked.canvas.is_none();
+    if fresh {
+        tracked.damage = Some(OutputDamageTracker::new(sc.size, sc.scale, sc.transform));
+        tracked.canvas = Some(
+            r.create_buffer(Fourcc::Xrgb8888, p.target.full)
+                .map_err(|e| format!("offscreen buffer: {e:?}"))?,
+        );
+    }
+    let (Some(dt), Some(canvas)) = (tracked.damage.as_mut(), tracked.canvas.as_mut()) else {
+        return Ok(None);
+    };
+    let mut fb = r.bind(canvas).map_err(|e| format!("bind: {e:?}"))?;
+    let age = usize::from(!fresh);
+    let res = dt
+        .render_output(r, &mut fb, age, sc.elements, sc.clear)
+        .map_err(|e| format!("render: {e:?}"))?;
+    let Some(damage) = judge(res.damage, fresh, p, sc.transform) else {
+        return Ok(Some(None));
+    };
+    let sync = res.sync;
+    let mapping = r
+        .copy_framebuffer(&fb, p.target.region, Fourcc::Xrgb8888)
+        .map_err(|e| format!("readback: {e:?}"))?;
+    Ok(Some(Some((Rendered::Shm(mapping, sync), damage))))
+}
+
+fn session_damage<E: smithay::backend::renderer::element::Element>(
+    c: &mut Core,
+    p: &Pending,
+    sc: &Scene<'_, E>,
+) -> Option<Damage> {
+    let Reply::Ext { session, .. } = &p.reply else {
+        return Some(Damage::Full);
+    };
+    let Some(tracked) = c.capture.sessions.iter_mut().find(|t| t.session == *session) else {
+        return Some(Damage::Full);
+    };
+    let fresh = tracked.damage.is_none();
+    let dt = tracked
+        .damage
+        .get_or_insert_with(|| OutputDamageTracker::new(sc.size, sc.scale, sc.transform));
+    match dt.damage_output(1, sc.elements) {
+        Ok((found, _)) => judge(found, fresh, p, sc.transform),
+        Err(_) => Some(Damage::Full),
+    }
 }
 
 fn render(
@@ -405,37 +457,46 @@ fn render(
             (crate::theme::CLEAR, scale, Transform::Normal)
         }
     };
-    let size: Size<i32, Physical> = (t.full.w, t.full.h).into();
-    let Some(damage) = session_damage(c, p, size, scale, transform, &elements) else {
-        elements.clear();
-        c.elements = elements;
-        return Ok(None);
+    let sc = Scene {
+        elements: &elements,
+        clear,
+        size: (t.full.w, t.full.h).into(),
+        scale,
+        transform,
     };
-    let mut dt = OutputDamageTracker::new(size, scale, transform);
     let res = (|| {
         if let Ok(d) = smithay::wayland::dmabuf::get_dmabuf(buffer) {
+            let Some(damage) = session_damage(c, p, &sc) else {
+                return Ok(None);
+            };
             let mut d = d.clone();
             let mut fb = r.bind(&mut d).map_err(|e| format!("bind dmabuf: {e:?}"))?;
+            let mut dt = OutputDamageTracker::new(sc.size, sc.scale, sc.transform);
             let res = dt
-                .render_output(r, &mut fb, 0, &elements, clear)
+                .render_output(r, &mut fb, 0, sc.elements, sc.clear)
                 .map_err(|e| format!("render: {e:?}"))?;
-            Ok(Rendered::Dma(res.sync))
-        } else {
-            let mut rb: GlesRenderbuffer = r
-                .create_buffer(Fourcc::Xrgb8888, t.full)
-                .map_err(|e| format!("offscreen buffer: {e:?}"))?;
-            let sync = {
-                let mut fb = r.bind(&mut rb).map_err(|e| format!("bind: {e:?}"))?;
-                dt.render_output(r, &mut fb, 0, &elements, clear)
-                    .map_err(|e| format!("render: {e:?}"))?
-                    .sync
-            };
-            Ok(Rendered::Shm(rb, sync))
+            return Ok(Some((Rendered::Dma(res.sync), damage)));
         }
+        if let Some(done) = render_session_shm(c, r, p, &sc)? {
+            return Ok(done);
+        }
+        let mut rb: GlesRenderbuffer = r
+            .create_buffer(Fourcc::Xrgb8888, t.full)
+            .map_err(|e| format!("offscreen buffer: {e:?}"))?;
+        let mut fb = r.bind(&mut rb).map_err(|e| format!("bind: {e:?}"))?;
+        let mut dt = OutputDamageTracker::new(sc.size, sc.scale, sc.transform);
+        let sync = dt
+            .render_output(r, &mut fb, 0, sc.elements, sc.clear)
+            .map_err(|e| format!("render: {e:?}"))?
+            .sync;
+        let mapping = r
+            .copy_framebuffer(&fb, t.region, Fourcc::Xrgb8888)
+            .map_err(|e| format!("readback: {e:?}"))?;
+        Ok(Some((Rendered::Shm(mapping, sync), Damage::Full)))
     })();
     elements.clear();
     c.elements = elements;
-    res.map(|rendered| Some((rendered, damage)))
+    res
 }
 
 const FENCE_POLL: Duration = Duration::from_millis(2);
@@ -492,10 +553,12 @@ fn complete(rot: &mut Rot, p: Pending, rendered: Rendered, damage: Damage) {
     }
     let res = match rendered {
         Rendered::Dma(_) => Ok(()),
-        Rendered::Shm(mut rb, _) => rot
-            .backend
-            .with_renderer(|r| read_back(r, &mut rb, &p.target, &p.buffer))
-            .unwrap_or_else(|| Err("renderer gone".into())),
+        Rendered::Shm(mapping, _) => {
+            let rects = copy_rects(&p, &damage);
+            rot.backend
+                .with_renderer(|r| read_back(r, &mapping, &p.target, &p.buffer, &rects))
+                .unwrap_or_else(|| Err("renderer gone".into()))
+        }
     };
     match res {
         Ok(()) => {
@@ -509,18 +572,27 @@ fn complete(rot: &mut Rot, p: Pending, rendered: Rendered, damage: Damage) {
     }
 }
 
+fn copy_rects(p: &Pending, damage: &Damage) -> Vec<Rectangle<i32, BufferCoord>> {
+    let whole = Rectangle::from_size(p.target.region.size);
+    match (&p.reply, damage) {
+        (Reply::Ext { frame, .. }, Damage::Rects(rects)) => rects
+            .iter()
+            .copied()
+            .chain(frame.damage())
+            .filter_map(|r| r.intersection(whole))
+            .collect(),
+        _ => vec![whole],
+    }
+}
+
 fn read_back(
     r: &mut GlesRenderer,
-    rb: &mut GlesRenderbuffer,
+    mapping: &GlesMapping,
     t: &Target,
     buffer: &WlBuffer,
+    rects: &[Rectangle<i32, BufferCoord>],
 ) -> Result<(), String> {
-    let fb = r.bind(rb).map_err(|e| format!("bind: {e:?}"))?;
-    let mapping = r
-        .copy_framebuffer(&fb, t.region, Fourcc::Xrgb8888)
-        .map_err(|e| format!("readback: {e:?}"))?;
-    drop(fb);
-    let pixels = r.map_texture(&mapping).map_err(|e| format!("map: {e:?}"))?;
+    let pixels = r.map_texture(mapping).map_err(|e| format!("map: {e:?}"))?;
     let w = usize::try_from(t.region.size.w).map_err(|_| "negative width".to_string())?;
     let h = usize::try_from(t.region.size.h).map_err(|_| "negative height".to_string())?;
     let row = w.checked_mul(4).ok_or("row overflow")?;
@@ -544,15 +616,26 @@ fn read_back(
             reason = "the client's shm pool is a raw mapping of len bytes"
         )]
         let pool = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
-        for (y, src) in pixels.chunks_exact(row).take(h).enumerate() {
-            let dst = y
-                .checked_mul(stride)
-                .and_then(|o| o.checked_add(offset))
-                .ok_or("offset overflow")?;
-            let end = dst.checked_add(row).ok_or("offset overflow")?;
-            pool.get_mut(dst..end)
-                .ok_or("buffer outside the pool")?
-                .copy_from_slice(src);
+        for rect in rects {
+            let x0 = usize::try_from(rect.loc.x).unwrap_or(0).min(w);
+            let x1 = usize::try_from(rect.loc.x + rect.size.w).unwrap_or(0).min(w);
+            let y0 = usize::try_from(rect.loc.y).unwrap_or(0).min(h);
+            let y1 = usize::try_from(rect.loc.y + rect.size.h).unwrap_or(0).min(h);
+            let (a, b) = (x0 * 4, x1 * 4);
+            for y in y0..y1 {
+                let src = y
+                    .checked_mul(row)
+                    .and_then(|s| pixels.get(s + a..s + b))
+                    .ok_or("readback outside the mapping")?;
+                let dst = y
+                    .checked_mul(stride)
+                    .and_then(|o| o.checked_add(offset + a))
+                    .ok_or("offset overflow")?;
+                let end = dst.checked_add(b - a).ok_or("offset overflow")?;
+                pool.get_mut(dst..end)
+                    .ok_or("buffer outside the pool")?
+                    .copy_from_slice(src);
+            }
         }
         Ok(())
     })
@@ -617,6 +700,7 @@ pub fn refresh(rot: &mut Rot) {
         if t.full != s.size {
             s.size = t.full;
             s.damage = None;
+            s.canvas = None;
             s.session.update_constraints(constraints(c, t.full));
             resized.push(s.session.as_ref());
         }
@@ -687,6 +771,7 @@ impl ImageCopyCaptureHandler for Rot {
             session,
             size: t.full,
             damage: None,
+            canvas: None,
         });
     }
 
