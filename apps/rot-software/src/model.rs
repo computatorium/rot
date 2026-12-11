@@ -141,7 +141,10 @@ pub fn paru_argv(names: &[String]) -> Result<Vec<String>> {
     {
         bail!("invalid package name {n:?}");
     }
-    let mut a: Vec<String> = ["paru", "-S", "--"].iter().map(|s| s.to_string()).collect();
+    let mut a: Vec<String> = ["paru", "-Syu", "--needed", "--"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
     a.extend(names.iter().cloned());
     Ok(a)
 }

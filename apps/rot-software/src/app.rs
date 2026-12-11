@@ -1142,13 +1142,21 @@ impl Software {
         };
         match r {
             Ok(rows) => {
+                let snapshot = matches!(x.t, Transaction::Upgrade { .. })
+                    .then(pacman::snapshot_note)
+                    .flatten();
                 x.note = if rows.is_empty() {
                     "Nothing to do.".into()
                 } else {
-                    match &x.warning {
-                        Some(w) => format!("{}\n{w}", model::summary(&rows)),
-                        None => model::summary(&rows),
-                    }
+                    [
+                        Some(model::summary(&rows)),
+                        x.warning.clone(),
+                        snapshot.map(String::from),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join("\n")
                 };
                 x.changes = rows;
                 x.stage = Stage::Review;

@@ -154,14 +154,16 @@ fn run_ops(question: &str, ops: &[Op], yes: bool) -> Result<bool> {
 }
 
 pub fn pacman(packages: &[&str]) -> Op {
-    let mut argv: Vec<String> = ["pacman", "-S", "--needed", "--noconfirm"]
-        .iter()
-        .map(|a| a.to_string())
-        .collect();
-    argv.extend(packages.iter().map(|p| p.to_string()));
     Op::Run {
-        what: format!("Install {}", packages.join(" ")),
-        argv,
+        what: format!(
+            "Install {} (a full system upgrade, after a snapshot)",
+            packages.join(" ")
+        ),
+        argv: [rot_core::helper::PATH, "pacman-install"]
+            .iter()
+            .chain(packages)
+            .map(|a| a.to_string())
+            .collect(),
         secret: false,
     }
 }

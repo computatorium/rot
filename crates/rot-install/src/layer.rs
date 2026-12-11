@@ -213,17 +213,10 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
                 "Install {TUIGREET_PACKAGE} (it provides {TUIGREET}), the replacement login screen."
             ));
             steps.push(Step::new(
-                format!("Install {TUIGREET_PACKAGE}"),
-                "pacman",
-                [
-                    "-S",
-                    "--needed",
-                    "--noconfirm",
-                    "--noprogressbar",
-                    "--",
-                    TUIGREET_PACKAGE,
-                ],
-                "Nothing was changed. Check the network and retry.",
+                format!("Install {TUIGREET_PACKAGE} (a full system upgrade, after a snapshot)"),
+                rot_core::helper::PATH,
+                ["pacman-install", TUIGREET_PACKAGE],
+                "Nothing of Rot was removed yet. Check the network and retry.",
             ));
         }
         steps.push(backup(GREETD_CONF, stamp));

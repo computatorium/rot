@@ -1438,10 +1438,12 @@ fn validate_target(target: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+pub const HOME_SUBVOL: &str = "@home";
+
 fn subvolumes(swapfile: bool) -> Vec<Subvolume> {
     let mut v: Vec<Subvolume> = [
         ("@", "/"),
-        ("@home", "/home"),
+        (HOME_SUBVOL, "/home"),
         ("@log", "/var/log"),
         ("@pkg", "/var/cache/pacman/pkg"),
         ("@snapshots", "/.snapshots"),

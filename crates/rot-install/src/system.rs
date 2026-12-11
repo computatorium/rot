@@ -420,35 +420,13 @@ impl<'a> Install<'a> {
 
     fn repos(&self, rot_server: Option<&str>) -> String {
         let i = &self.inputs;
-        let mut repos: Vec<Repository> = i
-            .catalog
-            .repositories_for(&i.facts.platform)
-            .into_iter()
-            .cloned()
-            .collect();
-        if let Some(server) = rot_server {
-            repos.retain(|r| r.id != "rot");
-            if let Some(mut rot) = i
-                .catalog
-                .repositories
-                .iter()
-                .find(|r| r.id == "rot")
-                .cloned()
-            {
-                rot.servers = vec![server.to_string()];
-                rot.published = true;
-                repos.push(rot);
-            }
-        }
-        let local = rot_server.is_some_and(|s| s.starts_with("file://"));
-        let refs: Vec<ConfRepo> = repos
-            .iter()
-            .map(|repo| ConfRepo {
-                repo,
-                sig_level: (local && repo.id == "rot").then_some(files::LOCAL_SIG_LEVEL),
-            })
-            .collect();
-        files::pacman_conf(i.live_pacman_conf, &refs, i.cfg.multilib)
+        pacman_conf_for(
+            i.catalog,
+            &i.facts.platform,
+            i.live_pacman_conf,
+            i.cfg.multilib,
+            rot_server,
+        )
     }
 
     pub fn target_pacman_conf(&self) -> String {
@@ -1137,6 +1115,37 @@ impl<'a> Install<'a> {
         rc.validate()?;
         Ok(rc)
     }
+}
+
+pub fn pacman_conf_for(
+    catalog: &Catalog,
+    platform: &str,
+    live_pacman_conf: &str,
+    multilib: bool,
+    rot_server: Option<&str>,
+) -> String {
+    let mut repos: Vec<Repository> = catalog
+        .repositories_for(platform)
+        .into_iter()
+        .cloned()
+        .collect();
+    if let Some(server) = rot_server {
+        repos.retain(|r| r.id != "rot");
+        if let Some(mut rot) = catalog.repositories.iter().find(|r| r.id == "rot").cloned() {
+            rot.servers = vec![server.to_string()];
+            rot.published = true;
+            repos.push(rot);
+        }
+    }
+    let local = rot_server.is_some_and(|s| s.starts_with("file://"));
+    let refs: Vec<ConfRepo> = repos
+        .iter()
+        .map(|repo| ConfRepo {
+            repo,
+            sig_level: (local && repo.id == "rot").then_some(files::LOCAL_SIG_LEVEL),
+        })
+        .collect();
+    files::pacman_conf(live_pacman_conf, &refs, multilib)
 }
 
 pub fn fstab_entries(plan: &Plan) -> Vec<FsEntry> {

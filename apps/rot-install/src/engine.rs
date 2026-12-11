@@ -13,7 +13,7 @@ use rot_core::pacman::SyncDb;
 use rot_install::config::{Facts, InstallConfig, StorageChoice};
 use rot_install::system::{
     Inputs, Install, LOG_PATH, PROVISIONAL_RECEIPT, ROOT_SECRET, TargetFiles, USER_SECRET,
-    check_user_free, firstboot_packages, firstboot_steps, missing_rot_repo,
+    check_user_free, firstboot_packages, firstboot_steps, missing_rot_repo, pacman_conf_for,
 };
 use rot_storage::{
     DiscoverOptions, Executor, Ids, LUKS_SECRET, Plan, Snapshot, Step, StepInput, SystemRunner,
@@ -93,11 +93,18 @@ impl Env {
         )
     }
 
-    fn sync_db(&self) -> Option<SyncDb> {
+    fn sync_db(&self, cfg: &InstallConfig) -> Option<SyncDb> {
         if self.firstboot {
             SyncDb::system().ok()
         } else {
-            SyncDb::refreshed().ok()
+            SyncDb::refreshed(&pacman_conf_for(
+                &self.catalog,
+                &self.facts.platform,
+                &self.live_pacman_conf,
+                cfg.multilib,
+                cfg.rot_repo.as_deref(),
+            ))
+            .ok()
         }
     }
 }
@@ -241,7 +248,7 @@ pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Resul
         cfg.rot_repo = env.rot_repo.clone();
     }
     let cfg = &cfg;
-    let sel = env.selection(cfg, env.sync_db().as_ref())?;
+    let sel = env.selection(cfg, env.sync_db(cfg).as_ref())?;
     if !env.firstboot
         && let Some(why) = missing_rot_repo(&env.catalog, cfg, &sel)
     {

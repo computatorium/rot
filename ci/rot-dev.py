@@ -116,6 +116,26 @@ def cmd_packages(args: argparse.Namespace) -> None:
         build_packages(args)
 
 BUILD_INFO = "rot-build.json"
+RELEASE_CONFIG = ROOT / "ci" / "release.toml"
+
+def release_signer() -> str:
+    signer = str(tomllib.loads(RELEASE_CONFIG.read_text()).get("signer", "")).replace(" ", "").upper()
+    if not re.fullmatch(r"[0-9A-F]{40}", signer):
+        die(f"set `signer` in {RELEASE_CONFIG.relative_to(ROOT)} to the 40-hex-digit fingerprint of the release signing key; "
+            "a release build accepts only tags signed by that key")
+    return signer
+
+def verify_release_tag(tag: str) -> None:
+    signer = release_signer()
+    r = subprocess.run(["git", "-C", ROOT, "verify-tag", "--raw", tag], capture_output=True, text=True)
+    signers: set[str] = set()
+    for line in r.stderr.splitlines():
+        fields = line.split()
+        if fields[:2] == ["[GNUPG:]", "VALIDSIG"] and len(fields) > 2:
+            signers |= {fields[2].upper(), fields[-1].upper()}
+    if r.returncode != 0 or signer not in signers:
+        die(f"{tag} is not signed by the release key {signer} ({RELEASE_CONFIG.relative_to(ROOT)}): "
+            "a release builds only from a tag with a good signature by that key")
 
 def source_ref(release: bool, ver: str, allow_dirty: bool) -> dict[str, str]:
     commit = run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture=True).strip()
@@ -128,8 +148,7 @@ def source_ref(release: bool, ver: str, allow_dirty: bool) -> dict[str, str]:
     tag = f"v{ver}"
     if dirty:
         die("a release build needs a clean working tree")
-    if subprocess.run(["git", "-C", ROOT, "verify-tag", tag], capture_output=True).returncode != 0:
-        die(f"git verify-tag {tag} failed: a release builds only from a tag signed by a key in your GnuPG keyring")
+    verify_release_tag(tag)
     tagged = run(["git", "-C", ROOT, "rev-parse", f"{tag}^{{commit}}"], capture=True).strip()
     if tagged != commit:
         die(f"HEAD is not {tag}: check out the tag to build the release")
@@ -467,6 +486,9 @@ def cmd_iso(args: argparse.Namespace) -> None:
         shutil.copytree(ROOT / "arch" / "iso" / boot, profile / boot, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("*.in"))
     repo.mkdir(parents=True)
+    release = build_kind(pkgs) == "release"
+    if not release:
+        note("development packages: the ISO is marked as a development build")
     for p in pkgs:
         shutil.copy2(p, repo)
     run(["repo-add", "-q", repo / "rot.db.tar.gz", *sorted(repo.glob("*.pkg.tar.zst"))])
@@ -478,6 +500,10 @@ def cmd_iso(args: argparse.Namespace) -> None:
     text = profiledef.read_text()
     for key in ("iso_name", "iso_label", "iso_version", "iso_publisher", "iso_application"):
         value = str(overlay[key]).replace('"', "").replace("'", "")
+        if not release and key == "iso_version":
+            value += "-dev"
+        elif not release and key == "iso_application":
+            value += " (development build)"
         line = f'{key}="{dated(value) if key in ISO_DATED else value}"'
         text = re.sub(rf"^{key}=.*$", line.replace("\\", "\\\\"), text, flags=re.M)
     profiledef.write_text(text)
@@ -1300,7 +1326,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--arch", choices=ARCHES, default="x86_64",
                    help="target architecture; aarch64 packages the cross-built binaries (see sysroot)")
     p.add_argument("--release", action="store_true",
-                   help="build the signed tag v<pkgver> (git verify-tag); without it the packages are marked as development builds")
+                   help="build the tag v<pkgver> signed by the release key in ci/release.toml; without it the packages are marked as development builds")
     p.set_defaults(fn=cmd_packages)
     p = sub.add_parser("vendor", help="vendor the locked crate sources for an offline build (target/vendor)")
     p.add_argument("--dir", help="destination (default target/vendor)")

@@ -91,6 +91,9 @@ pub struct Group {
     pub required: bool,
 
     #[serde(default)]
+    pub essential: bool,
+
+    #[serde(default)]
     pub removal_warning: Option<String>,
 
     #[serde(default)]
@@ -496,7 +499,7 @@ impl Catalog {
         sync: Option<&crate::pacman::SyncDb>,
     ) -> Result<Selection> {
         let mut sel = Selection::default();
-        let mut arch: BTreeMap<String, String> = BTreeMap::new();
+        let mut arch: BTreeMap<String, (String, bool)> = BTreeMap::new();
         for id in groups {
             let g = self
                 .group(id)
@@ -517,7 +520,9 @@ impl Catalog {
                 }
                 match s {
                     Source::Aur => sel.aur.insert(p.to_string()),
-                    Source::Arch => arch.insert(p.to_string(), id.clone()).is_none(),
+                    Source::Arch => arch
+                        .insert(p.to_string(), (id.clone(), g.required || g.essential))
+                        .is_none(),
                     Source::Rot | Source::External => sel.repo.insert(p.to_string()),
                 };
             }
@@ -530,7 +535,7 @@ impl Catalog {
         if selected.iter().any(|g| g.needs_headers) {
             for g in &selected {
                 for h in g.headers.iter().filter(|h| !excluded.contains(*h)) {
-                    arch.insert(h.clone(), g.id.clone());
+                    arch.insert(h.clone(), (g.id.clone(), true));
                 }
             }
         }
@@ -542,19 +547,28 @@ impl Catalog {
                 anyhow::bail!("{} is not available on {platform}", d.name);
             }
             for p in d.packages.iter().filter(|p| !excluded.contains(*p)) {
-                arch.insert(p.clone(), d.id.clone());
+                arch.insert(p.clone(), (d.id.clone(), true));
             }
             sel.repo
                 .extend(d.rot.iter().filter(|p| !excluded.contains(*p)).cloned());
             sel.aur
                 .extend(d.aur.iter().filter(|p| !excluded.contains(*p)).cloned());
         }
-        for (p, by) in arch {
+        let mut missing = Vec::new();
+        for (p, (by, essential)) in arch {
             if sel.repo.contains(&p) || sync.is_none_or(|db| db.resolves(&p)) {
                 sel.repo.insert(p);
+            } else if essential {
+                missing.push(format!("{p} ({by})"));
             } else {
                 sel.unavailable.insert(p, by);
             }
+        }
+        if !missing.is_empty() {
+            anyhow::bail!(
+                "the package repositories do not provide {}, which the system needs to start or to log in. Arch may have renamed or dropped them: update Rot's catalog, or check the mirrors and the repositories in pacman.conf",
+                missing.join(", ")
+            );
         }
         Ok(sel)
     }
