@@ -283,8 +283,8 @@ packages = ["bluez", "bluez-utils"]
 id = "desktop-base"
 name = "Desktop services"
 category = "desktop"
-description = "Polkit, portals, the keyring, the screen locker, XWayland, removable media, power management, the Rot login screen (tuigreet stays installed as its fallback) and the Rot default fonts."
-packages = ["polkit", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-desktop-portal-wlr", "gnome-keyring", "dconf", "swaylock", "xdg-user-dirs", "xdg-utils", "xorg-xwayland", "udisks2", "upower", "power-profiles-daemon", "inter-font", "ttf-ibm-plex", "terminus-font", "noto-fonts", "noto-fonts-emoji", "wl-clipboard", "greetd", "greetd-tuigreet"]
+description = "Polkit, portals, the keyring, XWayland, removable media, power management, the Rot login screen (tuigreet stays installed as its fallback) and the Rot default fonts."
+packages = ["polkit", "xdg-desktop-portal", "xdg-desktop-portal-gtk", "xdg-desktop-portal-wlr", "gnome-keyring", "dconf", "xdg-user-dirs", "xdg-utils", "xorg-xwayland", "udisks2", "upower", "power-profiles-daemon", "inter-font", "ttf-ibm-plex", "terminus-font", "noto-fonts", "noto-fonts-emoji", "wl-clipboard", "greetd", "greetd-tuigreet"]
 rot = ["rot-greeter"]
 
 [[group]]
@@ -647,8 +647,8 @@ name = "Rot"
 display = "wayland"
 session = "rot"
 login = "greetd"
-rot = ["rot-wm", "rot-defaults", "rot-launch", "rot-settings", "rot-monitor", "rot-software", "rot-explorer", "rot-shell"]
-packages = ["xorg-xwayland", "foot", "swaylock", "grim", "slurp", "wl-clipboard", "xdg-desktop-portal-wlr", "adwaita-cursors"]
+rot = ["rot-wm", "rot-lock", "rot-defaults", "rot-launch", "rot-settings", "rot-monitor", "rot-software", "rot-explorer", "rot-shell"]
+packages = ["xorg-xwayland", "foot", "grim", "slurp", "wl-clipboard", "xdg-desktop-portal-wlr", "adwaita-cursors"]
 
 [[desktop]]
 id = "sway"

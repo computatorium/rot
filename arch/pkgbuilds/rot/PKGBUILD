@@ -1,13 +1,13 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-greeter rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-lock rot-greeter rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
 arch=(x86_64 aarch64)
 url='https://github.com/computatorium/rot'
 license=(GPL-3.0-or-later)
-makedepends=(cargo python librsvg libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif lcms2 clang pkgconf mpv libglvnd)
+makedepends=(cargo python librsvg libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif lcms2 clang pkgconf mpv libglvnd pam)
 options=(!lto !debug !strip)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 
@@ -64,7 +64,6 @@ _rot_ui_app() {
 
 package_rot-cli() {
   pkgdesc='Rot system management command'
-  install=rot-cli.install
   depends=(gcc-libs glibc libxkbcommon xkeyboard-config pacman pacman-contrib fakeroot sudo curl systemd rot-data)
   optdepends=('polkit: rot-helper, the administrator actions of Rot Settings and Software (pkexec)'
               'cups: printer verbs of rot-helper (lpadmin, lpinfo)'
@@ -76,7 +75,6 @@ package_rot-cli() {
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot -t "$pkgdir/usr/bin"
   install -Dm755 target/release/rot-helper -t "$pkgdir/usr/lib/rot"
-  install -Dm644 arch/pam/rot-fingerprint -t "$pkgdir/usr/lib/pam.d"
   install -Dm644 arch/polkit/org.rot.helper.policy -t "$pkgdir/usr/share/polkit-1/actions"
   install -Dm644 man/*.1 -t "$pkgdir/usr/share/man/man1"
   install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
@@ -189,7 +187,7 @@ package_rot-shell-defaults() {
 
 package_rot-wm() {
   pkgdesc='Rot tiling Wayland compositor'
-  depends=(gcc-libs glibc libinput.so libseat.so mesa libxkbcommon.so libudev.so libdrm wayland rot-data liblcms2.so libheif.so adwaita-cursors systemd swaylock)
+  depends=(gcc-libs glibc libinput.so libseat.so mesa libxkbcommon.so libudev.so libdrm wayland rot-data liblcms2.so libheif.so adwaita-cursors systemd rot-lock)
   optdepends=('foot: terminal of the default Super+Return binding'
               'rot-launch: launcher of the default Super+d binding'
               'rot-shell: bar and notifications of the Rot session (user service of rot-session.target)'
@@ -206,6 +204,16 @@ package_rot-wm() {
   install -Dm644 apps/rot-wm/data/rot.desktop -t "$pkgdir/usr/share/wayland-sessions"
   install -Dm644 arch/systemd/rot-session.target -t "$pkgdir/usr/lib/systemd/user"
   install -Dm644 arch/portals/rot-portals.conf -t "$pkgdir/usr/share/xdg-desktop-portal"
+}
+
+package_rot-lock() {
+  pkgdesc='Rot lock screen: ext-session-lock with password and parallel fingerprint unlock through PAM'
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font libpam.so dbus liblcms2.so libheif.so)
+  optdepends=('fprintd: fingerprint unlock (lock.fingerprint)'
+              'upower: battery level on the lock screen')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-lock Lock
+  install -Dm644 arch/system/rot-lock/usr/lib/pam.d/rot-lock arch/system/rot-lock/usr/lib/pam.d/rot-lock-fingerprint -t "$pkgdir/usr/lib/pam.d"
 }
 
 package_rot-greeter() {

@@ -1,5 +1,0 @@
-pre_remove() {
-  if [ -f etc/pam.d/swaylock ]; then
-    usr/bin/sed -i '/^auth[[:space:]]\+include[[:space:]]\+rot-fingerprint[[:space:]]*$/d' etc/pam.d/swaylock
-  fi
-}
