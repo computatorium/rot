@@ -50,24 +50,26 @@ pub struct App {
 
 impl App {
     fn new(env: Env) -> Result<App> {
-        let (snap, snap_error) = if env.firstboot {
-            (None, None)
-        } else {
-            match engine::snapshot() {
-                Ok(s) => (Some(s), None),
-                Err(e) => (None, Some(format!("{e:#}"))),
-            }
-        };
         let detected = env.detected();
-        App::with(env, snap, snap_error, &detected)
+        let mut app = App::with(env, &detected)?;
+        app.read_disks();
+        Ok(app)
     }
 
-    fn with(
-        env: Env,
-        snap: Option<Snapshot>,
-        snap_error: Option<String>,
-        detected: &rot_core::hardware::Detected,
-    ) -> Result<App> {
+    fn read_disks(&mut self) {
+        if self.env.firstboot {
+            return;
+        }
+        let (snap, error) = match engine::snapshot() {
+            Ok(s) => (Some(s), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        };
+        self.picks = Choices::new(plans::groups(snap.as_ref(), &self.ids), self.picks.kind);
+        self.snap = snap;
+        self.snap_error = error;
+    }
+
+    fn with(env: Env, detected: &rot_core::hardware::Detected) -> Result<App> {
         let cfg = InstallConfig {
             hostname: "rot".into(),
             user: User {
@@ -93,14 +95,14 @@ impl App {
         let env = Arc::new(env);
         let ids = Ids::generate()?;
         Ok(App {
-            picks: Choices::new(plans::groups(snap.as_ref(), &ids)),
+            picks: Choices::default(),
             packages: packages::State::new(&env, &cfg, detected),
             locale: locale::State::new(&env, &cfg),
             user: user::State::new(&cfg),
             intro: intro::State::default(),
             env,
-            snap,
-            snap_error,
+            snap: None,
+            snap_error: None,
             ids,
             cfg,
             choice: None,
@@ -121,7 +123,14 @@ impl App {
         self.error = None;
         self.screen = next;
         match self.screen {
-            Screen::Kind | Screen::Disk => disk::enter(self),
+            Screen::Kind => {
+                self.read_disks();
+                if let Some(e) = &self.snap_error {
+                    self.error = Some(format!("The disks could not be read: {e}"));
+                }
+                disk::enter(self);
+            }
+            Screen::Disk => disk::enter(self),
             Screen::Storage => storage::enter(self),
             Screen::Review => review::enter(self),
             Screen::Progress => progress::enter(self),

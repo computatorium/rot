@@ -6,7 +6,7 @@ use rot_core::cli;
 
 use crate::engine::snapshot;
 use rot_install::layer;
-use rot_storage::remove::{self, EfiEntry, Removal};
+use rot_storage::remove::{self, EfiEntry, Installation, Removal};
 use rot_storage::textlog::TextLog;
 use rot_storage::{Executor, Receipt, Snapshot, Step, StepInput, SystemRunner, run_steps};
 use rot_sys::cancel::CancelToken;
@@ -119,13 +119,16 @@ fn passphrase(device: &str, given: &Cell<Option<Secret>>) -> Result<Secret> {
     crate::prompt_hidden(&format!("Passphrase of {device}: "))
 }
 
-fn find_receipt(
+fn find_installation(
     snap: &Snapshot,
     given: Option<&Path>,
     luks: &Cell<Option<Secret>>,
-) -> Result<Receipt> {
+) -> Result<Installation> {
     if let Some(p) = given {
-        return Receipt::load(p);
+        return Ok(Installation {
+            receipt: Receipt::load(p)?,
+            homes: None,
+        });
     }
     if !rot_sys::tools::is_root() {
         rot_core::usage!("reading the receipt from the disk needs root; or pass --receipt <file>");
@@ -143,7 +146,7 @@ fn find_receipt(
         } else {
             None
         };
-        match remove::read_receipt(p, pass.as_ref(), &CancelToken::new()) {
+        match remove::read_installation(p, pass.as_ref(), &CancelToken::new()) {
             Ok(r) => found.push((p.path.clone(), r)),
             Err(e) => eprintln!("{}: no receipt read ({e:#})", p.path),
         }
@@ -171,15 +174,23 @@ pub fn uninstall(o: &Opts, receipt: Option<&Path>) -> Result<()> {
         rot_core::usage!("removing an installation needs root; nothing was changed");
     }
     let snap = snapshot()?;
-    let receipt = find_receipt(&snap, receipt, &o.luks)?;
-    let removal: Removal =
-        remove::plan_removal(&receipt, &snap, &efi_entries(&snap)?).map_err(|r| anyhow!("{r}"))?;
+    let found = find_installation(&snap, receipt, &o.luks)?;
+    let removal: Removal = remove::plan_removal(
+        &found.receipt,
+        found.homes.as_deref(),
+        &snap,
+        &efi_entries(&snap)?,
+    )
+    .map_err(|r| anyhow!("{r}"))?;
     for l in removal.describe() {
         eprintln!("{l}");
     }
     let digest = removal.digest().map_err(|r| anyhow!("{r}"))?;
     eprintln!("Plan digest: {}", digest.get(..12).unwrap_or(&digest));
     if !o.dry_run {
+        if let Some(h) = removal.home_note() {
+            eprintln!("\n{h}");
+        }
         if !confirm("remove", o.yes)? {
             return Ok(());
         }

@@ -9,6 +9,7 @@ use rot_sys::cancel::CancelToken;
 use rot_core::cli::emit;
 use rot_core::fmt;
 use rot_core::usage;
+use rot_install::recovery::{self, Machine};
 
 use crate::ui;
 
@@ -75,6 +76,12 @@ pub enum SnapshotCmd {
     },
 
     #[command(
+        about = "Record this boot as the last known-good state",
+        long_about = "Take a snapshot of this boot, copy the running kernel and initramfs next to it on /boot and point the boot menu entry \"Rot, last known-good state\" at it; the previous known-good snapshot is deleted. Booting that entry starts the snapshot with a temporary writable layer; `sudo rot snapshot rollback N` from there keeps it. rot-known-good.timer runs this a few minutes after every boot. Needs root, snapper and systemd-boot with separate kernel images."
+    )]
+    KnownGood,
+
+    #[command(
         about = "Return the system to a snapshot",
         long_about = "Make a snapshot the new root file system. The current root is kept beside it under a new name, so a rollback can itself be undone. Reboot afterwards. Review the plan first with --dry-run.",
         after_help = "Examples:\n  sudo rot snapshot rollback 12 --dry-run\n  sudo rot snapshot rollback 12"
@@ -99,7 +106,7 @@ impl SnapshotCmd {
             SnapshotCmd::List { .. } => true,
             SnapshotCmd::Diff { path, .. } => path.is_none(),
             SnapshotCmd::Rollback { dry_run, .. } => *dry_run,
-            SnapshotCmd::Add { .. } | SnapshotCmd::Remove { .. } => false,
+            SnapshotCmd::Add { .. } | SnapshotCmd::Remove { .. } | SnapshotCmd::KnownGood => false,
         }
     }
 }
@@ -162,6 +169,7 @@ pub fn run(json: bool, yes: bool, cmd: Option<SnapshotCmd>) -> Result<()> {
                 DEFAULT_CONFIG,
                 &numbers,
                 &existing.iter().map(|s| s.number).collect::<Vec<_>>(),
+                recovery::known_good_number(),
             )
             .map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
             for n in &numbers {
@@ -204,7 +212,62 @@ pub fn run(json: bool, yes: bool, cmd: Option<SnapshotCmd>) -> Result<()> {
             device,
             dry_run,
         } => rollback(json, yes, number, device.as_deref(), dry_run),
+        SnapshotCmd::KnownGood => known_good(yes),
     }
+}
+
+fn known_good(yes: bool) -> Result<()> {
+    need_snapper()?;
+    if !rot_sys::tools::is_root() {
+        usage!("marking the known-good state needs root (sudo rot snapshot known-good)");
+    }
+    if !recovery::rescue_safe()
+        && let Some(step) = recovery::rescue_withdrawal()
+    {
+        run_logged("rescue", &[step])?;
+    }
+    let m = Machine::read().map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
+    if let Some(why) = m.skip_reason() {
+        eprintln!("Not marked: {why}.");
+        return Ok(());
+    }
+    let step = snapper::known_good_step(DEFAULT_CONFIG, &m.userdata())
+        .map_err(|e| rot_core::cli::Usage(format!("{e:#}")))?;
+    if !rot_core::cli::confirm(
+        "Snapshot this boot and make it the last known-good boot entry?",
+        yes,
+    )? {
+        rot_core::cli::declined();
+        return Ok(());
+    }
+    let out = ui::query(&step)?;
+    let Ok(number) = out.trim().parse::<u32>() else {
+        anyhow::bail!(
+            "snapper printed {:?} instead of the new snapshot number",
+            out.trim()
+        );
+    };
+    let Some(snap) = snapshot::list(std::path::Path::new("/.snapshots"))?
+        .into_iter()
+        .find(|e| e.number == number)
+    else {
+        anyhow::bail!("snapshot {number} was created but cannot be read from /.snapshots");
+    };
+    run_logged("known-good", &m.steps(&snap)?)?;
+    eprintln!(
+        "Snapshot {number} is the last known-good state; the boot menu entry \"Rot, last known-good state\" starts it."
+    );
+    Ok(())
+}
+
+fn run_logged(what: &str, steps: &[rot_storage::Step]) -> Result<()> {
+    let mut log = TextLog::open(None)?;
+    let cancel = CancelToken::new();
+    cancel.install_signal_handler()?;
+    let mut ex = Executor::new(&SystemRunner, &mut log);
+    ex.cancel = cancel;
+    run_steps(what, steps, &ex)?;
+    Ok(())
 }
 
 fn rollback(json: bool, yes: bool, number: u32, device: Option<&str>, dry_run: bool) -> Result<()> {

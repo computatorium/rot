@@ -71,6 +71,8 @@ pub struct ReceiptEsp {
     pub paths_written: Vec<String>,
 }
 
+pub const RECOVERY_DIR: &str = "rot";
+
 pub fn esp_path_ok(path: &str) -> bool {
     if path.is_empty() || path.contains(['\\', '\0']) {
         return false;
@@ -91,6 +93,7 @@ pub fn esp_path_ok(path: &str) -> bool {
     }
     match parts.as_slice() {
         ["EFI", "rot", _, ..] => true,
+        [dir] => *dir == RECOVERY_DIR,
         ["loader", "entries", name] => name.starts_with("rot"),
         ["loader", "loader.conf" | "random-seed"] => true,
         _ => false,
@@ -146,7 +149,7 @@ impl Receipt {
             && let Some(bad) = esp.paths_written.iter().find(|p| !esp_path_ok(p))
         {
             bail!(
-                "the receipt names {bad:?} as written on the EFI system partition; only relative paths under EFI/rot/, loader/entries/rot* or loader/loader.conf are accepted"
+                "the receipt names {bad:?} as written on the EFI system partition; only relative paths under EFI/rot/, loader/entries/rot*, loader/loader.conf, loader/random-seed or the {RECOVERY_DIR} directory are accepted"
             );
         }
         Ok(())

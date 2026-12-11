@@ -16,6 +16,7 @@ with `sudo rm /var/lib/pacman/db.lck`.";
 pub enum Msg {
     Startup {
         catalog: Result<Catalog, String>,
+        sync: Result<pacman::SyncDb, String>,
         pending: Result<Option<Recorded>, String>,
         platform: &'static str,
     },
@@ -50,6 +51,7 @@ fn pending() -> Result<Option<Recorded>, String> {
 pub fn startup(w: &Waker) {
     go(w, || Msg::Startup {
         catalog: text(Catalog::system()),
+        sync: text(pacman::SyncDb::system()),
         pending: pending(),
         platform: rot_sys::hw::system::current_platform().map_or("pc", |p| p.id()),
     });

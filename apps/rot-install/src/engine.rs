@@ -9,10 +9,11 @@ use std::sync::mpsc::Sender;
 use anyhow::{Context, Result, anyhow, bail};
 use rot_core::catalog::{Catalog, Selection};
 use rot_core::hardware::{Detected, Rules};
+use rot_core::pacman::SyncDb;
 use rot_install::config::{Facts, InstallConfig, StorageChoice};
 use rot_install::system::{
     Inputs, Install, LOG_PATH, PROVISIONAL_RECEIPT, ROOT_SECRET, TargetFiles, USER_SECRET,
-    check_user_free, firstboot_packages, firstboot_steps, missing_rot_repo,
+    check_user_free, firstboot_packages, firstboot_steps, missing_rot_repo, pacman_conf_for,
 };
 use rot_storage::{
     DiscoverOptions, Executor, Ids, LUKS_SECRET, Plan, Snapshot, Step, StepInput, SystemRunner,
@@ -81,14 +82,30 @@ impl Env {
         }
     }
 
-    pub fn selection(&self, cfg: &InstallConfig) -> Result<Selection> {
+    pub fn selection(&self, cfg: &InstallConfig, sync: Option<&SyncDb>) -> Result<Selection> {
         self.catalog.resolve(
             &cfg.groups(&self.catalog),
             cfg.desktop(&self.catalog),
             &cfg.exclude_packages,
             &self.facts.platform,
             cfg.multilib,
+            sync,
         )
+    }
+
+    fn sync_db(&self, cfg: &InstallConfig) -> Option<SyncDb> {
+        if self.firstboot {
+            SyncDb::system().ok()
+        } else {
+            SyncDb::refreshed(&pacman_conf_for(
+                &self.catalog,
+                &self.facts.platform,
+                &self.live_pacman_conf,
+                cfg.multilib,
+                cfg.rot_repo.as_deref(),
+            ))
+            .ok()
+        }
     }
 }
 
@@ -190,6 +207,7 @@ impl Prepared {
         for (g, why) in &self.sel.skipped {
             v.push(format!("Group {g} skipped: {why}."));
         }
+        v.extend(self.sel.unavailable_note());
         v.push(format!(
             "User {} ({}), host {}, {} / {} / {}.",
             self.cfg.user.name,
@@ -230,7 +248,7 @@ pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Resul
         cfg.rot_repo = env.rot_repo.clone();
     }
     let cfg = &cfg;
-    let sel = env.selection(cfg)?;
+    let sel = env.selection(cfg, env.sync_db(cfg).as_ref())?;
     if !env.firstboot
         && let Some(why) = missing_rot_repo(&env.catalog, cfg, &sel)
     {

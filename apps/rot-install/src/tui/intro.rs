@@ -19,13 +19,10 @@ pub fn draw_welcome(app: &App, f: &mut Frame, area: Rect) {
             "Press Enter to begin the installation."
         }),
     ];
-    if app.snap_error.is_some() {
+    if let Some(e) = &app.snap_error {
         l.push(Line::raw(""));
         l.push(Line::styled(
-            format!(
-                "The disks could not be read. Details are saved in {}.",
-                app.env.log_path.display()
-            ),
+            format!("The disks could not be read: {e}"),
             bold(),
         ));
     }

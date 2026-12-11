@@ -249,8 +249,16 @@ pub fn diff(
         &profile.excluded,
         platform,
         multilib,
+        crate::pacman::SyncDb::system().ok().as_ref(),
     )?;
     let wanted: BTreeSet<String> = sel.repo.union(&profile.packages).cloned().collect();
+    let mut skipped_groups: Vec<(String, String)> = sel.skipped.into_iter().collect();
+    skipped_groups.extend(sel.unavailable.into_iter().map(|(p, by)| {
+        (
+            by,
+            format!("only its package {p}, which is not in the package repositories any more (renamed or dropped by Arch)"),
+        )
+    }));
     let wanted_aur: BTreeSet<String> = sel.aur.union(&profile.aur).cloned().collect();
     Ok(Diff {
         install: wanted.difference(installed).cloned().collect(),
@@ -260,7 +268,7 @@ pub fn diff(
             .filter(|p| !wanted.contains(*p) && !wanted_aur.contains(*p))
             .cloned()
             .collect(),
-        skipped_groups: sel.skipped.into_iter().collect(),
+        skipped_groups,
         desktop_change: (profile.desktop.as_deref() != current_desktop)
             .then(|| (current_desktop.map(String::from), profile.desktop.clone())),
     })

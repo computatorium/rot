@@ -10,11 +10,15 @@ license=(GPL-3.0-or-later)
 makedepends=(cargo python librsvg libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif lcms2 clang pkgconf mpv libglvnd)
 options=(!lto !debug !strip)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
 
 prepare() {
   cd "$pkgbase-$pkgver"
-  export RUSTUP_TOOLCHAIN=stable
+  local pin
+  pin=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+  if [[ -z $pin || $(rustc --version) != "rustc $pin "* ]]; then
+    error "Rot builds with rustc ${pin:-?} (rust-toolchain.toml); this build uses $(rustc --version)"
+    return 1
+  fi
   if [[ -z ${ROT_PREBUILT_DIR:-} ]]; then
     cargo fetch --locked --target "$(rustc --print host-tuple)"
   fi
@@ -22,14 +26,14 @@ prepare() {
 
 build() {
   cd "$pkgbase-$pkgver"
-  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  export CARGO_TARGET_DIR=target
   local rot=target/release/rot
   if [[ -n ${ROT_PREBUILT_DIR:-} ]]; then
     mkdir -p target
     ln -sfn "$ROT_PREBUILT_DIR/release" target/release
     rot=$ROT_NATIVE_ROT
   else
-    cargo build --frozen --release --workspace --bins
+    cargo build --locked --offline --release --workspace --bins
   fi
   mkdir -p completions
   for sh in bash zsh fish; do
@@ -45,7 +49,7 @@ build() {
 
 check() {
   cd "$pkgbase-$pkgver"
-  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  export CARGO_TARGET_DIR=target
   ROT_DATA_DIR="$PWD/target/checkdata" "${ROT_NATIVE_ROT:-target/release/rot}" catalog check arch/catalog.toml
 }
 
@@ -78,7 +82,7 @@ package_rot-cli() {
   install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
   install -Dm644 completions/rot.zsh "$pkgdir/usr/share/zsh/site-functions/_rot"
   install -Dm644 completions/rot.fish "$pkgdir/usr/share/fish/vendor_completions.d/rot.fish"
-  install -Dm644 arch/systemd/rot-update-check.{service,timer} -t "$pkgdir/usr/lib/systemd/system"
+  install -Dm644 arch/systemd/rot-{update-check,known-good}.{service,timer} -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 arch/systemd/rot-charge-limit.service -t "$pkgdir/usr/lib/systemd/system"
   install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
   ln -s ../rot-charge-limit.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/rot-charge-limit.service"
@@ -185,7 +189,7 @@ package_rot-shell-defaults() {
 
 package_rot-wm() {
   pkgdesc='Rot tiling Wayland compositor'
-  depends=(gcc-libs glibc libinput seatd mesa libxkbcommon systemd-libs libdrm wayland rot-data lcms2 libheif adwaita-cursors systemd swaylock)
+  depends=(gcc-libs glibc libinput.so libseat.so mesa libxkbcommon.so libudev.so libdrm wayland rot-data liblcms2.so libheif.so adwaita-cursors systemd swaylock)
   optdepends=('foot: terminal of the default Super+Return binding'
               'rot-launch: launcher of the default Super+d binding'
               'rot-shell: bar and notifications of the Rot session (user service of rot-session.target)'
@@ -206,7 +210,7 @@ package_rot-wm() {
 
 package_rot-greeter() {
   pkgdesc='Rot greeter: the themed graphical login screen for greetd (hosted by rot-wm --greeter)'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data rot-wm rot-cli inter-font lcms2 libheif greetd systemd gnome-keyring)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data rot-wm rot-cli inter-font liblcms2.so libheif.so greetd systemd gnome-keyring)
   optdepends=('greetd-tuigreet: text fallback login screen (Settings, Login)'
               'orca: screen reader (rot-greeter exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -218,7 +222,7 @@ package_rot-greeter() {
 
 package_rot-install() {
   pkgdesc='Rot installer (graphical, terminal UI, unattended and first-boot modes)'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon inter-font lcms2 libheif
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so inter-font liblcms2.so libheif.so
            arch-install-scripts rot-data rot-cli dosfstools e2fsprogs
            btrfs-progs xfsprogs cryptsetup util-linux efibootmgr systemd ntfs-3g ntfsprogs)
   optdepends=('networkmanager: Wi-Fi in the graphical installer (nmcli)'
@@ -230,7 +234,7 @@ package_rot-install() {
 
 package_rot-launch() {
   pkgdesc='Rot application launcher (layer-shell overlay; dmenu-compatible chooser)'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font liblcms2.so libheif.so)
   optdepends=('foot: terminal for Terminal=true applications (launch.toml terminal)'
               'wl-clipboard: copy a calculator answer'
               'orca: screen reader (rot-launch exports AT-SPI via AccessKit)')
@@ -240,7 +244,7 @@ package_rot-launch() {
 
 package_rot-settings() {
   pkgdesc='Rot Settings: system-wide settings (appearance, displays, sound, network, power, windows, keyboard, default applications, users, login, updates, about)'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data rot-cli inter-font dbus lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data rot-cli inter-font dbus liblcms2.so libheif.so)
   optdepends=('polkit: update check timer, Login page configuration and printers (rot-helper via pkexec)'
               'accountsservice: Users page (add, remove, rename, administrator)'
               'cups: Printers page (printer queues are managed through rot-helper)'
@@ -264,7 +268,7 @@ package_rot-settings() {
 
 package_rot-monitor() {
   pkgdesc='Rot Monitor: processes, resources, systemd services and the journal'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus systemd lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font dbus systemd liblcms2.so libheif.so)
   optdepends=('polkit: start, stop and enable system services'
               'orca: screen reader (rot-monitor exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -273,7 +277,7 @@ package_rot-monitor() {
 
 package_rot-software() {
   pkgdesc='Rot Software: install, remove and update packages (pacman, AUR through paru)'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font rot-cli pacman pacman-contrib polkit curl lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font rot-cli pacman pacman-contrib polkit curl liblcms2.so libheif.so)
   optdepends=('foot: terminal for AUR installs (paru)'
               'paru: install AUR packages with PKGBUILD review'
               'xdg-utils: open Arch news in the browser'
@@ -285,7 +289,7 @@ package_rot-software() {
 
 package_rot-explorer() {
   pkgdesc='Rot Explorer: the file manager'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info libheif lcms2)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font xdg-utils shared-mime-info libheif.so liblcms2.so)
   optdepends=('foot: Open terminal here'
               'sshfs: connect to sftp:// servers'
               'gvfs-smb: connect to smb:// shares without administrator rights'
@@ -301,7 +305,7 @@ package_rot-explorer() {
 
 package_rot-clock() {
   pkgdesc='Rot Clock: world clocks, alarms, timers and a stopwatch (alarms are systemd user timers)'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus systemd pipewire sound-theme-freedesktop tzdata lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font dbus systemd pipewire sound-theme-freedesktop tzdata liblcms2.so libheif.so)
   optdepends=('orca: screen reader (rot-clock exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-clock Clock
@@ -310,7 +314,7 @@ package_rot-clock() {
 
 package_rot-editor() {
   pkgdesc='Rot Editor: text and code editor with tabs, split views, regex find and replace, syntax highlighting and sessions'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font ttf-ibm-plex lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font ttf-ibm-plex liblcms2.so libheif.so)
   optdepends=('orca: screen reader (rot-editor exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-editor Editor
@@ -318,7 +322,7 @@ package_rot-editor() {
 
 package_rot-image() {
   pkgdesc='Rot Image: picture viewer with browsing, slideshow and light editing'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info libheif lcms2)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font xdg-utils shared-mime-info libheif.so liblcms2.so)
   optdepends=('rot-explorer: Show in Explorer'
               'libjpeg-turbo: lossless JPEG rotate and flip (jpegtran)'
               'orca: screen reader (rot-image exports AT-SPI via AccessKit)')
@@ -329,7 +333,7 @@ package_rot-image() {
 package_rot-reader() {
   pkgdesc='Rot Reader: PDF, EPUB, XPS, FB2 and comic book reader with search, annotations and presentation mode'
   license=(AGPL-3.0-or-later)
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font xdg-utils shared-mime-info lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font xdg-utils shared-mime-info liblcms2.so libheif.so)
   optdepends=('cups: printing (lp)'
               'djvulibre: DjVu documents (ddjvu)'
               'ghostscript: PostScript documents (gs)'
@@ -341,7 +345,7 @@ package_rot-reader() {
 
 package_rot-shell() {
   pkgdesc='Rot shell: per-output bar (tags, title, clock, battery, volume, network) and notification daemon'
-  depends=(gcc-libs glibc fontconfig wayland rot-data inter-font dbus systemd lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland rot-data inter-font dbus systemd liblcms2.so libheif.so)
   optdepends=('rot-wm: tags and window titles (ext-workspace, wlr-foreign-toplevel)'
               'upower: battery module'
               'networkmanager: network module'
@@ -356,7 +360,7 @@ package_rot-shell() {
 
 package_rot-media() {
   pkgdesc='Rot Media: video and music player on libmpv'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus mpv libglvnd mesa lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font dbus libmpv.so libEGL.so mesa liblcms2.so libheif.so)
   optdepends=('yt-dlp: streaming sites'
               'orca: screen reader (rot-media exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -365,7 +369,7 @@ package_rot-media() {
 
 package_rot-calculate() {
   pkgdesc='Rot Calculate: calculator with scientific, programmer and financial modes, units, currencies and history'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font ttf-ibm-plex curl lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font ttf-ibm-plex curl liblcms2.so libheif.so)
   optdepends=('orca: screen reader (rot-calculate exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-calculate Calculate
@@ -373,7 +377,7 @@ package_rot-calculate() {
 
 package_rot-calendar() {
   pkgdesc='Rot Calendar: day, week, month, year and agenda views, recurring events, reminders and iCalendar import and export'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus systemd tzdata lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font dbus systemd tzdata liblcms2.so libheif.so)
   optdepends=('curl: CalDAV sync'
               'orca: screen reader (rot-calendar exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -383,7 +387,7 @@ package_rot-calendar() {
 
 package_rot-fonts() {
   pkgdesc='Rot Fonts: font browser, character map, comparison and per-user font installer'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font pacman lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font pacman liblcms2.so libheif.so)
   optdepends=('orca: screen reader (rot-fonts exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-fonts Fonts
@@ -391,7 +395,7 @@ package_rot-fonts() {
 
 package_rot-color() {
   pkgdesc='Rot Color: colour picker with screen eyedropper, colour spaces, contrast checks and palettes'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font grim slurp lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font grim slurp liblcms2.so libheif.so)
   optdepends=('orca: screen reader (rot-color exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-color Color
@@ -399,7 +403,7 @@ package_rot-color() {
 
 package_rot-secrets() {
   pkgdesc='Rot Secrets: passwords, keyrings, SSH keys and OpenPGP keys'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus lcms2 libheif)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font dbus liblcms2.so libheif.so)
   optdepends=('gnome-keyring: default Secret Service provider'
               'keepassxc: alternative Secret Service provider'
               'wl-clipboard: copy from the rot-secrets command line'

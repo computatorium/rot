@@ -45,15 +45,34 @@ struct Look {
     animation: bool,
 }
 
-struct Probe {
+struct Disks {
     snap: Option<Arc<Snapshot>>,
     error: Option<String>,
     groups: Vec<Group>,
+}
+
+impl Disks {
+    fn read(ids: &Ids) -> Disks {
+        let (snap, error) = match engine::snapshot() {
+            Ok(s) => (Some(Arc::new(s)), None),
+            Err(e) => (None, Some(format!("{e:#}"))),
+        };
+        Disks {
+            groups: disk::groups(snap.as_deref(), ids),
+            snap,
+            error,
+        }
+    }
+}
+
+struct Probe {
+    disks: Option<Disks>,
     model: Model,
 }
 
 enum Msg {
     Probe(Box<Probe>),
+    Disks(Box<Disks>),
     Net(network::Status),
     Wifi(Result<Vec<Wifi>, String>),
     Joined(Result<(), String>),
@@ -222,38 +241,35 @@ impl Installer {
         let Some(w) = &self.waker else { return };
         let (env, ids, cfg) = (self.env.clone(), self.ids.clone(), self.cfg.clone());
         let _ = w.spawn_job("probe", move || {
-            let (snap, error) = if env.firstboot {
-                (None, None)
-            } else {
-                match engine::snapshot() {
-                    Ok(s) => (Some(Arc::new(s)), None),
-                    Err(e) => (None, Some(format!("{e:#}"))),
-                }
-            };
-            let groups = if env.firstboot {
-                Vec::new()
-            } else {
-                disk::groups(snap.as_deref(), &ids)
-            };
+            let disks = (!env.firstboot).then(|| Disks::read(&ids));
             let model = Model::new(&env, &cfg, &env.detected());
-            Msg::Probe(Box::new(Probe {
-                snap,
-                error,
-                groups,
-                model,
-            }))
+            Msg::Probe(Box::new(Probe { disks, model }))
         });
     }
 
+    fn read_disks(&mut self) {
+        let Some(w) = &self.waker else { return };
+        let ids = self.ids.clone();
+        let _ = w.spawn_job("disks", move || Msg::Disks(Box::new(Disks::read(&ids))));
+    }
+
+    fn disks_read(&mut self, ui: &mut Ui, d: Disks) {
+        self.snap = d.snap;
+        self.picks = Choices::new(d.groups, self.picks.kind);
+        if let Some(e) = d.error {
+            self.fail(ui, format!("The disks could not be read: {e}"));
+        }
+        let focus = match self.screen {
+            Screen::Kind => self.enter_kind(ui),
+            Screen::Disk => self.enter_disk(ui),
+            _ => return,
+        };
+        ui.set_focus(Some(focus));
+    }
+
     fn probed(&mut self, ui: &mut Ui, p: Probe) {
-        self.snap = p.snap;
-        self.picks = Choices::new(p.groups);
-        if p.error.is_some() {
-            let log = self.env.log_path.display();
-            self.fail(
-                ui,
-                format!("The disks could not be read. Details are saved in {log}."),
-            );
+        if let Some(d) = p.disks {
+            self.disks_read(ui, d);
         }
         ui.set_hidden(self.w.welcome.busy, true);
         self.fill_packages(ui, &p.model);
@@ -434,7 +450,10 @@ impl Installer {
                 self.enter_network();
                 self.w.network.list.id()
             }
-            Screen::Kind => self.enter_kind(ui),
+            Screen::Kind => {
+                self.read_disks();
+                self.enter_kind(ui)
+            }
             Screen::Disk => self.enter_disk(ui),
             Screen::Storage => {
                 self.enter_storage(ui);
@@ -558,7 +577,7 @@ impl Installer {
             .iter()
             .map(|g| CardContent {
                 title: g.title.into(),
-                body: g.note().into(),
+                body: g.note().to_string(),
                 quiet: g.quiet,
                 ..CardContent::default()
             })
@@ -580,7 +599,7 @@ impl Installer {
                     .iter()
                     .map(|t| CardContent {
                         title: t.title.clone(),
-                        body: t.body.clone(),
+                        body: t.card_body(),
                         meta: t.path.clone(),
                         usage: (!t.usage.is_empty()).then(|| t.usage.clone()),
                         quiet: false,
@@ -588,8 +607,13 @@ impl Installer {
                     .collect()
             })
             .unwrap_or_default();
+        let enabled: Vec<bool> = self
+            .picks
+            .group()
+            .map(|g| g.targets.iter().map(Target::enabled).collect())
+            .unwrap_or_default();
         let parent = self.w.disk.cards;
-        self.disk_cards = self.rebuild(ui, parent, cards, self.picks.disk, &[]);
+        self.disk_cards = self.rebuild(ui, parent, cards, self.picks.disk, &enabled);
         self.disk_detail(ui);
         self.disk_cards
             .get(self.picks.disk.unwrap_or(0))
@@ -616,13 +640,13 @@ impl Installer {
     }
 
     fn disk_detail(&mut self, ui: &mut Ui) {
-        let (summary, warnings, detail) = match self.picks.target() {
-            Some(t) => (
-                t.summary.clone(),
-                t.warnings.join("\n"),
-                t.detail.join("\n"),
+        let (summary, warnings, detail) = match self.picks.target().map(|t| &t.plan) {
+            Some(Ok(p)) => (
+                p.summary.clone(),
+                p.warnings.join("\n"),
+                p.detail.join("\n"),
             ),
-            None => Default::default(),
+            _ => Default::default(),
         };
         self.show_plan(ui, self.w.disk.plan, summary, warnings, detail);
     }
@@ -1241,6 +1265,7 @@ impl App for Installer {
         let Ok(m) = msg.downcast::<Msg>() else { return };
         match *m {
             Msg::Probe(p) => self.probed(ui, *p),
+            Msg::Disks(d) => self.disks_read(ui, *d),
             Msg::Net(s) => self.net_status(ui, s),
             Msg::Wifi(l) => self.wifi_list(ui, l),
             Msg::Joined(r) => {

@@ -264,14 +264,25 @@ impl Recorded {
 
 const SYSTEM_DB: &str = "/var/lib/pacman";
 
-struct ScratchDb(std::path::PathBuf);
+struct ScratchDb {
+    dir: std::path::PathBuf,
+    config: Option<std::path::PathBuf>,
+}
 
 impl ScratchDb {
     fn path(&self) -> &std::path::Path {
-        &self.0
+        &self.dir
     }
 
-    fn synced() -> Result<ScratchDb> {
+    fn args(&self) -> Vec<std::ffi::OsString> {
+        let mut a = vec!["--dbpath".into(), self.dir.clone().into_os_string()];
+        if let Some(c) = &self.config {
+            a.extend(["--config".into(), c.clone().into_os_string()]);
+        }
+        a
+    }
+
+    fn synced(config: Option<&str>) -> Result<ScratchDb> {
         use std::os::unix::fs::DirBuilderExt;
         use std::sync::atomic::{AtomicU32, Ordering};
         static N: AtomicU32 = AtomicU32::new(0);
@@ -281,15 +292,20 @@ impl ScratchDb {
             N.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
-        let db = ScratchDb(dir);
+        let mut db = ScratchDb { dir, config: None };
+        if let Some(text) = config {
+            let path = db.dir.join("pacman.conf");
+            rot_sys::fsutil::atomic_write(&path, text.as_bytes(), 0o600)?;
+            db.config = Some(path);
+        }
         db.refresh()?;
         Ok(db)
     }
 
     fn refresh(&self) -> Result<()> {
         let system = std::path::Path::new(SYSTEM_DB);
-        std::os::unix::fs::symlink(system.join("local"), self.0.join("local"))?;
-        let sync = self.0.join("sync");
+        std::os::unix::fs::symlink(system.join("local"), self.dir.join("local"))?;
+        let sync = self.dir.join("sync");
         std::fs::create_dir(&sync)?;
         for e in std::fs::read_dir(system.join("sync"))?.flatten() {
             if e.path().extension().is_some_and(|x| x == "db") {
@@ -297,8 +313,8 @@ impl ScratchDb {
             }
         }
         let f = Cmd::tool("pacman")?
-            .args(["-Sy", "--dbpath"])
-            .arg(&self.0)
+            .arg("-Sy")
+            .args(self.args())
             .args(["--logfile", "/dev/null"])
             .env("LC_ALL", "C")
             .timeout(std::time::Duration::from_secs(600))
@@ -312,11 +328,71 @@ impl ScratchDb {
 
 impl Drop for ScratchDb {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
+pub struct SyncDb {
+    names: BTreeSet<String>,
+    scratch: Option<ScratchDb>,
+}
+
+impl SyncDb {
+    pub fn system() -> Result<SyncDb> {
+        SyncDb::load(None)
+    }
+
+    pub fn refreshed(config: &str) -> Result<SyncDb> {
+        SyncDb::load(Some(ScratchDb::synced(Some(config))?))
+    }
+
+    fn pacman(&self, args: &[&str]) -> Result<rot_sys::process::Finished> {
+        let mut c = Cmd::tool("pacman")?;
+        if let Some(db) = &self.scratch {
+            c = c.args(db.args());
+        }
+        c.args(args).env("LC_ALL", "C").capture(&CancelToken::new())
+    }
+
+    fn load(scratch: Option<ScratchDb>) -> Result<SyncDb> {
+        let mut db = SyncDb {
+            names: BTreeSet::new(),
+            scratch,
+        };
+        for args in [["-Slq"], ["-Sgq"]] {
+            let f = db.pacman(&args)?;
+            db.names
+                .extend(f.stdout_str().lines().map(str::trim).map(String::from));
+        }
+        db.names.retain(|n| !n.is_empty());
+        if db.names.is_empty() {
+            bail!("no package database is synchronized (run `sudo pacman -Sy`)");
+        }
+        Ok(db)
+    }
+
+    pub fn resolves(&self, name: &str) -> bool {
+        self.names.contains(name)
+            || (crate::catalog::valid_package_name(name)
+                && self
+                    .pacman(&["-Sp", "--print-format", "%n", "--", name])
+                    .is_ok_and(|f| f.success()))
+    }
+}
+
+pub const KEYRING_DB: &str = "/var/lib/rot/keyring-sync";
+
+pub fn snapshot_note() -> Option<&'static str> {
+    (!std::path::Path::new(SNAPPER_ROOT_CONFIG).exists()).then_some(
+        "No snapshot is taken before this update: the root file system is not set up for snapshots (btrfs with snapper).",
+    )
+}
+
 const KEYRINGS: [&str; 2] = ["archlinux-keyring", "rot-keyring"];
+
+pub const SNAPPER_ROOT_CONFIG: &str = "/etc/snapper/configs/root";
+
+const SNAP_PAC: &str = "snap-pac";
 
 pub const PRINT_FORMAT: &str = "%n %v %r %s";
 
@@ -397,31 +473,57 @@ impl Transaction {
         a
     }
 
-    pub fn commands(&self, no_confirm: bool, extra: &[&str]) -> Result<Vec<Vec<String>>> {
-        let mut all = Vec::new();
+    fn labeled(&self, no_confirm: bool, extra: &[&str]) -> Result<Vec<(String, Vec<String>)>> {
+        let mut all: Vec<(String, Vec<String>)> = Vec::new();
+        let words = |w: &[&str]| -> Vec<String> { w.iter().map(|s| s.to_string()).collect() };
         if matches!(self, Transaction::Upgrade { .. }) {
             let have = installed()?;
+            if std::path::Path::new(SNAPPER_ROOT_CONFIG).exists() && !have.contains(SNAP_PAC) {
+                all.push((
+                    "Snapshot the system before the update".into(),
+                    crate::snapshot::pre_update_argv(crate::snapshot::DEFAULT_CONFIG)?,
+                ));
+            }
             let keyrings: Vec<&str> = KEYRINGS
                 .iter()
                 .copied()
                 .filter(|k| have.contains(*k))
                 .collect();
             if !keyrings.is_empty() {
-                let mut a: Vec<String> = ["pacman", "-Sy", "--needed"]
-                    .into_iter()
-                    .map(String::from)
-                    .collect();
+                let local = format!("{SYSTEM_DB}/local");
+                let sync = format!("{KEYRING_DB}/sync");
+                let local_link = format!("{KEYRING_DB}/local");
+                all.push((
+                    "Prepare the separate database for the key refresh".into(),
+                    words(&["install", "-d", "-m", "0755", "--", sync.as_str()]),
+                ));
+                all.push((
+                    "Link it to the installed packages".into(),
+                    words(&["ln", "-sfn", "--", local.as_str(), local_link.as_str()]),
+                ));
+                let mut a = words(&["pacman", "--dbpath", KEYRING_DB, "-Sy", "--needed"]);
                 if no_confirm {
                     a.push("--noconfirm".into());
                 }
                 a.extend(extra.iter().map(|e| e.to_string()));
                 a.push("--".into());
                 a.extend(keyrings.into_iter().map(String::from));
-                all.push(a);
+                all.push((
+                    "Refresh the package signing keys (the system's package database is not touched)".into(),
+                    a,
+                ));
             }
         }
-        all.push(self.argv_with(no_confirm, extra));
+        all.push((String::new(), self.argv_with(no_confirm, extra)));
         Ok(all)
+    }
+
+    pub fn commands(&self, no_confirm: bool, extra: &[&str]) -> Result<Vec<Vec<String>>> {
+        Ok(self
+            .labeled(no_confirm, extra)?
+            .into_iter()
+            .map(|(_, a)| a)
+            .collect())
     }
 
     pub fn preview_argv(&self) -> Result<Vec<String>> {
@@ -449,7 +551,7 @@ impl Transaction {
     pub fn preview(&self) -> Result<String> {
         let mut argv = self.preview_argv()?;
         let scratch = match self {
-            Transaction::Upgrade { .. } => Some(ScratchDb::synced()?),
+            Transaction::Upgrade { .. } => Some(ScratchDb::synced(None)?),
             _ => None,
         };
         if let Some(db) = &scratch {
@@ -469,18 +571,30 @@ impl Transaction {
         Ok(f.stdout_str())
     }
 
-    pub fn step(&self, what: &str) -> Result<crate::step::Step> {
+    pub fn steps(&self, what: &str) -> Result<Vec<crate::step::Step>> {
+        use crate::step::Step;
         self.validate()?;
-        Ok(match self {
-            Transaction::CleanCache { .. } => crate::step::Step::new(what, self.argv(false)).root(),
-            _ => crate::step::Step::pacman(what, self.argv(false)),
-        })
+        if matches!(self, Transaction::CleanCache { .. }) {
+            return Ok(vec![Step::new(what, self.argv(false)).root()]);
+        }
+        Ok(self
+            .labeled(false, &[])?
+            .into_iter()
+            .map(|(label, argv)| match argv.first().map(String::as_str) {
+                Some("pacman") if label.is_empty() => Step::pacman(what, argv),
+                Some("pacman") => Step::pacman(&label, argv),
+                _ => Step::new(&label, argv).root(),
+            })
+            .collect())
     }
 
     pub fn run(&self, no_confirm: bool) -> Result<()> {
         self.validate()?;
         if matches!(self, Transaction::Upgrade { .. }) {
             crate::preflight::check()?;
+            if let Some(n) = snapshot_note() {
+                eprintln!("{n}");
+            }
         }
         for argv in self.commands(no_confirm, &[])? {
             eprintln!(

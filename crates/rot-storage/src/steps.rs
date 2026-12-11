@@ -392,6 +392,8 @@ pub fn steps(plan: &Plan) -> Vec<Step> {
                     "open",
                     "--type",
                     "luks2",
+                    "--allow-discards",
+                    "--persistent",
                     "--key-file=-",
                     &l.device,
                     &l.mapper,

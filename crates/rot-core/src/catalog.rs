@@ -91,6 +91,9 @@ pub struct Group {
     pub required: bool,
 
     #[serde(default)]
+    pub essential: bool,
+
+    #[serde(default)]
     pub removal_warning: Option<String>,
 
     #[serde(default)]
@@ -466,6 +469,23 @@ pub struct Selection {
     pub aur: BTreeSet<String>,
 
     pub skipped: BTreeMap<String, String>,
+
+    pub unavailable: BTreeMap<String, String>,
+}
+
+impl Selection {
+    pub fn unavailable_note(&self) -> Option<String> {
+        (!self.unavailable.is_empty()).then(|| {
+            format!(
+                "Not in the package repositories any more, so left out (renamed or dropped by Arch): {}.",
+                self.unavailable
+                    .iter()
+                    .map(|(p, by)| format!("{p} ({by})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+    }
 }
 
 impl Catalog {
@@ -476,8 +496,10 @@ impl Catalog {
         excluded: &BTreeSet<String>,
         platform: &str,
         multilib: bool,
+        sync: Option<&crate::pacman::SyncDb>,
     ) -> Result<Selection> {
         let mut sel = Selection::default();
+        let mut arch: BTreeMap<String, (String, bool)> = BTreeMap::new();
         for id in groups {
             let g = self
                 .group(id)
@@ -498,7 +520,10 @@ impl Catalog {
                 }
                 match s {
                     Source::Aur => sel.aur.insert(p.to_string()),
-                    _ => sel.repo.insert(p.to_string()),
+                    Source::Arch => arch
+                        .insert(p.to_string(), (id.clone(), g.required || g.essential))
+                        .is_none(),
+                    Source::Rot | Source::External => sel.repo.insert(p.to_string()),
                 };
             }
         }
@@ -509,8 +534,9 @@ impl Catalog {
             .collect();
         if selected.iter().any(|g| g.needs_headers) {
             for g in &selected {
-                sel.repo
-                    .extend(g.headers.iter().filter(|h| !excluded.contains(*h)).cloned());
+                for h in g.headers.iter().filter(|h| !excluded.contains(*h)) {
+                    arch.insert(h.clone(), (g.id.clone(), true));
+                }
             }
         }
         if let Some(d) = desktop {
@@ -520,15 +546,29 @@ impl Catalog {
             if !d.available_on(platform) {
                 anyhow::bail!("{} is not available on {platform}", d.name);
             }
-            sel.repo.extend(
-                d.packages
-                    .iter()
-                    .chain(&d.rot)
-                    .filter(|p| !excluded.contains(*p))
-                    .cloned(),
-            );
+            for p in d.packages.iter().filter(|p| !excluded.contains(*p)) {
+                arch.insert(p.clone(), (d.id.clone(), true));
+            }
+            sel.repo
+                .extend(d.rot.iter().filter(|p| !excluded.contains(*p)).cloned());
             sel.aur
                 .extend(d.aur.iter().filter(|p| !excluded.contains(*p)).cloned());
+        }
+        let mut missing = Vec::new();
+        for (p, (by, essential)) in arch {
+            if sel.repo.contains(&p) || sync.is_none_or(|db| db.resolves(&p)) {
+                sel.repo.insert(p);
+            } else if essential {
+                missing.push(format!("{p} ({by})"));
+            } else {
+                sel.unavailable.insert(p, by);
+            }
+        }
+        if !missing.is_empty() {
+            anyhow::bail!(
+                "the package repositories do not provide {}, which the system needs to start or to log in. Arch may have renamed or dropped them: update Rot's catalog, or check the mirrors and the repositories in pacman.conf",
+                missing.join(", ")
+            );
         }
         Ok(sel)
     }

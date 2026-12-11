@@ -7,8 +7,8 @@ pub const RESOLVED: &str = "systemd-resolved.service";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
-    #[default]
     Off,
+    #[default]
     Opportunistic,
     Strict,
 }
@@ -39,14 +39,6 @@ impl Mode {
 
 pub fn apply(mode: Mode) -> Result<(), String> {
     let dest = Path::new(DROP_IN);
-    if mode == Mode::Off {
-        match std::fs::remove_file(dest) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("{DROP_IN}: {e}")),
-        }
-        return service::restart(Manager::System, RESOLVED);
-    }
     let text = format!("[Resolve]\nDNSOverTLS={}\n", mode.resolved());
     rot_sys::fsutil::atomic_write(dest, text.as_bytes(), 0o644)
         .map_err(|e| format!("{DROP_IN}: {e:#}"))?;

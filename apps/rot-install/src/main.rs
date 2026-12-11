@@ -257,7 +257,7 @@ fn prompt_hidden(prompt: &str) -> Result<Secret> {
 }
 
 fn list_disks(env: &Env, json: bool) -> Result<()> {
-    let report = disks::report(&engine::snapshot()?);
+    let report = disks::report(&engine::snapshot()?, &rot_storage::Ids::generate()?);
     cli::emit(json, &report.disks, |_| {
         disks::print(&report, env.is_root())
     })

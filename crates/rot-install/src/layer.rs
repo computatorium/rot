@@ -8,6 +8,8 @@ use rot_storage::{Step, write_file_step};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 
+use crate::recovery;
+
 pub const KEYRING: &str = "rot-keyring";
 
 const TUIGREET_PACKAGE: &str = "greetd-tuigreet";
@@ -30,6 +32,8 @@ pub struct Facts {
     pub enabled_units: Vec<String>,
 
     pub keys: Vec<String>,
+
+    pub recovery: Vec<Step>,
 }
 
 fn greeter_of(conf: &str) -> Option<Greeter> {
@@ -130,6 +134,7 @@ impl Facts {
             greetd_owners,
             enabled_units,
             keys,
+            recovery: recovery::removal_steps(),
         })
     }
 }
@@ -208,17 +213,10 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
                 "Install {TUIGREET_PACKAGE} (it provides {TUIGREET}), the replacement login screen."
             ));
             steps.push(Step::new(
-                format!("Install {TUIGREET_PACKAGE}"),
-                "pacman",
-                [
-                    "-S",
-                    "--needed",
-                    "--noconfirm",
-                    "--noprogressbar",
-                    "--",
-                    TUIGREET_PACKAGE,
-                ],
-                "Nothing was changed. Check the network and retry.",
+                format!("Install {TUIGREET_PACKAGE} (a full system upgrade, after a snapshot)"),
+                rot_core::helper::PATH,
+                ["pacman-install", TUIGREET_PACKAGE],
+                "Nothing of Rot was removed yet. Check the network and retry.",
             ));
         }
         steps.push(backup(GREETD_CONF, stamp));
@@ -232,6 +230,13 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
             ["disable", u.as_str()],
             "Only configuration was changed so far (backups next to the files). Retry.",
         ));
+    }
+    if !f.recovery.is_empty() {
+        lines.push(format!(
+            "Delete Rot's rescue and last known-good boot entries, the kernel copies in {}, the writable known-good copy and the known-good snapshots.",
+            recovery::known_good_dir()
+        ));
+        steps.extend(f.recovery.iter().cloned());
     }
     let mut args = vec![
         "-Rs".to_string(),

@@ -414,7 +414,7 @@ impl Plan {
         }
         if let Some(l) = &self.luks {
             v.push(format!(
-                "Encrypt the root partition with LUKS2 (UUID {}) using your passphrase; open it as /dev/mapper/{}.",
+                "Encrypt the root partition with LUKS2 (UUID {}) using your passphrase; open it as /dev/mapper/{}. TRIM passes through to the disk (stored in the LUKS2 header), so SSDs stay fast; it reveals which blocks are unused, not their contents.",
                 l.uuid, l.mapper
             ));
         }
@@ -1438,10 +1438,12 @@ fn validate_target(target: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+pub const HOME_SUBVOL: &str = "@home";
+
 fn subvolumes(swapfile: bool) -> Vec<Subvolume> {
     let mut v: Vec<Subvolume> = [
         ("@", "/"),
-        ("@home", "/home"),
+        (HOME_SUBVOL, "/home"),
         ("@log", "/var/log"),
         ("@pkg", "/var/cache/pacman/pkg"),
         ("@snapshots", "/.snapshots"),

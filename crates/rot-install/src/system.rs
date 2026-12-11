@@ -2,16 +2,19 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use rot_core::boot::{ENTRIES, KernelImage};
 use rot_core::catalog::{Catalog, Repository, Selection, Source};
 use rot_core::greeter::{self, Greeter};
 use rot_storage::plan::{BootLocation, Plan, Role};
-use rot_storage::receipt::RECEIPT_PATH;
+use rot_storage::receipt::{RECEIPT_PATH, RECOVERY_DIR};
+use rot_storage::remove::EFI_ENTRY_PREFIX;
 use rot_storage::{
     DeviceCheck, Filesystem, Firmware, LUKS_SECRET, Receipt, Step, Swap, write_file_step,
 };
 
 use crate::config::{Facts, InstallConfig};
-use crate::files::{self, ConfRepo, FsEntry, Kernel, RootSpec};
+use crate::files::{self, ConfRepo, FsEntry, RootSpec};
+use crate::recovery;
 use crate::secure::{self, Op};
 
 pub const USER_SECRET: &str = "user";
@@ -298,7 +301,7 @@ pub struct Install<'a> {
     pub boot: Bootloader,
 
     pub packages: BTreeSet<String>,
-    pub kernels: Vec<Kernel>,
+    pub kernels: Vec<KernelImage>,
 }
 
 fn read_proc(path: &str) -> String {
@@ -324,11 +327,11 @@ fn stop_gpg_agents(t: &str) -> Vec<Step> {
     .collect()
 }
 
-fn kernels(packages: &BTreeSet<String>) -> Vec<Kernel> {
+fn kernels(packages: &BTreeSet<String>) -> Vec<KernelImage> {
     KERNELS
         .iter()
         .filter(|k| packages.contains(**k))
-        .filter_map(|k| Kernel::for_package(k))
+        .filter_map(|k| KernelImage::for_package(k))
         .collect()
 }
 
@@ -417,35 +420,13 @@ impl<'a> Install<'a> {
 
     fn repos(&self, rot_server: Option<&str>) -> String {
         let i = &self.inputs;
-        let mut repos: Vec<Repository> = i
-            .catalog
-            .repositories_for(&i.facts.platform)
-            .into_iter()
-            .cloned()
-            .collect();
-        if let Some(server) = rot_server {
-            repos.retain(|r| r.id != "rot");
-            if let Some(mut rot) = i
-                .catalog
-                .repositories
-                .iter()
-                .find(|r| r.id == "rot")
-                .cloned()
-            {
-                rot.servers = vec![server.to_string()];
-                rot.published = true;
-                repos.push(rot);
-            }
-        }
-        let local = rot_server.is_some_and(|s| s.starts_with("file://"));
-        let refs: Vec<ConfRepo> = repos
-            .iter()
-            .map(|repo| ConfRepo {
-                repo,
-                sig_level: (local && repo.id == "rot").then_some(files::LOCAL_SIG_LEVEL),
-            })
-            .collect();
-        files::pacman_conf(i.live_pacman_conf, &refs, i.cfg.multilib)
+        pacman_conf_for(
+            i.catalog,
+            &i.facts.platform,
+            i.live_pacman_conf,
+            i.cfg.multilib,
+            rot_server,
+        )
     }
 
     pub fn target_pacman_conf(&self) -> String {
@@ -559,6 +540,10 @@ impl<'a> Install<'a> {
         self.inputs.cfg.security.secure_boot
     }
 
+    fn rescue(&self) -> bool {
+        self.plan.luks.is_some() && !self.inputs.cfg.security.tpm2_unlock
+    }
+
     fn apply(&self, r: &Root, op: Op, v: &mut Vec<Step>) {
         v.push(match op {
             Op::Write {
@@ -638,7 +623,7 @@ impl<'a> Install<'a> {
             "the initramfs configuration is incomplete",
         ));
         v.push(r.note(
-            r.write("/etc/kernel/cmdline", &format!("{cmdline}\n"), 0o644),
+            r.write(secure::KERNEL_CMDLINE, &format!("{cmdline}\n"), 0o644),
             "the kernel command line file is missing",
         ));
         if !self.unified() {
@@ -664,6 +649,14 @@ impl<'a> Install<'a> {
         }
 
         self.bootloader_steps(&r, &cmdline, tf, &mut v)?;
+        if self.rescue() {
+            for path in recovery::SULOGIN_DROPINS {
+                v.push(r.note(
+                    r.write(path, recovery::SULOGIN_DROPIN, 0o644),
+                    "rescue mode asks for the root password, which is locked: start the installation medium to repair the system",
+                ));
+            }
+        }
         if self.shares_esp() {
             v.push(r.note(
                 r.cmd(
@@ -731,7 +724,7 @@ impl<'a> Install<'a> {
         })
     }
 
-    fn boot_entries(&self) -> Vec<(&Kernel, bool)> {
+    fn boot_entries(&self) -> Vec<(&KernelImage, bool)> {
         self.kernels
             .iter()
             .flat_map(|k| [(k, false), (k, true)])
@@ -750,6 +743,11 @@ impl<'a> Install<'a> {
         if self.shares_esp() && !self.plan.esp_loader_dir {
             v.push("systemd-boot itself writes loader/random-seed on the shared EFI system partition at every boot (no loader.conf option prevents it); the file is harmless to other systems and stays after Rot is removed, because the loader directory was already there.".into());
         }
+        v.push(if self.rescue() {
+            "Rescue mode: the boot menu offers a root shell for repairs; it is reached only after the disk passphrase.".into()
+        } else {
+            "Rescue mode is not offered, because nothing but the boot menu would stand between anyone at the keyboard and a root shell (root is locked and the disk is not protected by a passphrase at boot). To repair the system, start the Rot installation medium.".into()
+        });
         v.extend(grub_luks_keymap_warning(self.plan, keymap));
         v.extend(grub_pbkdf2_warning(self.plan));
         v.extend(self.secure_notes());
@@ -887,13 +885,32 @@ impl<'a> Install<'a> {
                 }
                 if !self.unified() {
                     for (k, fallback) in self.boot_entries() {
+                        let title = format!(
+                            "Rot ({}){}",
+                            k.package,
+                            if fallback {
+                                " (fallback initramfs)"
+                            } else {
+                                ""
+                            }
+                        );
                         v.push(r.note(
                             r.write(
-                                &format!("/boot/loader/entries/{}", k.entry_name(fallback)),
-                                &files::loader_entry(k, cmdline, fallback),
+                                &format!("{ENTRIES}/{}", k.entry_name(fallback)),
+                                &k.loader_entry(&title, "", fallback, cmdline),
                                 0o644,
                             ),
                             "the boot menu lacks this entry",
+                        ));
+                    }
+                    if let (true, Some(k)) = (self.rescue(), self.kernels.first()) {
+                        v.push(r.note(
+                            r.write(
+                                &format!("{ENTRIES}/{}", recovery::RESCUE_ENTRY),
+                                &recovery::rescue_entry(k, cmdline),
+                                0o644,
+                            ),
+                            "the boot menu has no rescue mode entry",
                         ));
                     }
                 }
@@ -908,7 +925,13 @@ impl<'a> Install<'a> {
                     ),
                 };
                 let gc = files::grub_cmdline(cmdline);
-                let mut vars = vec![("GRUB_CMDLINE_LINUX", gc.as_str())];
+                let mut vars = vec![
+                    ("GRUB_CMDLINE_LINUX", gc.as_str()),
+                    (
+                        "GRUB_DISABLE_RECOVERY",
+                        if self.rescue() { "false" } else { "true" },
+                    ),
+                ];
 
                 if self.plan.luks.is_some() && self.plan.boot == BootLocation::RootFs {
                     vars.push(("GRUB_ENABLE_CRYPTODISK", "y"));
@@ -1030,7 +1053,7 @@ impl<'a> Install<'a> {
     pub fn receipt(&self) -> Result<Receipt> {
         let i = &self.inputs;
         let mut rc = Receipt::from_plan(self.plan, i.rot_version, i.created);
-        let entries: Vec<String> = self
+        let mut entries: Vec<String> = self
             .boot_entries()
             .into_iter()
             .map(|(k, fb)| {
@@ -1041,6 +1064,9 @@ impl<'a> Install<'a> {
                 }
             })
             .collect();
+        if self.rescue() && !self.unified() && !self.boot.is_grub() {
+            entries.push(recovery::RESCUE_ENTRY.into());
+        }
         let mut esp_paths = Vec::new();
         match &self.boot {
             Bootloader::SystemdBoot => {
@@ -1050,6 +1076,8 @@ impl<'a> Install<'a> {
                     .collect();
                 if !self.unified() {
                     esp_paths.extend(entries.iter().map(|e| format!("loader/entries/{e}")));
+                    esp_paths.push(format!("loader/entries/{}", recovery::KNOWN_GOOD_ENTRY));
+                    esp_paths.push(RECOVERY_DIR.into());
                 }
             }
             Bootloader::SystemdBootShared => {
@@ -1057,7 +1085,7 @@ impl<'a> Install<'a> {
                     .iter()
                     .map(|e| format!("systemd-boot:{e}"))
                     .collect();
-                rc.boot_entries.push("efi-boot-entry:Rot".into());
+                rc.boot_entries.push(format!("{EFI_ENTRY_PREFIX}Rot"));
                 esp_paths.push(format!("EFI/rot/systemd-boot{}.efi", self.efi_arch()));
                 if self.plan.esp_loader_conf {
                     esp_paths.push("loader/loader.conf".into());
@@ -1071,7 +1099,7 @@ impl<'a> Install<'a> {
             } => {
                 rc.boot_entries = vec![
                     "grub:/boot/grub/grub.cfg".into(),
-                    "efi-boot-entry:rot".into(),
+                    format!("{EFI_ENTRY_PREFIX}rot"),
                 ];
                 esp_paths.push(format!("EFI/rot/grub{}.efi", self.efi_arch()));
             }
@@ -1087,6 +1115,37 @@ impl<'a> Install<'a> {
         rc.validate()?;
         Ok(rc)
     }
+}
+
+pub fn pacman_conf_for(
+    catalog: &Catalog,
+    platform: &str,
+    live_pacman_conf: &str,
+    multilib: bool,
+    rot_server: Option<&str>,
+) -> String {
+    let mut repos: Vec<Repository> = catalog
+        .repositories_for(platform)
+        .into_iter()
+        .cloned()
+        .collect();
+    if let Some(server) = rot_server {
+        repos.retain(|r| r.id != "rot");
+        if let Some(mut rot) = catalog.repositories.iter().find(|r| r.id == "rot").cloned() {
+            rot.servers = vec![server.to_string()];
+            rot.published = true;
+            repos.push(rot);
+        }
+    }
+    let local = rot_server.is_some_and(|s| s.starts_with("file://"));
+    let refs: Vec<ConfRepo> = repos
+        .iter()
+        .map(|repo| ConfRepo {
+            repo,
+            sig_level: (local && repo.id == "rot").then_some(files::LOCAL_SIG_LEVEL),
+        })
+        .collect();
+    files::pacman_conf(live_pacman_conf, &refs, multilib)
 }
 
 pub fn fstab_entries(plan: &Plan) -> Vec<FsEntry> {

@@ -12,6 +12,7 @@ libvirt enable libvirtd.socket
 avahi enable avahi-daemon.socket
 snapper enable snapper-timeline.timer
 snapper enable snapper-cleanup.timer
+snapper enable rot-known-good.timer btrfs
 networkmanager disable NetworkManager-wait-online.service
 smartmontools enable smartd.service
 btrfs-progs enable btrfs-scrub@-.timer btrfs

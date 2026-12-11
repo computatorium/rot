@@ -1,3 +1,4 @@
+use rot_core::boot::KernelImage;
 use rot_core::catalog::Repository;
 use rot_core::greeter::Greeter;
 
@@ -84,7 +85,7 @@ pub fn mkinitcpio_dropin(encrypted: bool, nvidia: bool) -> String {
     )
 }
 
-pub fn mkinitcpio_preset(kernel: &Kernel, unified: bool) -> String {
+pub fn mkinitcpio_preset(kernel: &KernelImage, unified: bool) -> String {
     let outputs = if unified {
         format!(
             "default_uki=\"{}\"\nfallback_uki=\"{}\"\n",
@@ -93,8 +94,9 @@ pub fn mkinitcpio_preset(kernel: &Kernel, unified: bool) -> String {
         )
     } else {
         format!(
-            "default_image=\"/boot/{initramfs}.img\"\nfallback_image=\"/boot/{initramfs}-fallback.img\"\n",
-            initramfs = kernel.initramfs
+            "default_image=\"/boot/{}\"\nfallback_image=\"/boot/{}\"\n",
+            kernel.initrd(false),
+            kernel.initrd(true)
         )
     };
     format!(
@@ -113,67 +115,6 @@ pub fn loader_conf(default_entry: &str) -> String {
 
 pub fn shared_loader_conf(default_entry: &str) -> String {
     format!("default {default_entry}\ntimeout 5\nconsole-mode keep\neditor no\n")
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Kernel {
-    pub package: String,
-
-    pub image: String,
-
-    pub initramfs: String,
-}
-
-impl Kernel {
-    pub fn for_package(package: &str) -> Option<Kernel> {
-        let (image, initramfs) = match package {
-            "linux" | "linux-lts" | "linux-zen" | "linux-hardened" | "linux-asahi" => {
-                (format!("vmlinuz-{package}"), format!("initramfs-{package}"))
-            }
-
-            "linux-aarch64" => ("Image".to_string(), "initramfs-linux".to_string()),
-            _ => return None,
-        };
-        Some(Kernel {
-            package: package.into(),
-            image,
-            initramfs,
-        })
-    }
-
-    pub fn preset(&self) -> &str {
-        self.initramfs
-            .strip_prefix("initramfs-")
-            .unwrap_or(&self.initramfs)
-    }
-
-    pub fn uki_name(&self, fallback: bool) -> String {
-        format!(
-            "rot-{}{}.efi",
-            self.package,
-            if fallback { "-fallback" } else { "" }
-        )
-    }
-
-    pub fn entry_name(&self, fallback: bool) -> String {
-        format!(
-            "rot-{}{}.conf",
-            self.package,
-            if fallback { "-fallback" } else { "" }
-        )
-    }
-}
-
-pub fn loader_entry(kernel: &Kernel, cmdline: &str, fallback: bool) -> String {
-    let (suffix, label) = if fallback {
-        ("-fallback", " (fallback initramfs)")
-    } else {
-        ("", "")
-    };
-    format!(
-        "title   Rot ({}){label}\nlinux   /{}\ninitrd  /{}{suffix}.img\noptions {cmdline}\n",
-        kernel.package, kernel.image, kernel.initramfs
-    )
 }
 
 pub fn grub_cmdline(cmdline: &str) -> String {

@@ -2,11 +2,12 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
+use rot_core::boot::KernelImage;
 use rot_core::boot::{self, Loader};
 use rot_core::cli::{confirm, declined, emit};
 use rot_core::fmt;
 use rot_core::usage;
-use rot_install::files::Kernel;
+use rot_install::recovery;
 use rot_install::secure::{self, Firmware, Op};
 use rot_sys::fsutil;
 use rot_sys::process::Cmd;
@@ -65,30 +66,17 @@ pub fn need_root(what: &str) -> Result<()> {
     Ok(())
 }
 
-fn kernels() -> Result<Vec<Kernel>> {
+fn kernels() -> Result<Vec<KernelImage>> {
     let mut out = Vec::new();
     for entry in std::fs::read_dir(PRESETS).with_context(|| format!("reading {PRESETS}"))? {
         let path = entry?.path();
-        let Some(name) = path
+        if let Some(k) = path
             .file_name()
             .and_then(|n| n.to_str())
             .and_then(|n| n.strip_suffix(".preset"))
-        else {
-            continue;
-        };
-        let text = fsutil::read_capped(&path, 64 << 10)?;
-        let image = text
-            .lines()
-            .find_map(|l| l.trim().strip_prefix("ALL_kver="))
-            .map(|v| v.trim_matches(['\'', '"']))
-            .and_then(|v| v.rsplit('/').next())
-            .filter(|v| !v.is_empty());
-        if let Some(image) = image {
-            out.push(Kernel {
-                package: name.into(),
-                image: image.into(),
-                initramfs: format!("initramfs-{name}"),
-            });
+            .and_then(KernelImage::for_package)
+        {
+            out.push(k);
         }
     }
     out.sort_by(|a, b| a.package.cmp(&b.package));
@@ -106,7 +94,25 @@ fn efi_arch() -> Result<&'static str> {
     }
 }
 
+fn step_op(s: rot_storage::Step) -> Op {
+    Op::Run {
+        what: s.label,
+        argv: std::iter::once(s.program).chain(s.args).collect(),
+        secret: false,
+    }
+}
+
 pub fn execute(question: &str, ops: &[Op], yes: bool) -> Result<()> {
+    if run_ops(question, ops, yes)?
+        && !recovery::rescue_safe()
+        && let Some(step) = recovery::rescue_withdrawal()
+    {
+        run_ops(&step.label.clone(), &[step_op(step)], true)?;
+    }
+    Ok(())
+}
+
+fn run_ops(question: &str, ops: &[Op], yes: bool) -> Result<bool> {
     for op in ops {
         match op {
             Op::Write { path, .. } => eprintln!("Write {path}"),
@@ -115,7 +121,7 @@ pub fn execute(question: &str, ops: &[Op], yes: bool) -> Result<()> {
     }
     if !confirm(question, yes)? {
         declined();
-        return Ok(());
+        return Ok(false);
     }
     for op in ops {
         match op {
@@ -144,18 +150,20 @@ pub fn execute(question: &str, ops: &[Op], yes: bool) -> Result<()> {
             }
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 pub fn pacman(packages: &[&str]) -> Op {
-    let mut argv: Vec<String> = ["pacman", "-S", "--needed", "--noconfirm"]
-        .iter()
-        .map(|a| a.to_string())
-        .collect();
-    argv.extend(packages.iter().map(|p| p.to_string()));
     Op::Run {
-        what: format!("Install {}", packages.join(" ")),
-        argv,
+        what: format!(
+            "Install {} (a full system upgrade, after a snapshot)",
+            packages.join(" ")
+        ),
+        argv: [rot_core::helper::PATH, "pacman-install"]
+            .iter()
+            .chain(packages)
+            .map(|a| a.to_string())
+            .collect(),
         secret: false,
     }
 }
@@ -187,6 +195,7 @@ fn enable(yes: bool) -> Result<()> {
     ops.extend(secure::key_ops(arch));
     ops.extend(secure::uki_ops(&kernels));
     ops.push(secure::retire_entries(&kernels));
+    ops.extend(recovery::known_good_removal().into_iter().map(step_op));
     ops.push(Op::Run {
         what: "Build the signed unified kernel images".into(),
         argv: vec!["mkinitcpio".into(), "-P".into()],
