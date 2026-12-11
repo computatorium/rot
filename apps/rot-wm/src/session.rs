@@ -422,7 +422,7 @@ impl Rot {
             }
         }
 
-        crate::backend::set_power(self, on);
+        crate::backend::udev::set_power(self, on);
         self.sync_suspended();
         if on {
             self.c.startup.idle.activity(Instant::now());

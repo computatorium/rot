@@ -56,13 +56,6 @@ pub fn transform(t: OutputTransform) -> Transform {
     }
 }
 
-pub fn render(rot: &mut Rot, output: &Output) {
-    if rot.c.dpms_off {
-        return;
-    }
-    udev::render(rot, output);
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct OffHead {
     pub name: String,
@@ -162,31 +155,6 @@ pub fn apply_output_settings(
         rot.output_changed(output);
     }
     Ok(())
-}
-
-pub fn gamma_size(rot: &Rot, output: &Output) -> u32 {
-    udev::gamma_size(rot, output)
-}
-
-pub fn set_gamma(rot: &mut Rot, output: &Output, ramp: Option<Vec<u16>>) -> Result<(), String> {
-    udev::set_gamma(rot, output, ramp)
-}
-
-pub fn sync_enabled(rot: &mut Rot) {
-    udev::sync_enabled(rot);
-}
-
-pub fn set_leds(rot: &mut Rot, leds: smithay::input::keyboard::LedState) {
-    rot.backend.set_leds(leds);
-}
-
-pub fn set_power(rot: &mut Rot, on: bool) {
-    udev::set_power(rot, on);
-}
-
-pub fn apply_pointer_config(rot: &mut Rot) {
-    let input = rot.c.config.raw.input.clone();
-    rot.backend.configure_devices(&input);
 }
 
 pub fn take_feedback(

@@ -604,7 +604,7 @@ impl SeatHandler for Rot {
     }
 
     fn led_state_changed(&mut self, _seat: &Seat<Self>, leds: smithay::input::keyboard::LedState) {
-        crate::backend::set_leds(self, leds);
+        self.backend.set_leds(leds);
     }
 
     fn cursor_image(&mut self, _seat: &Seat<Self>, image: CursorImageStatus) {

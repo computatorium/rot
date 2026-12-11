@@ -498,7 +498,7 @@ fn run_config(rot: &mut Rot, cfg: &ZwlrOutputConfigurationV1, data: &ConfigData,
         let key = rot.c.output_key(name);
         rot.c.output_runtime.insert(key, *s);
     }
-    crate::backend::sync_enabled(rot);
+    crate::backend::udev::sync_enabled(rot);
     let mut done: Vec<String> = Vec::new();
     for (name, s) in &plan {
         let Some(o) = rot
@@ -529,7 +529,7 @@ fn run_config(rot: &mut Rot, cfg: &ZwlrOutputConfigurationV1, data: &ConfigData,
                     }
                 }
             }
-            crate::backend::sync_enabled(rot);
+            crate::backend::udev::sync_enabled(rot);
             cfg.failed();
             rot.outputs_changed();
             return;

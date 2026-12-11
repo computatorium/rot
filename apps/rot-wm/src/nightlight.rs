@@ -205,7 +205,7 @@ impl Rot {
             }
             let ramp = match warm {
                 Some(k) => {
-                    let size = crate::backend::gamma_size(self, &output) as usize;
+                    let size = crate::backend::udev::gamma_size(self, &output) as usize;
                     if size == 0 {
                         continue;
                     }
@@ -215,7 +215,7 @@ impl Rot {
                 None => continue,
             };
             let on = ramp.is_some();
-            match crate::backend::set_gamma(self, &output, ramp) {
+            match crate::backend::udev::set_gamma(self, &output, ramp) {
                 Ok(()) if on => {
                     self.c.night.applied.insert(name);
                 }

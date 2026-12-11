@@ -1016,6 +1016,9 @@ where
 }
 
 pub fn render(rot: &mut Rot, output: &Output) {
+    if rot.c.dpms_off {
+        return;
+    }
     let refresh = refresh_interval(output);
     let Rot { backend, c } = rot;
     let u = backend;

@@ -1352,7 +1352,7 @@ impl Rot {
             return;
         }
         e.redraw.needed = false;
-        crate::backend::render(self, output);
+        crate::backend::udev::render(self, output);
     }
 
     pub fn frame_done(&mut self, output: &Output) {
@@ -1594,7 +1594,7 @@ impl Rot {
                 for o in outs {
                     crate::backend::apply_output_config(self, &o);
                 }
-                crate::backend::sync_enabled(self);
+                crate::backend::udev::sync_enabled(self);
                 info!("configuration reloaded");
             }
             Err(e) => {
@@ -1631,7 +1631,8 @@ impl Rot {
             }
             k.change_repeat_info(kb.repeat_rate, kb.repeat_delay);
         }
-        crate::backend::apply_pointer_config(self);
+        let input = self.c.config.raw.input.clone();
+        self.backend.configure_devices(&input);
     }
 
     fn target_output(&self, t: &OutputTarget) -> Option<OutputId> {
