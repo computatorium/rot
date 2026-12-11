@@ -4640,6 +4640,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-plex"
+version = "0.1.0"
+dependencies = [
+ "async-io",
+ "getrandom 0.3.4",
+ "rot-core",
+ "rot-desktop",
+ "rot-sys",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rot-reader"
 version = "0.1.0"
 dependencies = [
