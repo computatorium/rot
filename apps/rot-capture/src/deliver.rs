@@ -8,13 +8,65 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use serde::Serialize;
 
-use crate::config::ImageFormat;
-use crate::grab::Pixels;
+use crate::media::ImageFormat;
 
 const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(10);
 const TOAST_WAIT: Duration = Duration::from_secs(60);
 const MAX_NAME_TRIES: u32 = 1000;
 const FILE_MODE: u32 = 0o600;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Brand {
+    pub name: &'static str,
+    pub software: &'static str,
+    pub stem: &'static str,
+}
+
+pub const CAPTURE: Brand = Brand {
+    name: "Capture",
+    software: "Rot Capture",
+    stem: "capture",
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pixels {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Open,
+    Reveal,
+    Edit,
+    Copy,
+    Delete,
+}
+
+impl Action {
+    fn key(self) -> &'static str {
+        match self {
+            Action::Open => "open",
+            Action::Reveal => "reveal",
+            Action::Edit => "edit",
+            Action::Copy => "copy",
+            Action::Delete => "delete",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Action> {
+        [
+            Action::Open,
+            Action::Reveal,
+            Action::Edit,
+            Action::Copy,
+            Action::Delete,
+        ]
+        .into_iter()
+        .find(|a| a.key() == key)
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -26,6 +78,7 @@ pub enum Target {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Out {
+    pub brand: Brand,
     pub format: ImageFormat,
     pub quality: u8,
     pub target: Target,
@@ -42,7 +95,7 @@ pub struct Delivered {
     pub copied: bool,
 }
 
-pub fn stamp(pattern: &str) -> String {
+pub fn stamp(pattern: &str, brand: Brand) -> String {
     let now = jiff::Zoned::now();
     let name = rot_core::locale::strftime(&now, pattern);
     let clean: String = name
@@ -51,7 +104,7 @@ pub fn stamp(pattern: &str) -> String {
         .collect();
     let clean = clean.trim().trim_start_matches('.').to_string();
     if clean.is_empty() {
-        "capture".to_string()
+        brand.stem.to_string()
     } else {
         clean
     }
@@ -74,10 +127,10 @@ pub fn reserve(dir: &Path, stem: &str, ext: &str) -> Result<PathBuf> {
     bail!("no free file name for {stem}.{ext} in {}", dir.display())
 }
 
-fn encode(px: &Pixels, format: ImageFormat, quality: u8) -> Result<Vec<u8>> {
+fn encode(px: &Pixels, format: ImageFormat, quality: u8, brand: Brand) -> Result<Vec<u8>> {
     let opts = rot_codec::EncodeOptions {
         quality,
-        text: vec![("Software".into(), "Rot Capture".into())],
+        text: vec![("Software".into(), brand.software.into())],
     };
     rot_codec::encode(format.codec(), &px.rgba, px.width, px.height, &opts)
         .with_context(|| format!("encoding the {}", format.codec().extension()))
@@ -97,10 +150,10 @@ pub fn copy_png(bytes: Vec<u8>, mime: &str) -> Result<()> {
 
 pub fn deliver(px: &Pixels, out: &Out) -> Result<Delivered> {
     let codec = out.format.codec();
-    let bytes = encode(px, out.format, out.quality)?;
+    let bytes = encode(px, out.format, out.quality, out.brand)?;
     let path = match &out.target {
         Target::Folder { dir, pattern } => {
-            let p = reserve(dir, &stamp(pattern), codec.extension())?;
+            let p = reserve(dir, &stamp(pattern, out.brand), codec.extension())?;
             if let Err(e) = rot_sys::fsutil::atomic_write(&p, &bytes, FILE_MODE) {
                 let _ = std::fs::remove_file(&p);
                 return Err(e);
@@ -123,7 +176,7 @@ pub fn deliver(px: &Pixels, out: &Out) -> Result<Delivered> {
         let png = if codec == rot_codec::Format::Png {
             bytes.clone()
         } else {
-            encode(px, ImageFormat::Png, out.quality)?
+            encode(px, ImageFormat::Png, out.quality, out.brand)?
         };
         copy_png(png, "image/png")?;
     }
@@ -145,14 +198,18 @@ fn trash(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn act(key: &str, path: &Path) -> Result<()> {
-    match key {
-        "open" => rot_desktop::launch::open_path(path),
-        "edit" => rot_desktop::launch::launch(
+pub fn act(action: Action, path: &Path) -> Result<()> {
+    match action {
+        Action::Open => rot_desktop::launch::open_path(path),
+        Action::Reveal => rot_desktop::launch::launch(
+            &["rot-explorer".to_string(), path.display().to_string()],
+            None,
+        ),
+        Action::Edit => rot_desktop::launch::launch(
             &["rot-image".to_string(), path.display().to_string()],
             None,
         ),
-        "copy" => {
+        Action::Copy => {
             let bytes = rot_sys::fsutil::read_bytes_capped(path, rot_codec::FILE_MAX_BYTES)
                 .with_context(|| format!("cannot read {}", path.display()))?;
             let mime = rot_codec::Format::from_extension(
@@ -164,12 +221,12 @@ fn act(key: &str, path: &Path) -> Result<()> {
             .map_or("image/png", rot_codec::Format::mime);
             copy_png(bytes, mime)
         }
-        "delete" => trash(path),
-        _ => Ok(()),
+        Action::Delete => trash(path),
     }
 }
 
 pub struct Saved {
+    pub brand: Brand,
     pub path: Option<PathBuf>,
     pub what: &'static str,
     pub detail: String,
@@ -178,8 +235,9 @@ pub struct Saved {
 }
 
 impl Delivered {
-    pub fn saved(&self) -> Saved {
+    pub fn saved(&self, brand: Brand) -> Saved {
         Saved {
+            brand,
             path: self.path.clone(),
             what: "Screenshot",
             detail: format!(
@@ -197,7 +255,7 @@ impl Delivered {
 pub fn toast(s: &Saved) {
     let Some(path) = s.path.clone() else {
         if s.copied {
-            let _ = rot_desktop::notify::send("Capture", &format!("{} copied", s.what), "");
+            let _ = rot_desktop::notify::send(s.brand.name, &format!("{} copied", s.what), "");
         }
         return;
     };
@@ -211,30 +269,30 @@ pub fn toast(s: &Saved) {
     } else {
         "video-x-generic".to_string()
     };
-    let mut n = Notification::new("Capture", &format!("{} saved", s.what))
+    let mut n = Notification::new(s.brand.name, &format!("{} saved", s.what))
         .body(&body)
         .icon(&icon)
         .action("default", "Open")
-        .action("open", "Open");
+        .action(Action::Open.key(), "Open");
     if s.picture {
-        n = n.action("edit", "Edit in Image");
+        n = n.action(Action::Edit.key(), "Edit in Image");
         if !s.copied {
-            n = n.action("copy", "Copy");
+            n = n.action(Action::Copy.key(), "Copy");
         }
     }
-    n = n.action("delete", "Delete");
+    n = n.action(Action::Delete.key(), "Delete");
     match rot_desktop::notify::show_and_wait(&n, TOAST_WAIT) {
         Ok((_, Some(key))) => {
-            let key = if key == "default" {
-                "open"
+            let action = if key == "default" {
+                Some(Action::Open)
             } else {
-                key.as_str()
+                Action::from_key(&key)
             };
-            if let Err(e) = act(key, &path) {
-                rot_desktop::notify::problem("Capture", "The action failed", &format!("{e:#}"));
+            if let Some(Err(e)) = action.map(|a| act(a, &path)) {
+                rot_desktop::notify::problem(s.brand.name, "The action failed", &format!("{e:#}"));
             }
         }
         Ok((_, None)) => {}
-        Err(e) => eprintln!("rot-capture: no notification: {e:#}"),
+        Err(e) => eprintln!("rot-{}: no notification: {e:#}", s.brand.stem),
     }
 }
