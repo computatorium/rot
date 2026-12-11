@@ -214,6 +214,14 @@ fn fill(
         Some((_, v)) => *v = value,
         None => fields.push((name.to_string(), value)),
     };
+    if draft.subdomains
+        && let Some(host) =
+            crate::sites::host(&draft.url).filter(|h| crate::sites::public_suffix(h))
+    {
+        return Err(VaultError::Invalid(format!(
+            "{host} is shared by unrelated sites, so filling on its subdomains is not allowed"
+        )));
+    }
     let otp_value = match &draft.otp {
         Some(s) if !s.is_empty() => {
             let current = fields.iter().find(|(k, _)| k == OTP).map(|(_, v)| v);

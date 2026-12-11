@@ -109,6 +109,7 @@ impl Notification {
 enum Signal {
     Action(u32, String),
     Closed(u32),
+    ServerChanged,
 }
 
 type Signals = std::pin::Pin<Box<dyn Stream<Item = Signal>>>;
@@ -152,17 +153,19 @@ async fn close_on(conn: &Connection, id: u32) -> Result<()> {
     Ok(())
 }
 
-async fn server(conn: &Connection) -> Result<zbus::names::OwnedUniqueName> {
-    zbus::fdo::DBusProxy::new(conn)
+async fn signals(conn: &Connection) -> Result<Signals> {
+    let bus = zbus::fdo::DBusProxy::new(conn)
         .await
-        .context("connecting to the bus daemon")?
+        .context("connecting to the bus daemon")?;
+    let changes = bus
+        .receive_name_owner_changed_with_args(&[(0, NAME)])
+        .await
+        .context("watching the notification server")?
+        .map(|_| Signal::ServerChanged);
+    let owner = bus
         .get_name_owner(zbus::names::BusName::try_from(NAME)?)
         .await
-        .context("finding the notification server (is one running?)")
-}
-
-async fn signals(conn: &Connection) -> Result<Signals> {
-    let owner = server(conn).await?;
+        .context("finding the notification server (is one running?)")?;
     let rule = |member: &'static str| -> Result<MatchRule<'static>> {
         Ok(MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
@@ -193,7 +196,7 @@ async fn signals(conn: &Connection) -> Result<Signals> {
             let (id, _reason): (u32, u32) = m.body().deserialize().ok()?;
             Some(Signal::Closed(id))
         });
-    Ok(Box::pin(actions.race(closed)))
+    Ok(Box::pin(actions.race(closed).race(changes)))
 }
 
 async fn wait_for(mut sigs: Signals, id: u32, timeout: Duration) -> Result<Option<String>> {
@@ -202,6 +205,7 @@ async fn wait_for(mut sigs: Signals, id: u32, timeout: Duration) -> Result<Optio
             match s {
                 Signal::Action(i, key) if i == id => return Some(key),
                 Signal::Closed(i) if i == id => return None,
+                Signal::ServerChanged => return None,
                 _ => {}
             }
         }
