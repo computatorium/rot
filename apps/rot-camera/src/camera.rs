@@ -369,7 +369,10 @@ fn work(shared: &Shared, rx: &Receiver<Command>, waker: &Waker) {
         if let Some(r) = rec.as_mut()
             && let Err(e) = r.write(&shown)
         {
-            let _ = rec.take();
+            if let Some(dead) = rec.take() {
+                drop(dead.feed);
+                let _ = std::fs::remove_file(&dead.path);
+            }
             waker.send(Recorded(Err(format!("{e:#}"))));
         }
         if let Ok(img) = Image::from_rgba(shown.w as u32, shown.h as u32, shown.px) {
