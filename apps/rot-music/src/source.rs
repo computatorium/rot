@@ -56,6 +56,7 @@ pub struct PlexSource {
     pub session: Session,
     pub quality: Quality,
     pub album_gain: bool,
+    pub gain_enabled: bool,
     pub cache: Option<DownloadCache>,
 }
 
@@ -77,7 +78,7 @@ impl Source for PlexSource {
             server: self.session.machine_id().to_owned(),
             key: key.clone(),
         };
-        let gain = t.rec.gain(self.album_gain).map(f64::from);
+        let gain = t.rec.gain(self.album_gain).map(f64::from).filter(|_| self.gain_enabled);
         if let Some(file) = self.cache_file(lib, id) {
             return Some(Playable {
                 target: file.to_string_lossy().into_owned(),
@@ -93,7 +94,7 @@ impl Source for PlexSource {
             },
             self.quality,
         );
-        let mut options = gain_option(plan.gain_db);
+        let mut options = gain_option(plan.gain_db.filter(|_| self.gain_enabled));
         options.push(("ytdl", "no".to_owned()));
         let headers: Vec<String> = plan
             .headers

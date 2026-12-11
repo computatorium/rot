@@ -226,8 +226,9 @@ impl Music {
         };
         let account = Secret::new(account.expose().to_owned());
         let cancel = self.cancel.clone();
+        let plain = self.cfg.plex.allow_plain_http;
         let r = w.spawn_job("plex-servers", move || {
-            PlexServers(discovery::servers(&client, &account, &cancel).map_err(|e| e.to_string()))
+            PlexServers(discovery::servers(&client, &account, plain, &cancel).map_err(|e| e.to_string()))
         });
         if r.is_err() {
             self.problem(ui, "Cannot reach Plex.");
@@ -280,6 +281,7 @@ impl Music {
             session: session.clone(),
             quality: self.cfg.quality(),
             album_gain: self.cfg.album_gain(),
+            gain_enabled: self.cfg.playback.replaygain != crate::config::GainMode::Off,
             cache: DownloadCache::open(self.cfg.download_limit_bytes()).ok(),
         }
     }
@@ -402,6 +404,7 @@ impl Music {
     pub(super) fn apply_quality(&mut self) {
         let quality = self.cfg.quality();
         let gain = self.cfg.album_gain();
+        let gain_enabled = self.cfg.playback.replaygain != crate::config::GainMode::Off;
         let limit = self.cfg.download_limit_bytes();
         for c in &mut self.corpora {
             if let Some(p) = &c.plex {
@@ -409,6 +412,7 @@ impl Music {
                     session: p.session.clone(),
                     quality,
                     album_gain: gain,
+                    gain_enabled,
                     cache: DownloadCache::open(limit).ok(),
                 });
             }

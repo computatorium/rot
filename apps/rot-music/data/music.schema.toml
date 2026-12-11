@@ -212,6 +212,14 @@ label = "Report progress to the server"
 help = "Tell Plex what you play so play counts, history and recent plays stay current."
 
 [[key]]
+path = "plex.allow_plain_http"
+group = "plex"
+type = "bool"
+default = false
+label = "Allow unencrypted connections on the home network"
+help = "Servers are reached over HTTPS. Turn this on only for a server that has no certificate and sits on your own network."
+
+[[key]]
 path = "plex.download_limit"
 group = "plex"
 type = "int"

@@ -84,6 +84,7 @@ impl Media {
             self.say(ui, "Nothing to play there.");
             return;
         }
+        self.plex_detach();
         let idle = self.props.idle;
         let first = items.first().map(|i| i.target.clone());
         self.act(ui, |p| {

@@ -44,9 +44,9 @@ pub struct View {
 #[serde(deny_unknown_fields, default)]
 pub struct Playback {
     pub volume: u32,
-    pub replaygain: String,
+    pub replaygain: GainMode,
     pub preamp: f64,
-    pub gapless: String,
+    pub gapless: GaplessMode,
     pub exclusive: bool,
     pub device: String,
     pub seek_step: u32,
@@ -57,8 +57,9 @@ pub struct Playback {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Plex {
-    pub quality: String,
+    pub quality: QualityKey,
     pub report_progress: bool,
+    pub allow_plain_http: bool,
     pub download_limit: u64,
 }
 
@@ -72,11 +73,74 @@ fn fields(keys: &[String]) -> Vec<Field> {
     out
 }
 
-pub fn gain_mode(name: &str) -> ReplayGain {
-    match name {
-        "off" => ReplayGain::Off,
-        "album" => ReplayGain::Album,
-        _ => ReplayGain::Track,
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GainMode {
+    Off,
+    #[default]
+    Track,
+    Album,
+}
+
+impl GainMode {
+    pub fn engine(self) -> ReplayGain {
+        match self {
+            GainMode::Off => ReplayGain::Off,
+            GainMode::Track => ReplayGain::Track,
+            GainMode::Album => ReplayGain::Album,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum GaplessMode {
+    Off,
+    #[default]
+    Weak,
+    Always,
+}
+
+impl GaplessMode {
+    pub fn engine(self) -> Gapless {
+        match self {
+            GaplessMode::Off => Gapless::Off,
+            GaplessMode::Weak => Gapless::Weak,
+            GaplessMode::Always => Gapless::Always,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum QualityKey {
+    #[default]
+    #[serde(rename = "original")]
+    Original,
+    #[serde(rename = "320")]
+    K320,
+    #[serde(rename = "256")]
+    K256,
+    #[serde(rename = "192")]
+    K192,
+    #[serde(rename = "128")]
+    K128,
+    #[serde(rename = "96")]
+    K96,
+    #[serde(rename = "64")]
+    K64,
+}
+
+impl QualityKey {
+    pub fn quality(self) -> Quality {
+        match self {
+            QualityKey::Original => Quality::Original,
+            QualityKey::K320 => Quality::Capped(320),
+            QualityKey::K256 => Quality::Capped(256),
+            QualityKey::K192 => Quality::Capped(192),
+            QualityKey::K128 => Quality::Capped(128),
+            QualityKey::K96 => Quality::Capped(96),
+            QualityKey::K64 => Quality::Capped(64),
+        }
     }
 }
 
@@ -103,14 +167,11 @@ impl Config {
     }
 
     pub fn quality(&self) -> Quality {
-        self.plex
-            .quality
-            .parse::<u32>()
-            .map_or(Quality::Original, Quality::Capped)
+        self.plex.quality.quality()
     }
 
     pub fn album_gain(&self) -> bool {
-        self.playback.replaygain == "album"
+        self.playback.replaygain == GainMode::Album
     }
 
     pub fn download_limit_bytes(&self) -> u64 {
@@ -129,13 +190,9 @@ impl Config {
             screenshot_dir: PathBuf::new(),
             mpv_config: false,
             extra: p.mpv.clone(),
-            replaygain: gain_mode(&p.replaygain),
+            replaygain: p.replaygain.engine(),
             preamp_db: p.preamp,
-            gapless: match p.gapless.as_str() {
-                "off" => Gapless::Off,
-                "always" => Gapless::Always,
-                _ => Gapless::Weak,
-            },
+            gapless: p.gapless.engine(),
             exclusive: p.exclusive,
             device: p.device.clone(),
         }

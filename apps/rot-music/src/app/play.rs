@@ -3,7 +3,6 @@ use std::path::Path;
 use std::time::Duration;
 
 use rot_core::fmt::clock;
-use rot_playback::Gapless;
 use rot_playback::mpris::{self, Control, Snapshot};
 use rot_playback::player::{Add, ListsChanged, PlayFailed, Player, PropsChanged};
 use rot_ui::{Image, ToolItem, Ui, Waker};
@@ -11,7 +10,6 @@ use rot_ui::{Image, ToolItem, Ui, Waker};
 use super::{COVER_CACHE_BYTES, FILL_LIMIT, Music, Page, Place, SEEK_MAX};
 use crate::art;
 use crate::cmd::Command;
-use crate::config::gain_mode;
 use crate::library::TrackId;
 use crate::models::QueueItem;
 use crate::msg::{CoverReady, TimelineTick};
@@ -101,18 +99,13 @@ impl Music {
                 }
             };
             if n.replaygain != o.replaygain {
-                run(p.set_replaygain(gain_mode(&n.replaygain)));
+                run(p.set_replaygain(n.replaygain.engine()));
             }
             if n.preamp != o.preamp {
                 run(p.set_option_text("replaygain-preamp", &n.preamp.to_string()));
             }
             if n.gapless != o.gapless {
-                let g = match n.gapless.as_str() {
-                    "off" => Gapless::Off,
-                    "always" => Gapless::Always,
-                    _ => Gapless::Weak,
-                };
-                run(p.set_option_text("gapless-audio", g.mpv()));
+                run(p.set_option_text("gapless-audio", n.gapless.engine().mpv()));
             }
             for (k, v) in &n.mpv {
                 if o.mpv.get(k) != Some(v) {

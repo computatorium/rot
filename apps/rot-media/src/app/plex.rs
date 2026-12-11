@@ -264,6 +264,10 @@ impl Plex {
 }
 
 impl Media {
+    pub(super) fn plex_detach(&mut self) {
+        self.plex.now = None;
+    }
+
     pub(super) fn plex_start(&mut self, ui: &mut Ui, waker: &Waker) {
         match Client::load(PRODUCT) {
             Ok(c) => self.plex.client = Some(c),
@@ -362,7 +366,7 @@ impl Media {
         let account = Secret::new(account.expose().to_owned());
         let cancel = self.plex.cancel.clone();
         if w.spawn_job("plex-servers", move || {
-            Servers(discovery::servers(&client, &account, &cancel).map_err(|e| e.to_string()))
+            Servers(discovery::servers(&client, &account, false, &cancel).map_err(|e| e.to_string()))
         })
         .is_err()
         {
@@ -506,7 +510,7 @@ impl Media {
             options.push(("start", format!("{:.1}", s.resume_ms as f64 / 1000.0)));
         }
         if let Some(sub) = &s.plan.external_subtitle {
-            options.push(("sub-files", sub.clone()));
+            options.push(("sub-files-append", sub.clone()));
         }
         let url = s.plan.url.clone();
         if !self.attempt(ui, |p| p.load_with(&url, Add::Replace, &options)) {
