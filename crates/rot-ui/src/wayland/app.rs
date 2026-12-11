@@ -58,6 +58,17 @@ impl Host<'_> {
         self.st.open_surface(spec, output, ui)
     }
 
+    pub fn open_dialog(
+        &mut self,
+        spec: crate::dialog::DialogSpec,
+        ui: Ui,
+        parent: Option<String>,
+    ) -> Result<SurfaceId> {
+        self.st
+            .open_free_dialog(spec, ui, parent)
+            .map(SurfaceId::new)
+    }
+
     pub fn close(&mut self, id: SurfaceId) {
         self.st.close_surface(id);
     }

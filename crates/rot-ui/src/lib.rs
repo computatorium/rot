@@ -119,7 +119,9 @@ pub use widgets::{
 };
 
 pub use dialog::{DialogLogic, Finish, LogicOut, PATHS_KEY};
-pub use file_dialog::{FILE_CANCEL, FILE_OK, FileDialog, Filter, glob_match};
+pub use file_dialog::{
+    Choice, FILE_CANCEL, FILE_OK, FILTER_KEY, FileDialog, Filter, choice_key, glob_match,
+};
 pub use widgets::{
     ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Ansi, Backdrop, Canvas, CanvasDelegate,
     FindBar, FindOpts, ImageView, Matcher, Wheel,

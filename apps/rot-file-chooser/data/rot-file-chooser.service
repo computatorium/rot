@@ -1,0 +1,13 @@
+[Unit]
+Description=Rot file chooser portal
+PartOf=rot-session.target
+After=rot-session.target
+
+[Service]
+Type=dbus
+BusName=org.freedesktop.impl.portal.desktop.rot
+ExecStart=/usr/bin/rot-file-chooser
+Slice=session.slice
+Restart=on-failure
+RestartSec=1s
+TimeoutStopSec=10s

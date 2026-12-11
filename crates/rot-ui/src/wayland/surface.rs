@@ -100,7 +100,11 @@ impl State {
     }
 
     pub(super) fn close_surface(&mut self, id: SurfaceId) {
-        if self.reg.contains(id) {
+        let free_dialog = self
+            .idx(id.raw())
+            .and_then(|i| self.win(i))
+            .is_some_and(|w| matches!(&w.kind, Kind::Dialog(d) if d.parent.is_none()));
+        if self.reg.contains(id) || free_dialog {
             self.remove_tree(id.raw());
         }
     }

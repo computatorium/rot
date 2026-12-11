@@ -1,6 +1,6 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-lock rot-greeter rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-lock rot-file-chooser rot-greeter rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-secrets)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -192,6 +192,7 @@ package_rot-wm() {
               'rot-launch: launcher of the default Super+d binding'
               'rot-shell: bar and notifications of the Rot session (user service of rot-session.target)'
               'xdg-desktop-portal-wlr: screenshots and screencasts for portal clients'
+              'rot-file-chooser: Rot file dialog for apps that open and save through the portal'
               'xorg-xwayland: X11 programs and games ([xwayland] enable)'
               'rot-cli: rot theme apply at session start'
               'grim: screenshots (wlr-screencopy)'
@@ -214,6 +215,16 @@ package_rot-lock() {
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-lock Lock
   install -Dm644 arch/system/rot-lock/usr/lib/pam.d/rot-lock arch/system/rot-lock/usr/lib/pam.d/rot-lock-fingerprint -t "$pkgdir/usr/lib/pam.d"
+}
+
+package_rot-file-chooser() {
+  pkgdesc='Rot file chooser: xdg-desktop-portal FileChooser backend showing the Rot file dialog'
+  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus lcms2 libheif xdg-desktop-portal shared-mime-info)
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-file-chooser FileChooser
+  install -Dm644 apps/rot-file-chooser/data/rot.portal -t "$pkgdir/usr/share/xdg-desktop-portal/portals"
+  install -Dm644 apps/rot-file-chooser/data/org.freedesktop.impl.portal.desktop.rot.service -t "$pkgdir/usr/share/dbus-1/services"
+  install -Dm644 apps/rot-file-chooser/data/rot-file-chooser.service -t "$pkgdir/usr/lib/systemd/user"
 }
 
 package_rot-greeter() {

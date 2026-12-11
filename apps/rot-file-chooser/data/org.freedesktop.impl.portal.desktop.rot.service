@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.rot
+Exec=/usr/bin/rot-file-chooser
+SystemdService=rot-file-chooser.service

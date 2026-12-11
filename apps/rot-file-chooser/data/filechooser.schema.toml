@@ -1,0 +1,17 @@
+component = "filechooser"
+schema = 1
+title = "File chooser"
+app = "rot-file-chooser"
+
+[[group]]
+id = "file_chooser"
+title = "File chooser"
+
+[[key]]
+path = "file_chooser.show_hidden"
+group = "file_chooser"
+type = "bool"
+default = false
+label = "Show hidden files"
+keywords = ["dotfiles", "open", "save", "portal", "dialog"]
+help = "List files and folders whose names start with a dot when an Open or Save dialog from another app appears. Ctrl+H toggles them in the dialog."

@@ -7,14 +7,22 @@ pub(super) struct Ids {
     pub(super) table: Id<Table<FileModel>>,
     pub(super) name: Option<Id<TextInput>>,
     pub(super) filter: Option<Id<ComboBox>>,
+    pub(super) choices: Vec<(String, Picker)>,
     pub(super) hint: Id<Label>,
+}
+
+pub(super) enum Picker {
+    Check(Id<Checkbox>),
+    Pick(Id<ComboBox>, Vec<String>),
 }
 
 pub(super) struct FileLogic {
     pub(super) mode: Mode,
     pub(super) suggested: String,
+    pub(super) names: Vec<String>,
     pub(super) filters: Vec<Filter>,
-    pub(super) ok_label: &'static str,
+    pub(super) choices: Vec<Choice>,
+    pub(super) ok_label: String,
     pub(super) cwd: PathBuf,
     pub(super) home: PathBuf,
     pub(super) places: Vec<Place>,
@@ -28,7 +36,7 @@ pub(super) struct FileLogic {
 }
 
 impl FileLogic {
-    pub(super) fn new(d: FileDialog, ok_label: &'static str) -> FileLogic {
+    pub(super) fn new(d: FileDialog, ok_label: String) -> FileLogic {
         let home = home_dir();
         let start = d
             .start
@@ -38,13 +46,15 @@ impl FileLogic {
         FileLogic {
             mode: d.mode,
             suggested: d.suggested,
+            names: d.names,
+            filter: d.current_filter.min(d.filters.len().saturating_sub(1)),
             filters: d.filters,
+            choices: d.choices,
             ok_label,
             cwd: normalize(&start),
             places: system_places(&home),
             home,
-            show_hidden: false,
-            filter: 0,
+            show_hidden: d.hidden,
             sort: (0, SortDir::Asc),
             confirm: None,
             path_mode: false,
@@ -61,7 +71,7 @@ impl FileLogic {
         let opts = ListOpts {
             hidden: self.show_hidden,
             filter: self.filters.get(self.filter),
-            dirs_only: self.mode == Mode::Folder,
+            dirs_only: self.mode.folders(),
         };
         let (mut entries, truncated) = match read_entries(&dir, opts) {
             Ok(r) => r,
@@ -129,31 +139,22 @@ impl FileLogic {
     }
 
     pub(super) fn verdict(&self, ui: &Ui) -> Verdict {
-        decide(
-            self.mode,
-            &self.cwd,
-            &self.picked(ui),
-            &self.name_text(ui),
-            self.confirm.as_deref(),
-            self.filter().and_then(Filter::default_extension),
-            &self.home,
-        )
+        self.decide(&self.picked(ui), &self.name_text(ui))
     }
 
     pub(super) fn refresh(&mut self, ui: &mut Ui) {
         let Some(p) = self.primary else { return };
-        let (label, enabled) = match self.mode {
-            Mode::Save => (
-                if self.confirm.is_some() {
-                    "Replace"
-                } else {
-                    self.ok_label
-                },
-                !self.name_text(ui).trim().is_empty(),
-            ),
-            Mode::Open { .. } => (self.ok_label, !self.picked(ui).is_empty()),
-            Mode::Folder => (self.ok_label, true),
+        let label = if self.confirm.is_some() {
+            "Replace"
+        } else {
+            self.ok_label.as_str()
         };
+        let enabled = match self.mode {
+            Mode::Save => !self.name_text(ui).trim().is_empty(),
+            Mode::Open { .. } => !self.picked(ui).is_empty(),
+            Mode::Folder { .. } | Mode::SaveInto => true,
+        };
+        let label = label.to_string();
         ui.update(p, |b| b.set_label(label));
         ui.set_disabled(p, !enabled);
     }
@@ -234,7 +235,7 @@ impl FileLogic {
         let text = ui
             .get(path)
             .map_or(String::new(), |p| p.0.value().to_string());
-        let c = complete(&text, &self.cwd, &self.home, self.mode == Mode::Folder);
+        let c = complete(&text, &self.cwd, &self.home, self.mode.folders());
         ui.update(path, |p| p.0.set_value(c.text.clone()));
         if c.candidates.len() > 1 {
             let list = c
@@ -290,6 +291,28 @@ impl FileLogic {
                 _ => LogicOut::Pass,
             },
         }
+    }
+}
+
+impl FileLogic {
+    pub(super) fn values(&self, ui: &Ui, paths: Vec<PathBuf>) -> Vec<(String, Value)> {
+        let mut out = vec![(PATHS_KEY.to_string(), Value::Paths(paths))];
+        if !self.filters.is_empty() {
+            out.push((FILTER_KEY.to_string(), Value::Index(Some(self.filter))));
+        }
+        for (id, p) in self.ids.iter().flat_map(|i| &i.choices) {
+            let v = match p {
+                Picker::Check(c) => ui.get(*c).map(|c| c.value().to_string()),
+                Picker::Pick(c, opts) => ui
+                    .get(*c)
+                    .and_then(|c| c.value())
+                    .and_then(|i| opts.get(i).cloned()),
+            };
+            if let Some(v) = v {
+                out.push((choice_key(id), Value::Text(v)));
+            }
+        }
+        out
     }
 }
 
