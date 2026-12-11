@@ -57,6 +57,10 @@ enum Action {
         percent: u8,
     },
     ChargeRestore,
+    FingerprintLock {
+        #[arg(value_enum)]
+        state: Switch,
+    },
     PrinterDiscover,
     PrinterAdd {
         name: String,
@@ -157,6 +161,9 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Action::PacmanRemove { packages } => return pacman(&Transaction::Remove(packages)),
         Action::PacmanCleanCache { keep } => return pacman(&Transaction::CleanCache { keep }),
         Action::ChargeLimit { percent } => rot_core::charge::apply(percent)?,
+        Action::FingerprintLock { state } => {
+            rot_core::fingerprint::set_lock(matches!(state, Switch::Enable))?;
+        }
         Action::ChargeRestore => rot_core::charge::restore()?,
         Action::PrinterDiscover => print!("{}", printers::scan()?),
         Action::PrinterAdd { name, uri } => printers::install_queue(&name, &uri)?,

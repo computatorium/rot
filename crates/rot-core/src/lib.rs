@@ -8,6 +8,7 @@ pub mod chord;
 pub mod cli;
 pub mod config;
 pub mod extras;
+pub mod fingerprint;
 pub mod firewall;
 pub mod fmt;
 pub mod greeter;

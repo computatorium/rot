@@ -200,6 +200,12 @@ pub enum Op {
     ClearRecent,
     CleanNow,
 
+    FingerprintEnroll,
+    FingerprintRemove,
+    FingerprintLock {
+        on: bool,
+    },
+
     NotifyDnd {
         on: bool,
     },
