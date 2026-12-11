@@ -192,7 +192,7 @@ impl Entries {
             let size = cx.theme.metrics.row_icon();
             let w = px(size, cx.scale);
             let area = PxRect::new(rp.x0 + pad, rp.y0, rp.x0 + pad + w, rp.y1);
-            super::paint_icon(cx, Some(name), None, size, area, Some(fg), fg);
+            super::paint_icon(cx, Some(name), None, size, area, fg);
             lead += w + pad;
         }
         if let Some(l) = self.text.get(i) {

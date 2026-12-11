@@ -69,8 +69,7 @@ pub(crate) fn paint_icon(
     img: Option<&Image>,
     size: f32,
     area: PxRect,
-    tint: Option<rot_theme::Rgba>,
-    fg: rot_theme::Rgba,
+    ink: rot_theme::Rgba,
 ) -> bool {
     let p = px(size, cx.scale).max(1);
     let loaded;
@@ -86,7 +85,7 @@ pub(crate) fn paint_icon(
         (None, None) => return false,
     };
 
-    let tint = tint.or(img.symbolic().then_some(fg));
+    let tint = img.symbolic().then_some(ink);
     let (iw, ih) = (img.width() as f32, img.height() as f32);
     let k = p as f32 / iw.max(ih).max(1.0);
     let (w, h) = (px(iw, k).max(1), px(ih, k).max(1));
@@ -107,15 +106,16 @@ impl Widget for Icon {
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         let look = cx.look(&cx.theme.label);
-        let tint = self
-            .tone
-            .map(|t| cx.tone(&look, t))
-            .or(cx.disabled.then_some(look.muted));
+        let ink = match self.tone {
+            Some(t) => cx.tone(&look, t),
+            None if cx.disabled => look.muted,
+            None => look.fg,
+        };
         let (name, img) = match &self.source {
             Source::Named(n) => (Some(n.as_str()), None),
             Source::Image(i) => (None, Some(i)),
         };
-        paint_icon(cx, name, img, self.size, cx.px, tint, look.fg);
+        paint_icon(cx, name, img, self.size, cx.px, ink);
     }
 
     fn access(&self) -> Access {
