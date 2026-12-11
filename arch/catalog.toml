@@ -138,7 +138,7 @@ rot = ["rot-install"]
 id = "network"
 name = "Networking"
 category = "system"
-description = "NetworkManager with the iwd Wi-Fi backend and systemd-resolved, which rot-network enables itself (DNS over TLS off). Remove rot-network to return to Arch's stock NetworkManager setup."
+description = "NetworkManager with the iwd Wi-Fi backend and systemd-resolved, which rot-network enables itself, with DNS over TLS to Quad9 wherever the network allows it (local names still go to the network's own resolver). Remove rot-network to return to Arch's stock NetworkManager setup."
 packages = ["networkmanager", "wireless-regdb", "iwd", "openssh"]
 rot = ["rot-network"]
 
@@ -181,7 +181,7 @@ rot = ["rot-services"]
 id = "tuning"
 name = "System tuning"
 category = "system"
-description = "Lean sysctl (cache pressure, dirty writeback, BBR with fq, inotify), kernel and network hardening that keeps debuggers working (restricted kernel pointers and dmesg, ptrace scope 1, no unprivileged BPF, protected links, no setuid core dumps, no ICMP redirects), per-device IO schedulers (none for NVMe, mq-deadline for SSD, bfq for disks), a 500 MB journal cap, systemd-oomd and 10 s stop timeouts. Remove the group to return to kernel and systemd defaults."
+description = "Lean sysctl (cache pressure, dirty writeback, BBR with fq, inotify), kernel and network hardening that keeps debuggers working (restricted kernel pointers and dmesg, ptrace scope 1, no unprivileged BPF, protected links, no setuid core dumps, no ICMP redirects), per-device IO schedulers (none for NVMe, mq-deadline for SSD, bfq for disks), a 500 MB journal cap, systemd-oomd, 10 s stop timeouts, and sudo defaults (every command in its own terminal, a fixed command path, a 5 minute credential cache, no password echo). Remove the group to return to kernel and systemd defaults."
 packages = ["pacman-contrib", "util-linux"]
 rot = ["rot-tuning"]
 
