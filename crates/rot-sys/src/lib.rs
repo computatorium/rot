@@ -1,5 +1,6 @@
 pub mod cancel;
 pub mod fsutil;
+pub mod http;
 pub mod hw;
 pub mod inotify;
 pub mod ipc;

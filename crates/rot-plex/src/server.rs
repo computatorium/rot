@@ -142,7 +142,7 @@ impl Session {
     fn fire(&self, method: Method, path: &str, query: Query<'_>, what: &'static str) -> Result<()> {
         let url = self.url(path, query);
         let headers = self.headers();
-        http::send(&Request::new(method, &url, &headers, &self.cancel), what)
+        http::send_request(&Request::new(method, &url, &headers, &self.cancel), what)
     }
 
     pub fn libraries(&self) -> Result<Vec<Library>> {
@@ -499,7 +499,7 @@ impl Session {
     pub fn fetch_artwork(&self, path: &str, edge: u32, dest: &Path) -> Result<()> {
         let url = self.artwork_url(path, edge);
         let headers = self.headers();
-        http::download(
+        http::download_to(
             &Request::new(Method::Get, &url, &headers, &self.cancel),
             dest,
             IMAGE_MAX,
@@ -509,7 +509,7 @@ impl Session {
 
     pub fn fetch_file(&self, url: &str, dest: &Path, max: u64) -> Result<()> {
         let headers = self.headers();
-        http::download(
+        http::download_to(
             &Request::new(Method::Get, url, &headers, &self.cancel),
             dest,
             max,
