@@ -1052,6 +1052,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
+name = "crypto-bigint"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c20ddcb723ddbfd26159cd407e040dcfd3b07b1021a0d9548a8a63d3bdd47ddd"
+dependencies = [
+ "cpubits",
+ "ctutils",
+ "num-traits",
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "crypto-common"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4666,7 +4678,9 @@ name = "rot-secrets"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-channel",
  "async-io",
+ "async-lock",
  "clap",
  "futures-lite",
  "rot-base",
@@ -4677,7 +4691,9 @@ dependencies = [
  "rot-ui",
  "rot-vault",
  "serde",
+ "serde_json",
  "toml 0.9.12+spec-1.1.0",
+ "zbus",
  "zeroize",
 ]
 
@@ -4817,8 +4833,12 @@ dependencies = [
 name = "rot-vault"
 version = "0.1.0"
 dependencies = [
+ "aes",
+ "cbc",
+ "crypto-bigint",
  "data-encoding",
  "getrandom 0.3.4",
+ "hkdf",
  "hmac",
  "rot-core",
  "rot-kdbx",

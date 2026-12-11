@@ -13,9 +13,9 @@ use rot_vault::view::{
 
 use super::keyform::column;
 use super::keyring::model::{TextRows, key_of};
-use super::worker::Req;
 use super::{Pending, Secrets};
 use crate::dialogs;
+use crate::worker::Req;
 
 pub const SHOW: u32 = 2;
 pub const RESTORE: u32 = 3;

@@ -9,7 +9,7 @@ use rot_vault::autotype::DEFAULT_SEQUENCE;
 
 use super::Secrets;
 use super::keyform::caption;
-use super::worker::Req;
+use crate::worker::Req;
 
 const ICON_ADD: &str = "list-add-symbolic;list-add";
 const ICON_REMOVE: &str = "list-remove-symbolic;edit-delete-symbolic";

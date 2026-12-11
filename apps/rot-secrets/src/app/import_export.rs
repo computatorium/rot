@@ -11,9 +11,9 @@ use rot_vault::interchange::{self, Column as Field, Format, ImportReport, Mappin
 
 use super::keyring::model::{TextRows, set_rows};
 use super::vault_page::Phase;
-use super::worker::Req;
 use super::{Pending, Secrets};
 use crate::dialogs;
+use crate::worker::Req;
 
 const FORMAT: &str = "format";
 const FOLDER: &str = "folder";
@@ -421,7 +421,7 @@ impl Secrets {
         let rows = match interchange::preview(&path, PREVIEW_ROWS) {
             Ok(rows) => rows,
             Err(e) => {
-                self.problem(ui, super::worker::explain(&e));
+                self.problem(ui, crate::worker::explain(&e));
                 return;
             }
         };

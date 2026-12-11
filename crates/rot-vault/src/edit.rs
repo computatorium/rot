@@ -259,7 +259,7 @@ fn entry_mut(db: &mut Database, id: Uuid) -> Result<&mut Entry> {
     db.entry_mut(id).ok_or(VaultError::NoEntry)
 }
 
-fn snapshot(db: &mut Database, id: Uuid) -> Result<&mut Entry> {
+pub(crate) fn snapshot(db: &mut Database, id: Uuid) -> Result<&mut Entry> {
     let items = db.meta.history_max_items;
     let size = db.meta.history_max_size;
     let entry = entry_mut(db, id)?;

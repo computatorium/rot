@@ -13,7 +13,7 @@ use rot_vault::view::{EntrySummary, HealthFlags};
 use super::Secrets;
 use super::keyring::model::key_of;
 use super::vault_page::{Phase, Row, Rows, VTree, heading, set_heading};
-use super::worker::Req;
+use crate::worker::Req;
 
 const NOTE: &str = "Only the first 5 characters of each password's SHA-1 hash leave this computer. The password itself never does.";
 

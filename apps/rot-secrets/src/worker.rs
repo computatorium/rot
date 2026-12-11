@@ -9,7 +9,8 @@ use rot_sys::fsutil;
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
 
-use super::keys::backend::ASKPASS_ENV;
+use crate::app::keys::backend::ASKPASS_ENV;
+use crate::service::{Event, Fdo, Hub, Reply};
 use rot_vault::edit::{Applied, Edit, EntryDraft, VaultSettings};
 use rot_vault::genhistory;
 use rot_vault::health::{HealthOptions, HealthReport};
@@ -156,9 +157,29 @@ pub enum Req {
         format: Format,
     },
     MergeConflicts,
+    Resume,
+    Fdo {
+        root: Vec<String>,
+        call: Fdo,
+        reply: async_channel::Sender<Reply>,
+    },
 }
 
 impl Req {
+    fn changes(&self) -> bool {
+        match self {
+            Req::Fdo { call, .. } => call.mutates(),
+            Req::Apply { .. }
+            | Req::Sync
+            | Req::Configure(_)
+            | Req::Import { .. }
+            | Req::MergeConflicts
+            | Req::GeneratorPush { .. }
+            | Req::GeneratorClear => true,
+            _ => false,
+        }
+    }
+
     pub fn apply(edits: Vec<Edit>, select: Option<Uuid>) -> Req {
         Req::Apply {
             edits,
@@ -168,12 +189,20 @@ impl Req {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    Created,
+    Unlocked,
+    Resumed,
+}
+
 pub enum Msg {
     Opened {
-        created: bool,
+        how: How,
         listing: Box<Listing>,
         agent_failed: usize,
     },
+    Changed(Box<Listing>),
     OpenFailed(String),
     Listing {
         listing: Box<Listing>,
@@ -219,22 +248,34 @@ pub enum Msg {
     Note(String),
 }
 
+#[derive(Clone)]
 pub struct Worker {
     tx: mpsc::Sender<Req>,
 }
 
 impl Worker {
-    pub fn start(waker: Waker) -> Result<Worker, String> {
+    pub fn start(waker: Waker, hub: Hub) -> Result<Worker, String> {
         let (tx, rx) = mpsc::channel();
         thread::Builder::new()
             .name("secrets-vault".into())
-            .spawn(move || run(&rx, &waker))
+            .spawn(move || run(&rx, &waker, &hub))
             .map_err(|e| format!("cannot start the vault worker: {e}"))?;
         Ok(Worker { tx })
     }
 
     pub fn send(&self, req: Req) -> bool {
         self.tx.send(req).is_ok()
+    }
+
+    pub async fn fdo(&self, root: Vec<String>, call: Fdo) -> Reply {
+        let (reply, answer) = async_channel::bounded(1);
+        if !self.send(Req::Fdo { root, call, reply }) {
+            return Reply::Failed("the vault worker is not running".into());
+        }
+        answer
+            .recv()
+            .await
+            .unwrap_or_else(|_| Reply::Failed("the vault worker stopped".into()))
     }
 }
 
@@ -264,16 +305,76 @@ impl State {
     }
 }
 
-fn run(rx: &mpsc::Receiver<Req>, waker: &Waker) {
+fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub) {
     let mut state = State::default();
     for req in rx {
-        let msg = handle(&mut state, req, waker);
-        if !waker.send(msg) {
+        let was_open = state.session.is_some();
+        let changes = req.changes();
+        let msg = match req {
+            Req::Fdo { root, call, reply } => {
+                let answer = fdo(&mut state, &root, call);
+                let _ = reply.send_blocking(answer);
+                changes
+                    .then(|| state.session.as_ref().map(|s| Msg::Changed(listing(s))))
+                    .flatten()
+            }
+            other => Some(handle(&mut state, other, waker)),
+        };
+        match (was_open, state.session.is_some()) {
+            (false, true) => hub.send(Event::Unlocked),
+            (true, false) => hub.send(Event::Locked),
+            (true, true) if changes => hub.send(Event::Changed),
+            _ => {}
+        }
+        if let Some(msg) = msg
+            && !waker.send(msg)
+        {
             break;
         }
     }
     state.unload_agent();
     state.forget_opened();
+}
+
+fn fdo(state: &mut State, root: &[String], call: Fdo) -> Reply {
+    let Some(s) = state.session.as_mut() else {
+        return Reply::Locked;
+    };
+    let at = rot_core::fmt::now();
+    let mutates = call.mutates();
+    let done = |r: rot_vault::Result<()>| match r {
+        Ok(()) => Reply::Done,
+        Err(e) => Reply::Failed(explain(&e)),
+    };
+    let reply = match call {
+        Fdo::Snapshot => Reply::Snapshot(s.fdo_collections(root)),
+        Fdo::Secret(id) => match s.fdo_secret(root, id) {
+            Ok(p) => Reply::Secret(p),
+            Err(e) => Reply::Failed(explain(&e)),
+        },
+        Fdo::CreateItem { collection, item } => match s.fdo_create_item(root, collection, item, at)
+        {
+            Ok(id) => Reply::Created(id),
+            Err(e) => Reply::Failed(explain(&e)),
+        },
+        Fdo::SetSecret(id, payload) => done(s.fdo_set_secret(root, id, payload, at)),
+        Fdo::SetLabel(id, label) => done(s.fdo_set_label(root, id, label, at)),
+        Fdo::SetAttributes(id, attributes) => done(s.fdo_set_attributes(root, id, attributes, at)),
+        Fdo::DeleteItem(id) => done(s.fdo_delete_item(root, id, at)),
+        Fdo::CreateCollection(label) => match s.fdo_create_collection(root, &label, at) {
+            Ok(id) => Reply::Created(id),
+            Err(e) => Reply::Failed(explain(&e)),
+        },
+        Fdo::DeleteCollection(id) => done(s.fdo_delete_collection(root, id, at)),
+        Fdo::RenameCollection(id, label) => done(s.fdo_set_collection_label(root, id, &label, at)),
+    };
+    if mutates
+        && !matches!(reply, Reply::Failed(_))
+        && let Err(e) = s.save()
+    {
+        return Reply::Failed(format!("The vault could not be saved. {}", explain(&e)));
+    }
+    reply
 }
 
 pub fn explain(e: &VaultError) -> String {
@@ -439,7 +540,7 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
                 state.session = Some(s);
                 state.unload_at_close = agent;
                 Msg::Opened {
-                    created: false,
+                    how: How::Unlocked,
                     listing: l,
                     agent_failed,
                 }
@@ -458,7 +559,7 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
                 state.session = Some(s);
                 state.unload_at_close = false;
                 Msg::Opened {
-                    created: true,
+                    how: How::Created,
                     listing: l,
                     agent_failed: 0,
                 }
@@ -471,6 +572,14 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             state.forget_opened();
             Msg::Locked
         }
+        Req::Resume => match state.session.as_ref() {
+            Some(s) => Msg::Opened {
+                how: How::Resumed,
+                listing: listing(s),
+                agent_failed: 0,
+            },
+            None => Msg::Locked,
+        },
         Req::OpenAttachment { id, name } => match state.session.as_ref() {
             Some(s) => match extract(s, id, &name) {
                 Ok(path) => {
@@ -622,9 +731,12 @@ fn unlocked(s: &mut Session, req: Req, waker: &Waker) -> Msg {
             Err(e) => Msg::Failed(explain(&e)),
         },
         Req::MergeConflicts => merge(s),
-        Req::Open { .. } | Req::Create { .. } | Req::Lock | Req::OpenAttachment { .. } => {
-            Msg::Unchanged
-        }
+        Req::Open { .. }
+        | Req::Create { .. }
+        | Req::Lock
+        | Req::OpenAttachment { .. }
+        | Req::Resume
+        | Req::Fdo { .. } => Msg::Unchanged,
     }
 }
 

@@ -1,6 +1,7 @@
 pub mod autotype;
 pub mod edit;
 mod error;
+pub mod fdo;
 pub mod generate;
 pub mod genhistory;
 pub mod health;
@@ -14,6 +15,7 @@ pub mod search;
 pub mod session;
 pub mod sshagent;
 pub mod strength;
+pub mod transport;
 pub mod unlock;
 pub mod view;
 

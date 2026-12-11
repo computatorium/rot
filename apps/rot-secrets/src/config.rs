@@ -138,7 +138,16 @@ pub struct Config {
     pub autotype: Autotype,
     pub ssh: Ssh,
     pub gpg: Gpg,
+    pub service: Service,
     pub keys: KeyMap,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Service {
+    pub enabled: bool,
+    pub folder: String,
+    pub unlock_on_search: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

@@ -12,9 +12,9 @@ use rot_vault::edit::VaultSettings;
 use super::keyform::{
     HARDWARE, KEY_FILE, KeyForm, PASSWORD, SecurityControls, caption, column, new_key,
 };
-use super::worker::{Configure, Req, SettingsView};
 use super::{Pending, Secrets};
 use crate::dialogs;
+use crate::worker::{Configure, Req, SettingsView};
 
 const NAME: &str = "name";
 const DESCRIPTION: &str = "description";

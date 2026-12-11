@@ -19,8 +19,8 @@ use super::detail::Pane;
 use super::keyform::caption;
 use super::totp_setup;
 use super::vault_page::{StrengthMeter, set_heading};
-use super::worker::Req;
 use super::{Fill, Pending, Secrets};
+use crate::worker::Req;
 
 const TOP_LEVEL: &str = "Top level";
 const EXPIRY_DAYS: i64 = 90;

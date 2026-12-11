@@ -6,8 +6,8 @@ use rot_ui::{
 use rot_vault::Uuid;
 use rot_vault::view::AttachmentView;
 
-use super::worker::Req;
 use super::{Pending, Secrets};
+use crate::worker::Req;
 
 pub const ICON_OPEN: &str = "document-open-symbolic;document-open";
 pub const ICON_SAVE: &str = "document-save-symbolic;document-save";

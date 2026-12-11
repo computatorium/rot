@@ -25,7 +25,7 @@ use crate::gen_dialog;
 pub type Tbl = Table<TextRows>;
 
 const QUIT_GRACE: Duration = Duration::from_secs(4);
-const NO_PROVIDER: &str = "No Secret Service provider is running. Install gnome-keyring (or enable KeePassXC's Secret Service integration) and log in again.";
+const NO_PROVIDER: &str = "No Secret Service provider is running. Turn on Serve passwords to apps in the Secrets preferences and log in again.";
 
 struct Detail {
     label: Id<TextInput>,

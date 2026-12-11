@@ -9,7 +9,7 @@ use crate::app::Secrets;
 use crate::app::keyring::Tbl;
 use crate::app::keyring::model::{TextRows, key_of, set_rows};
 use crate::app::vault_page::Phase;
-use crate::app::worker::{Req, SshView};
+use crate::worker::{Req, SshView};
 
 const LOCKED: &str = "Unlock the vault to see its SSH keys.";
 const EMPTY: &str = "No item in this vault holds an SSH key set up for the agent.";

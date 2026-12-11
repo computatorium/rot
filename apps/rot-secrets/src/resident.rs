@@ -1,0 +1,412 @@
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use futures_lite::StreamExt;
+use rot_core::config::{Diagnostic, LayerTexts, Loaded};
+use rot_desktop::abus;
+use rot_desktop::session::{self, SessionEvent};
+use rot_ui::standard::Component;
+use rot_ui::{
+    App, Event, Host, KeyPress, Message, MultiApp, SurfaceId, Tokens, Ui, Waker, WindowSpec,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::app::Secrets;
+use crate::config::Config;
+use crate::service::{self, Ask, Event as Change, Hub};
+use crate::worker::{Msg, Req, Worker};
+
+const CONTROL: &str = "control.sock";
+const MAX_LINE: u64 = 16 << 10;
+const IDLE_TICK: Duration = Duration::from_secs(15);
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Show {
+    pub page: Option<String>,
+    pub vault: Option<PathBuf>,
+    pub preferences: Option<Option<String>>,
+}
+
+pub enum Call {
+    Show(Show),
+    CloseWindow,
+    Tick,
+    Session(SessionEvent),
+}
+
+fn control_path() -> Result<PathBuf, String> {
+    Ok(service::runtime_dir()?.join(CONTROL))
+}
+
+pub fn running() -> bool {
+    control_path().is_ok_and(|p| UnixStream::connect(p).is_ok())
+}
+
+pub fn forward(show: &Show) -> bool {
+    let Ok(path) = control_path() else {
+        return false;
+    };
+    let Ok(mut stream) = UnixStream::connect(path) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(CONTROL_TIMEOUT));
+    let Ok(line) = serde_json::to_string(show) else {
+        return false;
+    };
+    if writeln!(stream, "{line}").is_err() {
+        return false;
+    }
+    let mut reply = String::new();
+    BufReader::new(stream.take(MAX_LINE))
+        .read_line(&mut reply)
+        .is_ok_and(|_| reply.trim() == "ok")
+}
+
+fn same_user(s: &UnixStream) -> bool {
+    rot_sys::ipc::peer_uid(s).is_ok_and(|uid| uid == rot_sys::user::euid())
+}
+
+fn answer(stream: &UnixStream, waker: &Waker) {
+    let _ = stream.set_read_timeout(Some(CONTROL_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(CONTROL_TIMEOUT));
+    let mut line = String::new();
+    let read = BufReader::new(stream.take(MAX_LINE)).read_line(&mut line);
+    let sent = read
+        .ok()
+        .and_then(|_| serde_json::from_str::<Show>(&line).ok())
+        .is_some_and(|show| waker.send(Call::Show(show)));
+    let reply = if sent { "ok" } else { "error" };
+    let mut out = stream;
+    let _ = writeln!(out, "{reply}");
+}
+
+fn serve_control(waker: Waker) -> Result<(), String> {
+    let path = control_path()?;
+    if path.exists() {
+        if UnixStream::connect(&path).is_ok() {
+            return Err("another rot-secrets is already running".into());
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+    let listener = UnixListener::bind(&path)
+        .map_err(|e| format!("cannot listen on {}: {e}", path.display()))?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("cannot protect {}: {e}", path.display()))?;
+    std::thread::Builder::new()
+        .name("secrets-control".into())
+        .spawn(move || {
+            for stream in listener.incoming().flatten() {
+                if same_user(&stream) {
+                    answer(&stream, &waker);
+                }
+            }
+        })
+        .map(drop)
+        .map_err(|e| format!("cannot start the control socket: {e}"))
+}
+
+fn watch_session(waker: &Waker) {
+    let waker = waker.clone();
+    let spawned = std::thread::Builder::new()
+        .name("secrets-session".into())
+        .spawn(move || {
+            async_io::block_on(abus::supervise_bus(
+                "rot-secrets",
+                "login session",
+                true,
+                Ok,
+                |_| true,
+                move |conn| {
+                    let waker = waker.clone();
+                    async move {
+                        let mut events = session::events(&conn).await.map_err(|e| e.to_string())?;
+                        while let Some(event) = events.next().await {
+                            if !waker.send(Call::Session(event)) {
+                                return Ok(());
+                            }
+                        }
+                        Err("the login session signal stream ended".to_string())
+                    }
+                },
+            ));
+        });
+    drop(spawned);
+}
+
+pub struct Resident {
+    config: Config,
+    component: Component,
+    tokens: Tokens,
+    problems: Vec<Diagnostic>,
+    hub: Hub,
+    events: Option<async_channel::Receiver<Change>>,
+    worker: Option<Worker>,
+    waker: Option<Waker>,
+    window: Option<(SurfaceId, Secrets)>,
+    first: Option<Show>,
+    open: bool,
+    activity: Instant,
+    prompting: bool,
+}
+
+impl Resident {
+    pub fn new(
+        loaded: Loaded<Config>,
+        component: Component,
+        tokens: Tokens,
+        first: Option<Show>,
+    ) -> Resident {
+        let (hub, events) = Hub::new();
+        Resident {
+            config: loaded.value,
+            component,
+            tokens,
+            problems: loaded.problems,
+            hub,
+            events: Some(events),
+            worker: None,
+            waker: None,
+            window: None,
+            first,
+            open: false,
+            activity: Instant::now(),
+            prompting: false,
+        }
+    }
+
+    fn root(&self) -> Vec<String> {
+        rot_vault::paths::split(&self.config.service.folder)
+    }
+
+    fn app(&mut self, host: &mut Host<'_>, act: impl FnOnce(&mut Secrets, &mut Ui)) {
+        if let Some((id, app)) = &mut self.window
+            && let Some(ui) = host.ui(*id)
+        {
+            act(app, ui);
+        }
+    }
+
+    fn show(&mut self, host: &mut Host<'_>, show: Show) {
+        if self.window.is_some() {
+            self.app(host, |app, ui| app.show(ui, &show));
+            return;
+        }
+        let (Some(worker), Some(waker)) = (self.worker.clone(), self.waker.clone()) else {
+            return;
+        };
+        let mut value = self.config.clone();
+        if let Some(page) = &show.page {
+            value.view.start_page.clone_from(page);
+        }
+        let loaded = Loaded {
+            value,
+            problems: std::mem::take(&mut self.problems),
+        };
+        let mut ui = Ui::new(&self.tokens);
+        let mut app = Secrets::build(
+            &mut ui,
+            loaded,
+            self.component.clone(),
+            show.preferences,
+            show.vault,
+            worker,
+        );
+        match host.open(
+            WindowSpec::toplevel("Secrets", "org.rot.Secrets", 1100, 700),
+            None,
+            ui,
+        ) {
+            Ok(id) => {
+                if let Some(ui) = host.ui(id) {
+                    app.start(ui, waker);
+                }
+                self.window = Some((id, app));
+            }
+            Err(e) => eprintln!("rot-secrets: cannot open the window: {e:#}"),
+        }
+    }
+
+    fn closed(&mut self) {
+        self.window = None;
+        if self.prompting && !self.open {
+            self.hub.send(Change::Dismissed);
+        }
+        self.prompting = false;
+        self.activity = Instant::now();
+    }
+
+    fn lock(&mut self, host: &mut Host<'_>, why: &str) {
+        if !self.open {
+            return;
+        }
+        if self.window.is_some() {
+            self.app(host, |app, ui| app.lock_now(ui, why));
+        } else if let Some(w) = &self.worker {
+            w.send(Req::Lock);
+        }
+    }
+
+    fn tick(&mut self, host: &mut Host<'_>) {
+        let minutes = u64::from(self.config.lock.idle_minutes);
+        if minutes > 0 && self.activity.elapsed() >= Duration::from_secs(minutes * 60) {
+            self.lock(host, "Locked after being idle.");
+        }
+        if let Some(w) = &self.waker {
+            w.send_after(IDLE_TICK, Call::Tick);
+        }
+    }
+
+    fn session_event(&mut self, host: &mut Host<'_>, event: SessionEvent) {
+        let lock = &self.config.lock;
+        let (why, wanted) = match event {
+            SessionEvent::Sleep(true) => ("Locked before sleep.", lock.on_suspend),
+            SessionEvent::Lock | SessionEvent::LockedHint(true) => {
+                ("Locked with the screen.", lock.on_screen_lock)
+            }
+            SessionEvent::Sleep(false) | SessionEvent::Unlock | SessionEvent::LockedHint(false) => {
+                return;
+            }
+        };
+        if wanted {
+            self.lock(host, why);
+        }
+    }
+
+    fn call(&mut self, host: &mut Host<'_>, call: Call) {
+        match call {
+            Call::Show(show) => self.show(host, show),
+            Call::CloseWindow => {
+                if let Some((id, _)) = self.window {
+                    host.close(id);
+                    self.closed();
+                }
+            }
+            Call::Tick => self.tick(host),
+            Call::Session(e) => self.session_event(host, e),
+        }
+    }
+
+    fn worker_msg(&mut self, host: &mut Host<'_>, msg: Msg) {
+        match &msg {
+            Msg::Opened { .. } => {
+                self.open = true;
+                self.prompting = false;
+                self.activity = Instant::now();
+            }
+            Msg::Locked => self.open = false,
+            _ => {}
+        }
+        self.app(host, |app, ui| app.message(ui, Box::new(msg)));
+    }
+}
+
+impl MultiApp for Resident {
+    fn start(&mut self, host: &mut Host<'_>, waker: Waker) {
+        let worker = match Worker::start(waker.clone(), self.hub.clone()) {
+            Ok(w) => w,
+            Err(e) => {
+                eprintln!("rot-secrets: {e}");
+                host.quit();
+                return;
+            }
+        };
+        if let Err(e) = serve_control(waker.clone()) {
+            eprintln!("rot-secrets: {e}");
+        }
+        if let Some(events) = self.events.take()
+            && self.config.service.enabled
+        {
+            service::dbus::start(
+                worker.clone(),
+                waker.clone(),
+                events,
+                service::dbus::Options {
+                    root: self.root(),
+                    unlock_on_search: self.config.service.unlock_on_search,
+                },
+            );
+        }
+        watch_session(&waker);
+        waker.send_after(IDLE_TICK, Call::Tick);
+        self.worker = Some(worker);
+        self.waker = Some(waker);
+        if let Some(show) = self.first.take() {
+            self.show(host, show);
+        }
+    }
+
+    fn key(&mut self, host: &mut Host<'_>, surface: SurfaceId, k: &KeyPress) -> bool {
+        self.activity = Instant::now();
+        match &mut self.window {
+            Some((id, app)) if *id == surface => host.ui(surface).is_some_and(|ui| app.key(ui, k)),
+            _ => false,
+        }
+    }
+
+    fn event(&mut self, host: &mut Host<'_>, surface: SurfaceId, e: Event) {
+        self.activity = Instant::now();
+        if let Some((id, app)) = &mut self.window
+            && *id == surface
+            && let Some(ui) = host.ui(surface)
+        {
+            app.event(ui, e);
+        }
+    }
+
+    fn message(&mut self, host: &mut Host<'_>, msg: Message) {
+        let msg = match msg.downcast::<Call>() {
+            Ok(c) => return self.call(host, *c),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<Ask>() {
+            Ok(a) => {
+                match *a {
+                    Ask::Unlock => {
+                        self.prompting = true;
+                        self.show(
+                            host,
+                            Show {
+                                page: Some("vault".into()),
+                                ..Show::default()
+                            },
+                        );
+                    }
+                }
+                return;
+            }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<Msg>() {
+            Ok(m) => return self.worker_msg(host, *m),
+            Err(m) => m,
+        };
+        self.app(host, |app, ui| app.message(ui, msg));
+    }
+
+    fn surface_closed(&mut self, _host: &mut Host<'_>, surface: SurfaceId) {
+        if self.window.as_ref().is_some_and(|(id, _)| *id == surface) {
+            self.closed();
+        }
+    }
+
+    fn theme_changed(&mut self, host: &mut Host<'_>, tokens: &Tokens) {
+        self.tokens = tokens.clone();
+        self.app(host, |app, ui| app.theme_changed(ui, tokens));
+    }
+
+    fn config_changed(&mut self, host: &mut Host<'_>, text: LayerTexts) {
+        if self.component.owns(&text) {
+            let before = self.root();
+            self.config = self.component.reload::<Config>(&text).value;
+            let after = self.root();
+            if before != after {
+                self.hub.send(Change::Root(after));
+            }
+        }
+        self.app(host, |app, ui| app.config_changed(ui, text));
+    }
+}

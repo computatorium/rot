@@ -9,8 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc", "block-padding", "zeroize"] }
+crypto-bigint = "0.7"
 data-encoding = "2"
 getrandom = "0.3"
+hkdf = "0.13"
 hmac = "0.13"
 rot-core.workspace = true
 rot-kdbx = { path = "../rot-kdbx" }
@@ -20,6 +24,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.11"
 sha2.workspace = true
+
 thiserror.workspace = true
 toml.workspace = true
 zeroize = "1"

@@ -5,7 +5,7 @@ use rot_ui::{ClipData, Ui, WidgetId};
 
 use super::Secrets;
 use super::vault_page::Phase;
-use super::worker::Req;
+use crate::worker::Req;
 
 pub const URI_LIST: &str = "text/uri-list";
 const VAULT_EXT: &str = "kdbx";

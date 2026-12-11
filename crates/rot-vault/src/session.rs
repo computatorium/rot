@@ -273,6 +273,12 @@ impl Session {
         &self.db
     }
 
+    pub(crate) fn database_mut(&mut self) -> &mut Database {
+        self.dirty = true;
+        self.flags.clear();
+        &mut self.db
+    }
+
     pub fn health(&mut self, opts: &HealthOptions) -> HealthReport {
         self.health_cancellable(opts, &CancelToken::new())
     }

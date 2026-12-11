@@ -13,9 +13,9 @@ use rot_vault::unlock::{KdfKind, Security};
 
 use super::keyform::{self, KeyForm, SecurityControls, caption, column, path_text};
 use super::vault_page::Phase;
-use super::worker::Req;
 use super::{Pending, Secrets};
 use crate::dialogs;
+use crate::worker::Req;
 
 const NAME: &str = "name";
 const LOCATION: &str = "location";

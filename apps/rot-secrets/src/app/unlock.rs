@@ -11,8 +11,8 @@ use rot_ui::{
 };
 
 use super::vault_page::{Phase, set_heading};
-use super::worker::Req;
 use super::{Pending, Secrets};
+use crate::worker::Req;
 use rot_vault::unlock::Credentials;
 
 const TITLE: &str = "Secrets";

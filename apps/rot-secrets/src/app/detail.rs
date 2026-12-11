@@ -13,8 +13,8 @@ use rot_vault::view::{EXTRA_URL_PREFIX, EntryDetail, PASSWORD};
 
 use super::attachments::FileRow;
 use super::vault_page::{Phase, heading, set_heading};
-use super::worker::{Req, Then};
 use super::{Local, Secrets};
+use crate::worker::{Req, Then};
 
 const MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
 const WARN_SECONDS: i64 = 5;
