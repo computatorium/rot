@@ -1,5 +1,6 @@
 #!/bin/sh
-mode=$1
+set -u
+mode=${1:-}
 map=/usr/lib/rot/services.map
 dir=/var/lib/rot
 state=$dir/services

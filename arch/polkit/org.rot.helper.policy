@@ -4,7 +4,7 @@
   <vendor>Rot</vendor>
   <vendor_url>https://github.com/computatorium/rot</vendor_url>
   <action id="org.rot.helper.greeter-config">
-    <description>Change the rot login screen configuration (/etc/greetd/config.toml)</description>
+    <description>Change the Rot login screen configuration (/etc/greetd/config.toml)</description>
     <message>Authentication is required to change the Rot login screen configuration (/etc/greetd/config.toml)</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -37,7 +37,7 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">fingerprint-lock</annotate>
   </action>
   <action id="org.rot.helper.update-timer">
-    <description>Turn the rot update check on or off</description>
+    <description>Turn the Rot update check on or off</description>
     <message>Authentication is required to turn the Rot update check on or off</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -70,7 +70,7 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">firewall-switch</annotate>
   </action>
   <action id="org.rot.helper.pacman-upgrade">
-    <description>Update the system with rot</description>
+    <description>Update the system with Rot</description>
     <message>Authentication is required to update the system with Rot</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -81,7 +81,7 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">pacman-upgrade</annotate>
   </action>
   <action id="org.rot.helper.pacman-install">
-    <description>Install software with rot</description>
+    <description>Install software with Rot</description>
     <message>Authentication is required to install software with Rot</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -92,7 +92,7 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">pacman-install</annotate>
   </action>
   <action id="org.rot.helper.pacman-remove">
-    <description>Remove software with rot</description>
+    <description>Remove software with Rot</description>
     <message>Authentication is required to remove software with Rot</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
@@ -103,7 +103,7 @@
     <annotate key="org.freedesktop.policykit.exec.argv1">pacman-remove</annotate>
   </action>
   <action id="org.rot.helper.pacman-clean-cache">
-    <description>Clean the package cache with rot</description>
+    <description>Clean the package cache with Rot</description>
     <message>Authentication is required to clean the package cache with Rot</message>
     <defaults>
       <allow_any>auth_admin</allow_any>

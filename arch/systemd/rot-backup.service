@@ -5,6 +5,8 @@ OnFailure=rot-care.service
 
 [Service]
 Type=oneshot
+LockPersonality=yes
+RestrictRealtime=yes
 ExecStart=/usr/bin/rot backup now --scheduled
 Nice=19
 IOSchedulingClass=idle
