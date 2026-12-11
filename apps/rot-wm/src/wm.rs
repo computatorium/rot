@@ -31,6 +31,8 @@ pub struct Frame {
 pub struct Wm {
     pub state: State,
     rules: Vec<Rule>,
+    user_rules: Vec<Rule>,
+    note: f64,
     border_width: f64,
     tag_names: Vec<String>,
     tag_layouts: Vec<LayoutMode>,
@@ -70,7 +72,7 @@ fn inset(r: PxRect, b: i32) -> PxRect {
     PxRect::new(r.x + b, r.y + b, (r.w - 2 * b).max(1), (r.h - 2 * b).max(1))
 }
 
-fn note_rule() -> Rule {
+fn note_rule(side: f64) -> Rule {
     Rule {
         matches: RuleMatch {
             app_id: Some(Pattern::Exact(NOTE_APP.into())),
@@ -84,16 +86,19 @@ fn note_rule() -> Rule {
             remember: Some(true),
             skip_switcher: Some(true),
             position: Some(Position::Cascade),
+            size: Some((side, side)),
             ..RuleActions::default()
         },
     }
 }
 
 impl Wm {
-    pub fn new(cfg: &Validated) -> Wm {
+    pub fn new(cfg: &Validated, note: f64) -> Wm {
         let mut wm = Wm {
             state: State::new(cfg.tag_count()),
             rules: Vec::new(),
+            user_rules: Vec::new(),
+            note,
             border_width: 0.0,
             tag_names: Vec::new(),
             tag_layouts: Vec::new(),
@@ -107,11 +112,23 @@ impl Wm {
         wm
     }
 
-    pub fn set_config(&mut self, cfg: &Validated, initial: bool) {
+    fn rebuild_rules(&mut self) {
         let mut rules = default_rules();
-        rules.push(note_rule());
-        rules.extend(cfg.rules.iter().cloned());
+        rules.push(note_rule(self.note));
+        rules.extend(self.user_rules.iter().cloned());
         self.rules = rules;
+    }
+
+    pub fn set_note(&mut self, side: f64) {
+        if side != self.note {
+            self.note = side;
+            self.rebuild_rules();
+        }
+    }
+
+    pub fn set_config(&mut self, cfg: &Validated, initial: bool) {
+        self.user_rules = cfg.rules.clone();
+        self.rebuild_rules();
         self.border_width = cfg.raw.general.border_width;
         let old_layouts = std::mem::replace(&mut self.tag_layouts, cfg.tag_layouts.clone());
         let old_output_layouts = std::mem::replace(

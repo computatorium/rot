@@ -782,7 +782,7 @@ impl Rot {
             crate::theme::Look::builtin()
         });
 
-        let mut wm = Wm::new(&config);
+        let mut wm = Wm::new(&config, look.note);
         wm.state.header_height = look.header_height;
         let cursors = Cursors::load(&config.raw.input.cursor.theme, config.raw.input.cursor.size);
         let wallpaper =
@@ -1569,6 +1569,7 @@ impl Rot {
     }
 
     pub fn set_look(&mut self, look: crate::theme::Look) {
+        self.c.wm.set_note(look.note);
         let metrics = (look.header_height, look.title_inset);
         if metrics != (self.c.wm.state.header_height, self.c.title_inset) {
             self.c.wm.state.header_height = look.header_height;

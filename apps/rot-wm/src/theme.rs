@@ -30,6 +30,8 @@ pub struct Look {
     pub header_height: f64,
 
     pub title_inset: f32,
+
+    pub note: f64,
 }
 
 fn c(x: Rgba) -> Color {
@@ -65,6 +67,7 @@ impl Look {
             typography: t.typography.clone(),
             header_height: f64::from(t.spacing.control_height.saturating_sub(t.spacing.sm)),
             title_inset: f32::from(t.spacing.sm),
+            note: f64::from(t.spacing.note()),
         }
     }
 
