@@ -59,9 +59,14 @@ fn escape(out: &mut String, s: &str, attr: bool) {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' if attr => out.push_str("&quot;"),
+            c if forbidden(c) => out.push('\u{fffd}'),
             c => out.push(c),
         }
     }
+}
+
+fn forbidden(c: char) -> bool {
+    c.is_control() && c != '\t'
 }
 
 fn css_string(s: &str) -> String {
@@ -257,6 +262,7 @@ fn unescape(s: &str, at: usize) -> Result<String, HtmlError> {
                 .and_then(|h| u32::from_str_radix(h, 16).ok())
                 .or_else(|| e.strip_prefix('#').and_then(|d| d.parse().ok()))
                 .and_then(char::from_u32)
+                .filter(|c| !forbidden(*c))
                 .ok_or(HtmlError::BadValue { at, what: "entity" })?,
         };
         out.push(c);
@@ -411,9 +417,20 @@ pub fn from_html(src: &str) -> Result<RichDocument, HtmlError> {
     let mut list: Option<ListKind> = None;
     let mut block: Option<&str> = None;
     let mut stack: Vec<(String, CharStyle)> = Vec::new();
+    let mut body_done = false;
+    let mut done = false;
     let body = &mut doc.body;
     while i < src.len() {
         let rest = src.get(i..).unwrap_or_default();
+        if done {
+            if !rest.trim().is_empty() {
+                return Err(HtmlError::Unexpected {
+                    at: i,
+                    found: rest.chars().take(16).collect(),
+                });
+            }
+            break;
+        }
         if rest.starts_with("<!") {
             i += rest.find('>').ok_or(HtmlError::Unclosed("!DOCTYPE"))? + 1;
             continue;
@@ -426,7 +443,8 @@ pub fn from_html(src: &str) -> Result<RichDocument, HtmlError> {
                 found: rest.get(..len).unwrap_or_default().to_string(),
             };
             match (tag.name, tag.close, in_body, block) {
-                ("html" | "head", _, false, None) => {}
+                ("html", true, false, None) if body_done => done = true,
+                ("html" | "head", _, false, None) if !body_done => {}
                 ("meta", false, false, None) => {
                     if let (Some(n), Some(v)) = (tag.attr("name"), tag.attr("content")) {
                         if n == "generator" {
@@ -444,13 +462,16 @@ pub fn from_html(src: &str) -> Result<RichDocument, HtmlError> {
                         .ok_or(HtmlError::Unclosed("style"))?;
                     i += end + "</style>".len();
                 }
-                ("body", false, false, None) => {
+                ("body", false, false, None) if !body_done => {
                     if !rich {
                         return Err(HtmlError::NotRich);
                     }
                     in_body = true;
                 }
-                ("body", true, true, None) => in_body = false,
+                ("body", true, true, None) if list.is_none() => {
+                    in_body = false;
+                    body_done = true;
+                }
                 ("ul" | "ol", false, true, None) if list.is_none() => {
                     list = Some(match (tag.name, tag.attr("class")) {
                         ("ol", None) => ListKind::Number,
@@ -497,6 +518,12 @@ pub fn from_html(src: &str) -> Result<RichDocument, HtmlError> {
         let end = rest.find('<').unwrap_or(rest.len());
         let raw = rest.get(..end).unwrap_or_default();
         let text = unescape(raw, i)?;
+        if (in_title || block.is_some()) && raw.chars().any(forbidden) {
+            return Err(HtmlError::BadValue {
+                at: i,
+                what: "control character",
+            });
+        }
         if in_title {
             doc.title.push_str(&text);
         } else if block.is_some() {
@@ -518,11 +545,264 @@ pub fn from_html(src: &str) -> Result<RichDocument, HtmlError> {
     if !rich {
         return Err(HtmlError::NotRich);
     }
-    if block.is_some() {
-        return Err(HtmlError::Unclosed("p"));
+    if !done {
+        return Err(HtmlError::Unclosed("html"));
     }
     if body.paras.is_empty() {
         body.paras.push(Para::default());
     }
     Ok(doc)
+}
+
+const IMPORT_MAX: usize = 1 << 20;
+const IMPORT_DEPTH: usize = 64;
+
+fn import_entity(ent: &str) -> Option<char> {
+    match ent {
+        "amp" => Some('&'),
+        "lt" => Some('<'),
+        "gt" => Some('>'),
+        "quot" => Some('"'),
+        "apos" => Some('\''),
+        "nbsp" => Some(' '),
+        e => e
+            .strip_prefix("#x")
+            .or_else(|| e.strip_prefix("#X"))
+            .and_then(|h| u32::from_str_radix(h, 16).ok())
+            .or_else(|| e.strip_prefix('#').and_then(|d| d.parse().ok()))
+            .and_then(char::from_u32)
+            .filter(|c| !forbidden(*c)),
+    }
+}
+
+fn import_text(out: &mut String, raw: &str) {
+    let mut space = out.ends_with(' ') || out.ends_with('\n') || out.is_empty();
+    let mut rest = raw;
+    while let Some(c) = rest.chars().next() {
+        let mut len = c.len_utf8();
+        let ch = if c == '&' {
+            let ent = rest.get(1..).and_then(|r| {
+                let semi = r.find(';').filter(|n| *n <= 10)?;
+                Some((import_entity(r.get(..semi)?)?, semi + 2))
+            });
+            match ent {
+                Some((ch, n)) => {
+                    len = n;
+                    ch
+                }
+                None => '&',
+            }
+        } else {
+            c
+        };
+        if ch.is_whitespace() {
+            if !space {
+                out.push(' ');
+                space = true;
+            }
+        } else if !forbidden(ch) {
+            out.push(ch);
+            space = false;
+        }
+        rest = rest.get(len..).unwrap_or_default();
+    }
+}
+
+fn import_attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let lower = tag.to_ascii_lowercase();
+    let at = lower.find(&format!("{name}="))? + name.len() + 1;
+    let v = tag.get(at..)?;
+    let q = v.chars().next()?;
+    if q == '"' || q == '\'' {
+        let body = v.get(1..)?;
+        body.get(..body.find(q)?)
+    } else {
+        v.get(
+            ..v.find(|c: char| c.is_whitespace() || c == '>')
+                .unwrap_or(v.len()),
+        )
+    }
+}
+
+fn safe_link(href: &str) -> bool {
+    let h = href.trim().to_ascii_lowercase();
+    h.starts_with("http://") || h.starts_with("https://") || h.starts_with("mailto:")
+}
+
+struct Importer {
+    t: RichText,
+    stack: Vec<(String, CharStyle)>,
+    list: Vec<ListKind>,
+}
+
+impl Importer {
+    fn style(&self) -> CharStyle {
+        self.stack
+            .last()
+            .map(|(_, s)| s.clone())
+            .unwrap_or_default()
+    }
+
+    fn block(&mut self, list: ListKind) {
+        let trimmed = self.t.text.trim_end_matches(' ').len();
+        self.t.text.truncate(trimmed);
+        if let Some((r, _)) = self.t.runs.last_mut() {
+            r.end = r.end.min(trimmed);
+        }
+        if !self.t.text.is_empty() && !self.t.text.ends_with('\n') {
+            self.t.text.push('\n');
+            self.t.paras.push(Para::default());
+        }
+        if let Some(p) = self.t.paras.last_mut() {
+            p.list = list;
+        }
+    }
+
+    fn text(&mut self, raw: &str) {
+        let start = self.t.text.len();
+        import_text(&mut self.t.text, raw);
+        let style = self.style();
+        if self.t.text.len() > start && !style.is_plain() {
+            match self.t.runs.last_mut() {
+                Some((r, p)) if r.end == start && *p == style => r.end = self.t.text.len(),
+                _ => self.t.runs.push((start..self.t.text.len(), style)),
+            }
+        }
+    }
+
+    fn open(&mut self, name: &str, tag: &str) {
+        if self.stack.len() >= IMPORT_DEPTH {
+            return;
+        }
+        let mut s = self.style();
+        match name {
+            "b" | "strong" => s.bold = true,
+            "i" | "em" => s.italic = true,
+            "u" | "ins" => s.underline = true,
+            "s" | "strike" | "del" => s.strike = true,
+            "h1" => {
+                s.bold = true;
+                s.size = SizeStep::Huge;
+            }
+            "h2" => {
+                s.bold = true;
+                s.size = SizeStep::Larger;
+            }
+            "h3" | "h4" | "h5" | "h6" => {
+                s.bold = true;
+                s.size = SizeStep::Large;
+            }
+            "a" => {
+                s.link = import_attr(tag, "href")
+                    .filter(|h| safe_link(h))
+                    .map(Rc::from);
+            }
+            "span" | "font" | "code" | "small" | "big" | "sup" | "sub" | "mark" | "label" => {}
+            _ => return,
+        }
+        self.stack.push((name.to_string(), s));
+    }
+
+    fn close(&mut self, name: &str) {
+        if let Some(k) = self.stack.iter().rposition(|(n, _)| n == name) {
+            self.stack.truncate(k);
+        }
+    }
+}
+
+pub fn import_html(src: &str) -> RichText {
+    let mut cut = src.len().min(IMPORT_MAX);
+    while !src.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    let src = src.get(..cut).unwrap_or_default();
+    let mut im = Importer {
+        t: RichText {
+            text: String::new(),
+            runs: Vec::new(),
+            paras: vec![Para::default()],
+        },
+        stack: Vec::new(),
+        list: Vec::new(),
+    };
+    let mut rest = src;
+    while !rest.is_empty() {
+        let Some(lt) = rest.find('<') else {
+            im.text(rest);
+            break;
+        };
+        im.text(rest.get(..lt).unwrap_or_default());
+        rest = rest.get(lt..).unwrap_or_default();
+        if let Some(after) = rest.strip_prefix("<!--") {
+            rest = after
+                .find("-->")
+                .and_then(|e| after.get(e + 3..))
+                .unwrap_or_default();
+            continue;
+        }
+        let Some(gt) = rest.find('>') else { break };
+        let tag = rest.get(1..gt).unwrap_or_default();
+        rest = rest.get(gt + 1..).unwrap_or_default();
+        let (close, body) = match tag.strip_prefix('/') {
+            Some(b) => (true, b),
+            None => (false, tag),
+        };
+        let name = body
+            .split(|c: char| c.is_whitespace() || c == '/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        match (name.as_str(), close) {
+            ("script" | "style" | "head" | "title" | "template" | "noscript", false) => {
+                let end = format!("</{name}");
+                let lower = rest.to_ascii_lowercase();
+                rest = lower
+                    .find(&end)
+                    .and_then(|e| rest.get(e..))
+                    .and_then(|r| r.find('>').and_then(|g| r.get(g + 1..)))
+                    .unwrap_or_default();
+            }
+            ("br", _) => {
+                im.block(im.list.last().copied().unwrap_or_default());
+            }
+            ("ul" | "ol", false) => {
+                if im.list.len() < IMPORT_DEPTH {
+                    im.list.push(if name == "ol" {
+                        ListKind::Number
+                    } else {
+                        ListKind::Bullet
+                    });
+                }
+            }
+            ("ul" | "ol", true) => {
+                im.list.pop();
+                im.block(ListKind::None);
+            }
+            ("li", false) => im.block(im.list.last().copied().unwrap_or(ListKind::Bullet)),
+            (
+                "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "tr" | "blockquote" | "pre"
+                | "section" | "article" | "header" | "footer",
+                _,
+            ) => {
+                im.block(ListKind::None);
+                if close {
+                    im.close(&name);
+                } else {
+                    im.open(&name, tag);
+                }
+            }
+            (n, false) => im.open(n, tag),
+            (n, true) => im.close(n),
+        }
+    }
+    let mut t = im.t;
+    let trimmed = t.text.trim_end().len();
+    t.text.truncate(trimmed);
+    t.runs.retain_mut(|(r, _)| {
+        r.end = r.end.min(trimmed);
+        r.start < r.end
+    });
+    let lines = t.text.split('\n').count();
+    t.paras.resize(lines, Para::default());
+    t
 }

@@ -114,9 +114,22 @@ impl TextArea {
                 true
             }
             Input::Paste(t) => self.insert_text(t),
-            Input::PasteData { mime, data } if mime == super::RICH_MIME => self.paste_rich(data),
+            Input::PasteData { mime, data } if mime == super::RICH_MIME => {
+                match self.paste_rich(data) {
+                    Some(done) => done,
+                    None => {
+                        cx.request(Request::PasteAs {
+                            target: cx.id,
+                            primary: false,
+                            mimes: crate::clipboard::text_mimes(),
+                        });
+                        false
+                    }
+                }
+            }
+            Input::PasteData { mime, data } if mime == super::HTML_MIME => self.paste_html(data),
             Input::PasteData { mime, data } if crate::TEXT_MIMES.contains(&mime.as_str()) => {
-                self.insert_text(&String::from_utf8_lossy(data))
+                self.insert_text(&crate::clipboard::decode_text(mime, data))
             }
             Input::Commit(t) => {
                 self.set_preedit(None);
@@ -507,9 +520,7 @@ impl TextArea {
             if cx.mods.ctrl
                 && let Some(link) = self.link_at(i)
             {
-                if let Err(e) = rot_desktop::launch::open_uri(&link) {
-                    eprintln!("rot-ui: opening {link}: {e:#}");
-                }
+                cx.emit(Event::LinkActivated(cx.id, link));
                 return true;
             }
         }

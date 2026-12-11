@@ -27,7 +27,7 @@ impl ClipData {
         let mut d = ClipData::new();
         for m in TEXT_MIMES {
             let t = text.clone();
-            d = d.with(m, move || Zeroizing::new(t.as_bytes().to_vec()));
+            d = d.with(m, move || Zeroizing::new(encode_text(m, &t)));
         }
         d
     }
@@ -57,8 +57,7 @@ impl ClipData {
     pub fn read_text(&self) -> Option<String> {
         TEXT_MIMES
             .iter()
-            .find_map(|m| self.produce(m))
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .find_map(|m| self.produce(m).map(|b| decode_text(m, &b)))
     }
 
     pub fn produce(&self, mime: &str) -> Option<Zeroizing<Vec<u8>>> {
@@ -99,6 +98,28 @@ impl From<String> for ClipData {
 impl From<&str> for ClipData {
     fn from(s: &str) -> ClipData {
         ClipData::text(s)
+    }
+}
+
+fn latin1(mime: &str) -> bool {
+    matches!(mime, "STRING" | "TEXT")
+}
+
+pub fn encode_text(mime: &str, text: &str) -> Vec<u8> {
+    if latin1(mime) {
+        text.chars()
+            .map(|c| u8::try_from(u32::from(c)).unwrap_or(b'?'))
+            .collect()
+    } else {
+        text.as_bytes().to_vec()
+    }
+}
+
+pub fn decode_text(mime: &str, data: &[u8]) -> String {
+    if latin1(mime) {
+        data.iter().map(|&b| char::from(b)).collect()
+    } else {
+        String::from_utf8_lossy(data).into_owned()
     }
 }
 

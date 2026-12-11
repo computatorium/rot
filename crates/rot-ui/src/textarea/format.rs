@@ -35,8 +35,9 @@ pub struct FormatState {
     pub para: Para,
 }
 
-pub const PASTE_MIMES: [&str; 6] = [
+pub const PASTE_MIMES: [&str; 7] = [
     RICH_MIME,
+    HTML_MIME,
     "text/plain;charset=utf-8",
     "UTF8_STRING",
     "text/plain",
@@ -336,11 +337,16 @@ impl TextArea {
         Some(data)
     }
 
-    pub(crate) fn paste_rich(&mut self, data: &[u8]) -> bool {
-        let Ok(doc) = html::from_html(&String::from_utf8_lossy(data)) else {
-            return self.insert_text(&String::from_utf8_lossy(data));
-        };
-        let t = doc.body;
+    pub(crate) fn paste_rich(&mut self, data: &[u8]) -> Option<bool> {
+        let doc = html::from_html(std::str::from_utf8(data).ok()?).ok()?;
+        Some(self.paste_styled(doc.body))
+    }
+
+    pub(crate) fn paste_html(&mut self, data: &[u8]) -> bool {
+        self.paste_styled(html::import_html(&String::from_utf8_lossy(data)))
+    }
+
+    fn paste_styled(&mut self, t: RichText) -> bool {
         if self.opts.read_only || t.text.is_empty() || !self.is_rich() {
             return self.insert_text(&t.text);
         }
