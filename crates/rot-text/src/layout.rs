@@ -190,12 +190,6 @@ impl TextLayout {
         self.rect(b)
     }
 
-    pub fn selection_rects(&self, range: Range<usize>) -> Vec<Rect> {
-        let mut rects = Vec::new();
-        self.selection_rects_with(range, |r| rects.push(r));
-        rects
-    }
-
     pub fn selection_rects_with(&self, range: Range<usize>, mut f: impl FnMut(Rect)) {
         if range.start == range.end {
             return;

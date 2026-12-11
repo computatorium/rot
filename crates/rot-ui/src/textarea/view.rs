@@ -73,10 +73,32 @@ impl Geom {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Shown {
-    view: (usize, u32, u32, u32, u32, bool, bool, bool, i8),
+    view: View,
+    cursor: Cursor,
     lines: (usize, usize),
     content_h: u32,
     max_w: u32,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct View {
+    top: usize,
+    top_sub: u32,
+    scroll_x: u32,
+    view_h: u32,
+    gutter: u32,
+    wrap_w: Option<u32>,
+    hbar: bool,
+    vgrab: bool,
+    hgrab: bool,
+    zoom: i8,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Cursor {
+    caret: usize,
+    anchor: usize,
+    preedit: Option<(usize, Option<(usize, usize)>)>,
 }
 
 const ZOOM_STEP: f32 = 1.1;
@@ -471,17 +493,23 @@ impl TextArea {
             (c.min(a), c.max(a))
         };
         Shown {
-            view: (
-                self.top,
-                self.top_sub.to_bits(),
-                self.scroll_x.to_bits(),
-                self.g.view_h.to_bits(),
-                self.g.gutter.to_bits(),
-                self.g.hbar,
-                matches!(self.drag, super::Drag::VBar(_)),
-                matches!(self.drag, super::Drag::HBar(_)),
-                self.zoom,
-            ),
+            view: View {
+                top: self.top,
+                top_sub: self.top_sub.to_bits(),
+                scroll_x: self.scroll_x.to_bits(),
+                view_h: self.g.view_h.to_bits(),
+                gutter: self.g.gutter.to_bits(),
+                wrap_w: self.g.wrap_w.map(f32::to_bits),
+                hbar: self.g.hbar,
+                vgrab: matches!(self.drag, super::Drag::VBar(_)),
+                hgrab: matches!(self.drag, super::Drag::HBar(_)),
+                zoom: self.zoom,
+            },
+            cursor: Cursor {
+                caret: self.caret,
+                anchor: self.anchor,
+                preedit: self.preedit.as_ref().map(|(t, c)| (t.len(), *c)),
+            },
             lines,
             content_h: self.content_h().to_bits(),
             max_w: self.max_w_seen.to_bits(),
@@ -499,6 +527,8 @@ impl TextArea {
                     .map(|edits| edits.map(|e| e.first_line).min())
             }
         };
+        let look = cx.look(&cx.theme.editor);
+        self.prepare(cx.text, cx.theme, &look, cx.scale, cx.bounds);
         self.recheck();
         self.apply_reveal(cx.text);
         self.shape_visible(cx.text);
