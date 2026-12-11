@@ -163,7 +163,7 @@ impl State {
         let w = floor.max(preferred).min(cap_w).max(narrowest);
         let natural = ui.preferred_size(Some(w as f32)).1.ceil().max(1.0) as u32;
         let h = natural.min(cap_h);
-        let min = (narrowest.min(w), h);
+        let opening = (w, h);
         ui.resize(w as f32, h as f32, at.scale);
 
         let wl = self.compositor.create_surface(qh);
@@ -173,7 +173,7 @@ impl State {
             let win = xdg.create_window(wl.clone(), WindowDecorations::RequestServer, qh);
             win.set_title(title.clone());
             win.set_app_id(self.app_id.clone());
-            win.set_min_size(Some(min));
+            win.set_min_size(Some(opening));
             win
         };
         let mut imported = None;
@@ -183,7 +183,7 @@ impl State {
                     Ok(d) => {
                         d.xdg_toplevel().set_title(title.clone());
                         d.xdg_toplevel().set_app_id(self.app_id.clone());
-                        d.xdg_toplevel().set_min_size(min.0 as i32, min.1 as i32);
+                        d.xdg_toplevel().set_min_size(w as i32, h as i32);
                         d.set_modal(modal);
                         d.wl_surface().commit();
                         Surf::Dialog(d)
@@ -238,7 +238,7 @@ impl State {
             pending: Damage::default(),
             pool: None,
             opened: Some(Instant::now()),
-            min: (0, 0),
+            min: opening,
             opaque: None,
             render: rot_text::RenderConfig::default(),
         });
