@@ -11,7 +11,7 @@ use crate::input::BTN_LEFT;
 use crate::ipc::EventKind;
 use crate::state::Rot;
 
-pub const MENU_NAMESPACE: &str = "rot-shell-popup";
+use rot_desktop::wm::POPUP_NAMESPACE as MENU_NAMESPACE;
 
 pub struct Switcher {
     list: Vec<WindowId>,

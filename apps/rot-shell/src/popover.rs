@@ -4,7 +4,6 @@ use crate::bar;
 use crate::overlay::spec;
 use crate::quick::{Cx, Pane, View};
 
-const NAMESPACE: &str = "rot-shell-popover";
 
 pub struct Popover {
     pub surface: SurfaceId,
@@ -41,7 +40,7 @@ pub fn spec_for(m: &Metrics, bar_h: u32, bottom: bool, edge: Edge, max_h: u32) -
         margin_left: if left { x } else { 0 },
         margin_right: if left { 0 } else { x },
         ..spec(
-            NAMESPACE,
+            crate::overlay::POPUP,
             Layer::Overlay,
             Anchor {
                 top: !bottom,

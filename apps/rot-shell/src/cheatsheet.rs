@@ -31,7 +31,7 @@ pub fn fetch() -> Result<Vec<Shortcut>, String> {
 
 pub fn layer(m: &Metrics) -> LayerSpec {
     spec(
-        "rot-shell-shortcuts",
+        crate::overlay::POPUP,
         Layer::Overlay,
         Anchor::default(),
         Extent::Px(bar::logical_u32(m.dialog_wide)),

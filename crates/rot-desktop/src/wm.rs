@@ -13,6 +13,8 @@ pub const TIMEOUT: Duration = Duration::from_secs(2);
 
 pub const VERSION: u64 = 1;
 
+pub const POPUP_NAMESPACE: &str = "rot-shell-popup";
+
 const MAX_MESSAGE: u64 = 64 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
