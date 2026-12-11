@@ -28,11 +28,11 @@ let
 in
 {
   config = lib.mkIf enabled {
-    programs.git.enable = true;
+    programs.git.enable = lib.mkDefault true;
 
     programs.direnv = {
-      enable = true;
-      nix-direnv.enable = true;
+      enable = lib.mkDefault true;
+      nix-direnv.enable = lib.mkDefault true;
     };
 
     environment.systemPackages = with pkgs; [

@@ -1,25 +1,7 @@
-# Openbox: stacking X11 window manager with a tint2 panel.
-#
-# The shared lean X11 session (common/lean-x11.nix) provides LightDM, the
-# terminal, launcher, notifications, locking, screenshots, portals and the
-# theme mechanism. This module adds the Openbox session, the generated key
-# bindings and root menu, the tint2 panel and the theme files
-#
-#   ~/.local/state/rot/theme/openbox-rc.xml   rc.xml: theme, fonts, mouse
-#   ~/.local/state/rot/theme/tint2rc          panel
-#
-# The Openbox decoration theme is the openbox-3 theme shipped in
-# rot-gtk-theme under the GTK theme's name (Rot-Dark, ...); the
-# native theme uses Openbox's stock Clearlooks.
-#
-# The upstream services.xserver.windowManager.openbox module is not used: it
-# starts openbox-session, whose autostart runs every XDG autostart entry and
-# would start a second network applet, polkit agent and keyring next to the
-# systemd user services of the lean session. This module starts openbox
-# itself with the Rot rc.xml (a personal ~/.config/openbox/rc.xml takes its
-# place) and the panel as a user service once Openbox is up. `rot theme`
-# retargets the link, runs `openbox --reconfigure` and sends tint2 SIGUSR1,
-# which makes it re-read its configuration.
+# Openbox with a tint2 panel on the shared lean X11 session. The upstream
+# openbox module is not used: its openbox-session would run every XDG
+# autostart entry next to the lean session's user units. A personal
+# ~/.config/openbox/rc.xml replaces Rot's.
 {
   config,
   lib,

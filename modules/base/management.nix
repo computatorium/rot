@@ -1,32 +1,8 @@
-# The `rot` management command and the local state it reads.
-#
-#   /etc/rot/release.json     release, host and effective Rot settings
-#                             (desktop, appearance, enabled groups,
-#                             hardware choices; format: docs/architecture.md,
-#                             read by pkgs/rot/src/common/release.rs), so
-#                             `rot get` and `rot group list` show the
-#                             running state without evaluating Nix
-#   /etc/rot/catalog.json     the catalog projection (rot.lib.catalogJson):
-#                             desktops, groups, themes and machines that
-#                             `rot set`, `rot group` and `rot list` validate
-#                             against
-#   /etc/rot/theme-apply      the desktop's appearance program (rot theme)
-#   /run/lock/rot.lock        flock target serialising Rot mutations
-#   /var/lib/rot/lock-backups lockfile backups written by `rot update`
-#   <generation>/rot/release.json, <generation>/rot/host-source
-#                             the metadata and exact host flake source
-#                             (with flake.lock) each generation was built
-#                             from, kept alive by the generation itself
-#
-# Nothing here runs at boot or login: the files are static, tmpfiles only
-# creates an empty lock file and a directory, and `rot` runs on demand.
-#
-# Shell completions: the `rot` package ships share/bash-completion,
-# share/zsh/site-functions and share/fish/vendor_completions.d. They are
-# linked into the system path by the shells' own modules
-# (programs.bash.completion.enable, on by default, programs.zsh.enable and
-# programs.fish.enable add the matching environment.pathsToLink entries),
-# so completions appear for every shell that is actually enabled.
+# The `rot` command and the static state it reads: /etc/rot/release.json
+# (release, host and effective settings; docs/architecture.md),
+# /etc/rot/catalog.json, the lock file /run/lock/rot.lock, lockfile backups
+# in /var/lib/rot/lock-backups, and each generation's rot/release.json and
+# rot/host-source. Nothing here runs at boot or login.
 {
   config,
   lib,

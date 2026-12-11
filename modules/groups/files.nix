@@ -1,36 +1,9 @@
-# Application group `files`: file manager, archives, trash and removable
-# media.
-#
-# Lean profiles (Rot's choice):
-#   - Thunar (programs.thunar) with thunar-archive-plugin and thunar-volman.
-#   - Engrampa as the archive manager. thunar-archive-plugin looks for
-#     `<default archive handler>.tap` only in its own libexec directory
-#     (LIBEXECDIR is fixed at build time), and it ships engrampa.tap,
-#     file-roller.tap, ark.tap and peazip.tap. xarchiver's own .tap would
-#     therefore never be found without rebuilding the plugin. Engrampa is
-#     the lighter of the integrating managers (GTK3, links caja/mate-desktop
-#     libraries; File Roller is GTK4/libadwaita and links Nautilus).
-#     Engrampa drives command-line tools; tar, gzip, bzip2, xz and zstd are
-#     part of the base system, zip/unzip and 7-Zip (`7zz`, free build
-#     without RAR code) are added here.
-#   - GVfs: trash (trash://), MTP phones, cameras (gphoto2), removable media
-#     through UDisks2, and network locations (SFTP/SMB/DAV). It is the GIO
-#     backend Thunar uses for all of these, so it is required for the
-#     group's capability. The plain `pkgs.gvfs` build is used instead of the
-#     GNOME build: it drops GNOME Online Accounts, OneDrive and keyring
-#     integration (network-share passwords are then not stored in the
-#     keyring), which keeps GOA and its dependencies off lean systems.
-#     GVfs daemons are D-Bus/user-unit activated, not started at login.
-#   - Tumbler: D-Bus-activated thumbnailer service used by Thunar.
-#
-# Full profiles keep their native file manager. The file managers are
-# protected: Nautilus implements GNOME's file chooser portal backend,
-# Xfce enables Thunar unconditionally (`programs.thunar.enable = true`)
-# and xfdesktop uses it, PCManFM-Qt is in LXQt's core set and draws the
-# desktop, Caja draws MATE's desktop, Nemo is in Cinnamon's core set and
-# draws its desktop. Dolphin is optional in Plasma (KIO provides the file
-# dialogs) and is removed together with Ark when the group is disabled.
-# Only the archive managers and file-manager add-ons are removable elsewhere.
+# Application group `files`. Lean profiles get Thunar with its archive and
+# volume plugins, Engrampa (the lightest manager thunar-archive-plugin can
+# call), zip/unzip and 7-Zip, GVfs (trash, phones, cameras, removable media
+# and network locations; the plain build, without GNOME Online Accounts) and
+# Tumbler. Full profiles keep their native file manager, which their desktop
+# needs; only archive managers and add-ons are removable there.
 {
   config,
   lib,
@@ -78,17 +51,17 @@ in
   config = lib.mkMerge [
     (lib.mkIf (enabled && g.lean) {
       programs.thunar = {
-        enable = true;
+        enable = lib.mkDefault true;
         plugins = thunarPlugins;
       };
       environment.systemPackages = archiveTools;
 
       # The GVfs module also enables UDisks2.
       services.gvfs = {
-        enable = true;
+        enable = lib.mkDefault true;
         package = lib.mkDefault pkgs.gvfs;
       };
-      services.tumbler.enable = true;
+      services.tumbler.enable = lib.mkDefault true;
 
       xdg.mime.defaultApplications = {
         "inode/directory" = "thunar.desktop";

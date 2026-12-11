@@ -62,6 +62,10 @@ policy. `build-vm-with-bootloader` adds systemd-boot and the Rot boot menu.
 
 ## The VM image
 
+Each release ships both images (`rot-<version>-vm-x86_64-linux.qcow2` and
+`rot-<version>-vm-aarch64-linux.qcow2`, listed with their SHA-256 in
+`checksums.json`). To build one yourself:
+
 ```sh
 nix build github:computatorium/rot#vm-image     # on x86_64-linux or aarch64-linux
 ```

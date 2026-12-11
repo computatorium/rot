@@ -1,27 +1,11 @@
-# Sway: Rot's default desktop. A complete lean session on the upstream Sway
-# module with swaybar and i3status-rust; the shared lean capabilities
-# (greetd/tuigreet, foot, fuzzel, mako, swaylock/swayidle, screenshots,
-# polkit agent, keyring, network/audio applets) come from common/lean*.nix.
+# Sway: Rot's default desktop, with swaybar and i3status-rust on top of the
+# shared lean pieces (common/lean*.nix).
 #
-# Configuration (/etc/sway/config, generated here):
-#   - the active theme mode is included from ~/.local/state/rot/theme/sway.conf
-#     after the system default /etc/rot/theme/<mode>/sway.conf; `rot theme`
-#     retargets the link and runs `swaymsg reload`;
-#   - /etc/sway/config.d/* (NixOS environment import and sway-session.target)
-#     and then ~/.config/sway/config.d/* are included last, so users can add
-#     or override bindings without copying the file; a complete
-#     ~/.config/sway/config replaces it as usual.
-#
-# Status bar: swaybar runs rot-i3status, which uses
-# ~/.config/i3status-rust/config.toml when the user has one and otherwise
-# assembles the Rot blocks with the active theme in $XDG_RUNTIME_DIR. A
-# reload restarts swaybar and with it the status command, so a mode change
-# needs no signal. Every block is labelled with text (NET, VOL, BAT, ...),
-# and the network, audio, power-profile and power blocks open their
-# controls on click.
-#
-# Portals: the upstream module routes everything to GTK and
-# ScreenCast/Screenshot to wlr; Secret is routed to GNOME Keyring here.
+# /etc/sway/config includes the active theme mode from
+# ~/.local/state/rot/theme/sway.conf, then /etc/sway/config.d/* and
+# ~/.config/sway/config.d/*, so you can add or override bindings without
+# copying it; a complete ~/.config/sway/config replaces it. The status bar
+# uses ~/.config/i3status-rust/config.toml when you have one.
 {
   config,
   lib,
@@ -286,7 +270,7 @@ in
           extraOptions = lib.optional (cfg.hardware.nvidia != "none") "--unsupported-gpu";
         };
 
-        services.displayManager.defaultSession = d.session;
+        services.displayManager.defaultSession = lib.mkDefault d.session;
 
         # A plain definition replaces the module's mkOptionDefault
         # (the stock example config).

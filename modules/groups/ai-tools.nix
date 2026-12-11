@@ -1,32 +1,8 @@
-# Application group `ai-tools`: AI coding agents ("harnesses") that know how
-# to manage this system through Rot's MCP server (`rot mcp`) and the `rot`
-# Agent Skill (/etc/rot/agents/skills/rot); docs/agents.md.
-#
-# rot.groups.ai-tools.programs chooses the harnesses. Each is one entry of
-# `harnesses` below (fields in ./programs.nix): its Nixpkgs package, the
-# unfree package names allowed for it (through the additive
-# nixpkgs.config.allowUnfreePackages; nothing else unfree is allowed), its
-# system-wide files and the per-user steps of `rot agents setup`.
-# System-wide files are used where the harness documents a system location:
-#
-#   codex      /etc/codex/config.toml (the lowest configuration layer) and
-#              /etc/codex/skills (admin skills)
-#   opencode   /etc/opencode/opencode.json and /etc/opencode/skills; this
-#              layer wins over the user's, so it holds the rot server entry
-#              only (users can still set `disabled` on it)
-#   gemini-cli /etc/gemini-cli/system-defaults.json (the lowest layer)
-#   crush      /etc/crush/crush.json (the lowest layer)
-#
-# The others read only their user configuration, where `rot agents setup`
-# adds the server (or runs the harness's own `mcp add`). The skill is linked
-# into ~/.agents/skills, read by Gemini CLI, pi, oh-my-pi, Crush, Amp and
-# Codex, or ~/.claude/skills for Claude Code. goose (YAML configuration)
-# and aider (no MCP) are installed without Rot configuration.
-#
-# Gemini CLI is marked for removal in Nixpkgs (replaced by Antigravity CLI)
-# and is not a default. Not offered: qwen-code (Darwin only in Nixpkgs
-# 26.11). Programs that are not available for this platform are skipped
-# with a warning.
+# Application group `ai-tools`: AI coding agents that manage this system
+# through Rot's MCP server (`rot mcp`) and the `rot` Agent Skill
+# (docs/agents.md). Harnesses with a documented system location get Rot's
+# server there (codex, opencode, gemini-cli, crush); the rest are set up per
+# user by `rot agents setup`. Unavailable programs are skipped with a warning.
 {
   config,
   lib,
@@ -38,7 +14,7 @@ let
 
   cfg = config.rot.groups.ai-tools;
   enabled = cfg.enable;
-  graphical = (import ../../catalog.nix).desktops.${config.rot.desktop}.preset != "console";
+  inherit (import ./lib.nix { inherit config lib; }) graphical;
 
   command = [
     "/run/current-system/sw/bin/rot"

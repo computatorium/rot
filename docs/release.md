@@ -15,6 +15,7 @@ missing.
 | `rot-<v>-apple-silicon-aarch64-linux.zip` | Rot as an OS package for the Asahi installer (below). |
 | `installer_data.json` | The Asahi installer's data for that package, offering Rot only. |
 | `rot-<v>-apple-silicon-recovery-aarch64-linux.iso` | Recovery media for Apple Silicon Macs (`images/apple-iso.nix`, [recovery.md](recovery.md)); not part of installing. |
+| `rot-<v>-vm-x86_64-linux.qcow2`, `rot-<v>-vm-aarch64-linux.qcow2` | Rot as a ready-to-boot virtual machine disk for each guest architecture (`images/vm`, [vm.md](vm.md)). |
 | `checksums.json` | `{ "version": …, "files": { "<file>": { "sha256": …, "size": … } } }` for every file above. |
 | `install` | The bootstrap template (installer/bootstrap). It embeds the SHA-256 of every file it downloads; the website fills in the addresses. |
 

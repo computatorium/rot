@@ -311,10 +311,10 @@ in
           enable = true;
           # GTK's file chooser, as on the other lean profiles, instead of
           # pulling Nautilus into the closure for GNOME's portal.
-          useNautilus = false;
+          useNautilus = lib.mkDefault false;
         };
 
-        services.displayManager.defaultSession = d.session;
+        services.displayManager.defaultSession = lib.mkDefault d.session;
 
         environment.etc."niri/config.kdl".text = niriConfig;
 

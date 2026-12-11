@@ -108,7 +108,7 @@ jobs:
           ci/cache-collect.sh /tmp/rot-cache
           .#packages.${{ matrix.system }}.rot
           .#packages.${{ matrix.system }}.rot-install
-          .#nixosConfigurations.${{ matrix.host }}.config.boot.kernelPackages.kernel
+          .#nixosConfigurations.${{ matrix.host }}.config.system.build.toplevel
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: always() && steps.collect.outputs.changed == 'true'
         with:

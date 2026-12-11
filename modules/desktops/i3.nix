@@ -169,7 +169,7 @@ in
   config = mkIf (cfg.desktop == "i3") {
     services.xserver.windowManager.i3 = {
       enable = true;
-      configFile = pkgs.writeText "rot-i3-config" i3Config;
+      configFile = lib.mkDefault (pkgs.writeText "rot-i3-config" i3Config);
       # The module's default adds dmenu and i3status; rofi and
       # i3status-rust replace them.
       extraPackages = [ ];

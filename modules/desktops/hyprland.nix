@@ -262,14 +262,14 @@ in
 
         programs.hyprland = {
           enable = true;
-          xwayland.enable = true;
+          xwayland.enable = lib.mkDefault true;
         };
 
         # hyprland-session.target (BindsTo=graphical-session.target), which
         # Hyprland starts after importing its environment.
         systemd.packages = [ hyprland ];
 
-        services.displayManager.defaultSession = d.session;
+        services.displayManager.defaultSession = lib.mkDefault d.session;
 
         environment.etc."xdg/hypr/hyprland.lua".text = hyprlandLua;
 

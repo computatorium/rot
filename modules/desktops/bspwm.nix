@@ -320,8 +320,8 @@ in
   config = mkIf (cfg.desktop == "bspwm") {
     services.xserver.windowManager.bspwm = {
       enable = true;
-      configFile = bspwmrc;
-      sxhkd.configFile = pkgs.writeText "rot-sxhkdrc" sxhkdrc;
+      configFile = lib.mkDefault bspwmrc;
+      sxhkd.configFile = lib.mkDefault (pkgs.writeText "rot-sxhkdrc" sxhkdrc);
     };
 
     # Started by bspwmrc once bspwm runs (polybar needs the bspwm socket);

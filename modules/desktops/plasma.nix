@@ -1,43 +1,11 @@
-# KDE Plasma 6: the upstream Plasma module on Wayland with SDDM (Wayland
-# greeter on KWin), KWallet, Plasma's own portals (KDE + GTK) and the native
-# KDE applications. Konsole is the terminal. Discover is not installed.
+# KDE Plasma 6 on Wayland with SDDM, KWallet, Plasma's portals and the native
+# KDE applications; no Discover.
 #
-# Appearance adapter. Plasma's supported unit of appearance is a Global
-# Theme (Look-and-Feel package). At every login startplasma writes the
-# selected package's defaults into ~/.config/kdedefaults, which sits in front
-# of /etc/xdg in XDG_CONFIG_DIRS; a plain /etc/xdg/kdeglobals ColorScheme
-# would therefore be ignored. The rot theme is two Look-and-Feel packages
-# (dark and light, one for a one-variant palette) that keep Plasma's own
-# components and change only the appearance:
-#
-#   widget style   Breeze (native)
-#   colours        RotDark/RotLight from rot-qt-colors (palette and accent)
-#   icons          Rot-Dark / Rot-Light
-#   Plasma style   default (Breeze, follows the colour scheme)
-#   decoration     Breeze (borderless by default; colours from the scheme)
-#   wallpaper      "Rot": plain background colour, light and dark variants
-#   cursor, splash Breeze (native)
-#
-# Everything missing from a Rot package (layouts, previews, lock screen)
-# falls back to org.kde.breeze.desktop, so the desktop layout stays Plasma's.
-# /etc/xdg/kdeglobals selects the package for the system mode and names the
-# pair for Plasma's own light/dark switching. `native` selects Breeze /
-# Breeze Dark. GTK applications follow through Plasma's kde-gtk-config
-# (Breeze GTK recoloured from the active colour scheme), so no GTK settings
-# are written here.
-#
-# Fonts: /etc/xdg/kdeglobals sets the interface, fixed, toolbar, menu,
-# window-title and smallest readable fonts from rot.appearance.fonts with
-# either theme (the Look-and-Feel packages set none, so these hold), and the
-# Xft rendering that Plasma hands to XWayland applications from the display
-# (themes/lib.nix fontRendering); Qt reads fontconfig.
-#
-# Konsole: rot-qt-colors ships the Rot Dark and Rot Light profiles (palette
-# colours, accent cursor; the font is the kdeglobals fixed font), and
-# /etc/xdg/konsolerc makes them the default and syncs them with Plasma's
-# light/dark switching. `native` keeps Konsole's built-in Breeze profile.
-#
-# /etc/rot/theme-apply runs plasma-apply-lookandfeel for the mode's package.
+# The rot theme is a pair of Look-and-Feel packages (dark and light) over
+# Breeze: Rot colour schemes, icons and a plain wallpaper, everything else
+# Plasma's own. /etc/xdg/kdeglobals selects the package for the system mode
+# and sets the fonts; Konsole gets Rot Dark/Light profiles. `native` selects
+# Breeze / Breeze Dark. theme-apply runs plasma-apply-lookandfeel.
 {
   config,
   lib,
@@ -181,8 +149,8 @@ in
 
         # The Plasma module configures SDDM (package, Breeze theme, Wayland
         # greeter on KWin) but does not enable it.
-        services.displayManager.sddm.enable = true;
-        services.displayManager.defaultSession = "plasma";
+        services.displayManager.sddm.enable = lib.mkDefault true;
+        services.displayManager.defaultSession = lib.mkDefault "plasma";
 
         # KWallet is unlocked at login through PAM: the Plasma module enables
         # kwallet on the `login` service, and the sddm service includes

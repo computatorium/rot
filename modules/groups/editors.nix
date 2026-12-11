@@ -1,38 +1,8 @@
-# Application group `editors`: code editors set up for this system.
-#
-# Every editor gets the nixd language server configured for the host flake:
-# packages from the host's own package set
-# (nixosConfigurations.<host>.pkgs) and option completion and documentation
-# from its option tree (nixosConfigurations.<host>.options), so `rot.*`
-# options, services.* and everything else complete with their types and
-# descriptions while editing /etc/nixos. Formatting uses nixfmt. rot.json
-# validates against /etc/rot/rot.schema.json through its "$schema" key,
-# which every JSON language server honours (vscode-json-languageserver is
-# installed for terminal editors).
-#
-# rot.groups.editors.programs chooses the editors; each is one entry of
-# `editors` below (see ./programs.nix for the fields):
-#
-#   neovim    programs.neovim, with /etc/xdg/nvim/lsp/{nixd,jsonls}.lua and
-#             /etc/xdg/nvim/plugin/rot-lsp.lua enabling both through the
-#             built-in LSP client (Neovim 0.11+). Users' own vim.lsp.config
-#             calls override these; `vim.g.rot_lsp = false` in init.lua
-#             turns them off.
-#   helix     helix; it starts nixd for Nix files by default, and `rot agents
-#             setup helix` appends the nixd settings to
-#             ~/.config/helix/languages.toml.
-#   vscodium, vscode
-#             `rot agents setup vscodium|vscode` installs the Nix IDE
-#             extension (jnoortheen.nix-ide) into the user's own extensions,
-#             writes its nixd settings to settings.json and registers the
-#             Rot MCP server in mcp.json. VS Code is unfree and allowed by
-#             name.
-#   zed       zed-editor; `rot agents setup zed` has Zed install its Nix
-#             extension, passes the nixd settings and registers the Rot MCP
-#             server as a context server.
-#
-# Editors without a system-wide configuration location are configured per
-# user only by `rot agents setup`, never behind the user's back.
+# Application group `editors`: editors set up for this system. Each gets the
+# nixd language server with the host flake's packages and options, nixfmt,
+# and rot.json validation against /etc/rot/rot.schema.json. Neovim is
+# configured system-wide (`vim.g.rot_lsp = false` turns it off); Helix,
+# VSCodium, VS Code and Zed per user by `rot agents setup <editor>`.
 {
   config,
   lib,
@@ -43,7 +13,7 @@ let
   inherit (lib) mkOption types;
 
   cfg = config.rot.groups.editors;
-  graphical = (import ../../catalog.nix).desktops.${config.rot.desktop}.preset != "console";
+  inherit (import ./lib.nix { inherit config lib; }) graphical;
 
   host = "(builtins.getFlake ${builtins.toJSON config.rot.host.flake}).nixosConfigurations.${builtins.toJSON config.rot.host.name}";
   nixd = {
@@ -95,7 +65,7 @@ let
   editors = {
     neovim = {
       name = "Neovim";
-      nixos.programs.neovim.enable = true;
+      nixos.programs.neovim.enable = lib.mkDefault true;
       etc = {
         "xdg/nvim/lsp/nixd.lua".text = lua {
           cmd = [ "nixd" ];

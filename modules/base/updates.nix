@@ -1,35 +1,11 @@
-# Automatic updates.
-#
-# rot-update.timer starts rot-update.service daily or weekly (randomised by
-# up to an hour, caught up after the machine was off). The service runs
-# `rot update --auto` as root, which:
-#
-#   - does nothing when /etc/rot/updates.json says automatic updates are
-#     off, while a backoff after failures runs, while another `rot`
-#     operation holds /run/lock/rot.lock, while /etc/nixos has edits that
-#     are not built yet, on battery below `minBattery` percent, on a
-#     connection NetworkManager reports as metered, or with less than
-#     `minFreeSpace` GiB free in /nix;
-#   - otherwise updates the Rot input of the host flake (exactly what
-#     `rot update` does: Nixpkgs follows it, other inputs stay), builds the
-#     system and makes it the default for the next boot. It never switches
-#     the running system. A new boot entry that does not reach
-#     boot-complete.target falls back to the previous one (boot counting,
-#     modules/base/boot.nix);
-#   - tells logged-in users "Rot <version> is ready" with the release's
-#     changelog headline, through their session's own notification server;
-#   - records the outcome in /var/lib/rot-update/state.json, which
-#     `rot status` and `rot doctor` show. After a failure the next attempt
-#     waits 1, 2, 4, then 7 days.
-#
-# The service starts after the boot has reached its default target, in the
-# background: SCHED_IDLE CPU and idle I/O priority, low cgroup weights, and
-# the kernel kills it first under memory pressure. As root, Nix builds in
-# the service's own processes, so the build inherits all of this while
-# builds started by users through the daemon keep the daemon's priority.
-#
-# /etc/rot/updates.json and <generation>/rot/updates.json hold the
-# settings below for the `rot` command.
+# Automatic updates (docs/updating.md). rot-update.timer runs
+# `rot update --auto` daily or weekly. It skips while updates are off,
+# backing off after a failure, busy, with unbuilt edits in /etc/nixos, on
+# low battery, on a metered connection or with little free space; otherwise
+# it updates the Rot input, builds, and makes the result the next boot's
+# default (never switching the running system), then notifies logged-in
+# users. It runs at idle priority and is the first killed under memory
+# pressure.
 {
   config,
   lib,

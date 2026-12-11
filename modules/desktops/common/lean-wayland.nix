@@ -1,36 +1,7 @@
-# Capabilities shared by the lean Wayland profiles (sway, hyprland, niri):
-# login, terminal, launcher, notifications, locking, idle handling,
-# screenshots, clipboard and display tools, and the power menu.
-#
-#   login          greetd with tuigreet on VT1 (the only login manager).
-#                  The session list is the system's wayland-sessions
-#                  directory, linked at a stable path so remembered choices
-#                  survive rebuilds. Optional autologin follows
-#                  services.displayManager.autoLogin.
-#   terminal       foot (/etc/xdg/foot/foot.ini): both colour sections are
-#                  generated from the palette; the active mode comes from
-#                  ~/.local/state/rot/theme/foot.ini.
-#   launcher       fuzzel: real desktop-entry discovery (applications,
-#                  categories, icons, Terminal=true through foot).
-#   notifications  mako, D-Bus activated on the first notification through
-#                  its upstream user unit (no autostart).
-#   lock / idle    swaylock through rot-lock; swayidle as a user unit bound
-#                  to the graphical session: lock after 5 minutes, displays
-#                  off after 10, lock before sleep and on logind's Lock.
-#   screenshots    rot-screenshot (grim, slurp, wl-clipboard) into
-#                  XDG_PICTURES_DIR/Screenshots and the clipboard.
-#   displays       wdisplays (output layout and scale, interactive).
-#   power          rot-power-menu: lock, log out, suspend, reboot, power off,
-#                  from a key binding, the status bar and the launcher.
-#   XWayland       enabled; niri reaches it through xwayland-satellite.
-#
-# Not installed: swappy (screenshots are saved and copied directly; any image
-# viewer or editor opens them) and kanshi (wdisplays, the compositors' own
-# output handling and their hot-plug defaults cover docking without a
-# second always-running daemon).
-#
-# Nothing here runs at login except what the graphical session target pulls
-# in; no Nix evaluation or network access happens in the session.
+# Shared by the lean Wayland profiles (sway, hyprland, niri): greetd with
+# tuigreet, foot, fuzzel, mako, swaylock and swayidle (lock after 5 minutes,
+# displays off after 10), rot-screenshot, wdisplays, rot-power-menu and
+# XWayland. Nothing runs in the session beyond the graphical session target.
 {
   config,
   lib,
@@ -175,18 +146,18 @@ in
 
         # Login: greetd + tuigreet on VT1.
         services.greetd = {
-          enable = true;
+          enable = lib.mkDefault true;
           # Text greeter: greetd owns VT1 with TTY reset/hangup so boot
           # messages do not draw over tuigreet.
-          useTextGreeter = true;
+          useTextGreeter = lib.mkDefault true;
           # tuigreet does not talk to Plymouth: greetd waits for
           # plymouth-quit-wait.service, so the splash has handed the
           # console back before the greeter draws.
           greeterManagesPlymouth = false;
           settings = {
             default_session = {
-              command = tuigreetCommand;
-              user = "greeter";
+              command = lib.mkDefault tuigreetCommand;
+              user = lib.mkDefault "greeter";
             };
           }
           // lib.optionalAttrs (autoLogin.enable && autoLogin.user != null) {
@@ -204,7 +175,7 @@ in
 
         # Terminal.
         programs.foot = {
-          enable = true;
+          enable = lib.mkDefault true;
           settings = footSettings;
         };
 
@@ -237,7 +208,7 @@ in
           };
         };
 
-        programs.xwayland.enable = true;
+        programs.xwayland.enable = lib.mkDefault true;
 
         environment.systemPackages = [
           pkgs.fuzzel

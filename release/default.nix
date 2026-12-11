@@ -4,6 +4,7 @@
 #   rot-<v>-apple-silicon-aarch64-linux.zip           Asahi installer package
 #   installer_data.json                               its Asahi installer data
 #   rot-<v>-apple-silicon-recovery-aarch64-linux.iso  Apple Silicon recovery media
+#   rot-<v>-vm-{x86_64,aarch64}-linux.qcow2           virtual machine images (images/vm)
 #   checksums.json                                    SHA-256 and size of every file above
 #   install                                           bootstrap template (installer/bootstrap)
 #
@@ -23,6 +24,7 @@
   installerPc,
   installerApple,
   asahiPackage,
+  vmImages,
   bootstrap,
 }:
 let
@@ -39,18 +41,24 @@ let
     path = "${configuration.config.system.build.isoImage}/${configuration.config.image.filePath}";
   };
 
-  images = linkFarm "rot-${version}-images" [
-    (iso installerPc)
-    (iso installerApple)
-    {
-      name = asahiPackage.fileName;
-      path = "${asahiPackage}/${asahiPackage.fileName}";
-    }
-    {
-      name = "installer_data.json";
-      path = "${asahiPackage}/installer_data.json";
-    }
-  ];
+  images = linkFarm "rot-${version}-images" (
+    [
+      (iso installerPc)
+      (iso installerApple)
+      {
+        name = asahiPackage.fileName;
+        path = "${asahiPackage}/${asahiPackage.fileName}";
+      }
+      {
+        name = "installer_data.json";
+        path = "${asahiPackage}/installer_data.json";
+      }
+    ]
+    ++ map (image: {
+      name = image.fileName;
+      path = "${image}/${image.fileName}";
+    }) vmImages
+  );
 
   checksums = callPackage ./checksums.nix {
     inherit version;

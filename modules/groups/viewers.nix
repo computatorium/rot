@@ -1,31 +1,7 @@
-# Application group `viewers`: PDF/document and image viewing.
-#
-# Lean profiles (Rot's choice):
-#   - Zathura with an explicit plugin set: MuPDF (PDF, XPS, EPUB), DjVu and
-#     comic books. The default `pkgs.zathura` also bundles the PostScript
-#     plugin, whose libspectre/Ghostscript closure is not worth it for a
-#     viewer default; the override is a symlinkJoin wrapper (no compilation).
-#     Plugins are wired by the wrapper through ZATHURA_PLUGINS_PATH.
-#   - imv (Wayland and X11 windowing, librsvg/libheif/libjxl/libwebp/libnsgif
-#     backends at this revision).
-#
-# Full profiles keep their native viewers and gain only what is missing:
-#   plasma    Okular, Gwenview                 (removable)
-#   gnome     Papers, Loupe                    (removable)
-#   xfce      Ristretto; no document viewer    -> Zathura added
-#   lxqt      LXImage-Qt; no document viewer   -> Zathura added
-#   mate      Atril, Eye of MATE               (removable)
-#   cinnamon  Xreader, Xviewer, Pix, Xepub     (removable)
-#
-# Zathura is the added document viewer on Xfce and LXQt as well: Atril
-# would bring WebKitGTK and TeX Live's synctex library, qpdfview is a Qt 5
-# application outside LXQt 2's Qt 6 theming, and Okular brings KDE
-# Frameworks.
-#
-# Desktop files: each Zathura plugin installs its own entry declaring its
-# MIME types (`org.pwmt.zathura-pdf-mupdf.desktop`,
-# `org.pwmt.zathura-djvu.desktop`); the core entry is
-# `org.pwmt.zathura.desktop`. imv installs `imv.desktop`.
+# Application group `viewers`. Lean profiles get Zathura (MuPDF, DjVu and
+# comic-book plugins; no PostScript, whose Ghostscript closure is large) and
+# imv. Full profiles keep their native viewers; Xfce and LXQt, which have no
+# document viewer, get Zathura too.
 {
   config,
   lib,

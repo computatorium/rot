@@ -140,8 +140,8 @@ in
       {
         services.xserver.enable = true;
         services.xserver.desktopManager.mate.enable = true;
-        services.xserver.displayManager.lightdm.enable = true;
-        services.displayManager.defaultSession = "mate";
+        services.xserver.displayManager.lightdm.enable = lib.mkDefault true;
+        services.displayManager.defaultSession = lib.mkDefault "mate";
 
         xdg.portal = {
           enable = true;

@@ -95,7 +95,7 @@ in
   rot.settingsFile = ../../templates/host/rot.json;
   rot.installer.firstBoot = true;
 
-  system.build.vmImage = image;
+  system.build.vmImage = lib.extendDerivation true { fileName = "${baseName}.qcow2"; } image;
 
   virtualisation.vmVariant = {
     rot.installer.firstBoot = lib.mkVMOverride false;

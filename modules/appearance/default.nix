@@ -1,39 +1,9 @@
-# Shared appearance for every Rot system.
-#
-# All systems, installer images included:
-#   - assertions for rot.appearance (palette, accent, mode), and a warning
-#     when the accent is hard to see on the palette's background;
-#   - /etc/rot/palettes.json: every palette and named accent, for the
-#     installer and `rot theme`;
-#   - the Linux console palette of the `rot` theme (Rot's own palettes: a
-#     grayscale ramp; base16 schemes: their terminal colours).
-#
-# Installed systems: /etc/rot/appearance.json and <generation>/rot/
-# appearance.json, the resolved appearance (palette, accent and role colours
-# per mode) that `rot theme` and `rot doctor` read.
-#
-# Graphical profiles (catalog preset lean or full), not installer images:
-#   - the fonts of rot.appearance.fonts (themes/fonts.nix), fallback fonts
-#     for the configured languages, fontconfig defaults and rendering;
-#   - the toolkit matrix (themes/toolkits.nix): its row for the desktop
-#     decides the Qt platform theme and the cursor, and the assertions below
-#     keep every row complete and every toolkit set by one mechanism;
-#   - Adwaita/hicolor icon fallbacks, the cursor theme, Rot branding;
-#   - for the `rot` theme only: Rot icon themes over Papirus, the Rot GTK
-#     theme and Qt/KDE/LXQt colour schemes built for the palette and accent;
-#   - system dconf defaults for org.gnome.desktop.interface (one database
-#     appended after any database a desktop profile adds, so the profile's
-#     values win), and /etc/xdg/gtk-{3,4}.0/settings.ini for sessions with no
-#     settings daemon;
-#   - Qt follows GTK (the gtk3 platform theme) where the matrix says so; Plasma
-#     and LXQt use their own platform themes;
-#   - the user's active theme link ~/.local/state/rot/theme, created once per
-#     user at user-manager start and retargeted by `rot theme`.
-#
-# Everything a desktop profile may want to change is a default (mkDefault, or
-# a dconf database with lower precedence), so profiles override it with plain
-# definitions. The theme trees under /etc/rot/theme and the apply program are
-# provided by the desktop profiles (modules/desktops).
+# Shared appearance: assertions for rot.appearance, /etc/rot/palettes.json,
+# the console palette and /etc/rot/appearance.json everywhere; on graphical
+# profiles also fonts and language fallbacks, the toolkit matrix row
+# (themes/toolkits.nix), icon, cursor, GTK and Qt themes, dconf and GTK
+# settings defaults, and the user's theme link. Everything a desktop profile
+# may change is a default, so profiles override it with plain definitions.
 {
   config,
   lib,

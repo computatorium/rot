@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Rebuild the local binary cache from what Rot itself compiles: the paths in
+# Rebuild the local binary cache from what this job compiled: the paths in
 # the given installables' closures that cache.nixos.org does not have (the
-# Rust tools, the Asahi kernel). Images, VMs and configuration files are
-# cheap to rebuild and are left out. Reports whether the cache changed.
+# Rust tools, the Asahi kernel, Apple Silicon overrides, generated config).
+# Reports whether the cache changed.
 set -euo pipefail
 cache=$1
 shift

@@ -1,42 +1,11 @@
-# LXQt: the upstream LXQt module on X11 with Openbox, SDDM (X11 greeter),
-# LXQt's portals (LXQt + GTK) and the native LXQt applications. LXQt stays
-# on X11: the pinned module registers only the X11 `lxqt` session.
+# LXQt on X11 (the pinned module registers only the X11 session) with
+# Openbox, SDDM, LXQt and GTK portals and the native applications.
 #
-# Appearance adapter. LXQt reads its settings with QSettings, which merges
-# ~/.config/lxqt/*.conf over every XDG config directory key by key, so Rot
-# ships partial system files:
-#
-#   /etc/xdg/lxqt/lxqt.conf      LXQt theme, icon theme, Qt font and the
-#                                colour palette (rot-qt-colors' LXQt palette)
-#   /etc/xdg/lxqt/session.conf   window_manager=openbox (otherwise LXQt asks
-#                                at the first login)
-#   /etc/xdg/openbox/rc.xml      Openbox's own rc.xml with the Rot border
-#                                theme (rot-gtk-theme openbox-3)
-#   /etc/xdg/qterminal.org/qterminal.ini
-#                                QTerminal's colour scheme (Rot-Dark or
-#                                Rot-Light from rot-qt-colors) and font
-#
-# LXQt has no command-line interface for appearance. /etc/rot/theme-apply
-# therefore edits the same keys in place in the user's files, as LXQt's own
-# Appearance settings do, and keeps every other key and comment:
-#
-#   ~/.config/lxqt/lxqt.conf            theme, icons, font, palette (LXQt and
-#                                       its Qt platform plugin reload it live)
-#   ~/.config/gtk-{3,4}.0/settings.ini  GTK theme, icons, prefer-dark
-#   ~/.config/openbox/rc.xml            <theme><name>, then openbox --reconfigure
-#   ~/.config/qterminal.org/qterminal.ini
-#                                       colorScheme (QTerminal writes every
-#                                       setting there on exit and reloads the
-#                                       file live)
-#
-# and sets the shared org.gnome.desktop.interface keys (the GTK portal's
-# color-scheme). `native` uses LXQt's own themes: Clearlooks with Breeze icons
-# (light) and the LXQt "dark" theme and palette with Breeze Dark (dark), and
-# QTerminal's own default scheme (Linux). The Qt and QTerminal fonts follow
-# rot.appearance.fonts with either theme.
-#
-# GTK system defaults for this X11 session come from the shared appearance
-# module's /etc/xdg/gtk-{3,4}.0/settings.ini.
+# LXQt merges ~/.config/lxqt/*.conf over the XDG config directories key by
+# key, so Rot ships partial system files (lxqt.conf, session.conf, Openbox's
+# rc.xml, qterminal.ini). LXQt has no appearance command, so theme-apply
+# edits the same keys in your files, as LXQt's own settings do, keeping
+# everything else.
 {
   config,
   lib,
@@ -240,8 +209,8 @@ in
       {
         services.xserver.enable = true;
         services.xserver.desktopManager.lxqt.enable = true;
-        services.displayManager.sddm.enable = true;
-        services.displayManager.defaultSession = "lxqt";
+        services.displayManager.sddm.enable = lib.mkDefault true;
+        services.displayManager.defaultSession = lib.mkDefault "lxqt";
 
         # A Secret service for applications; unlocked at login through the
         # `login` PAM stack that SDDM includes.
@@ -339,7 +308,7 @@ in
 
         environment.etc."xdg/openbox/rc.xml".source = openboxSystemRc;
 
-        services.displayManager.sddm.theme = "maya";
+        services.displayManager.sddm.theme = lib.mkDefault "maya";
       })
     ]
   );

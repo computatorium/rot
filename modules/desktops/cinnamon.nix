@@ -1,33 +1,9 @@
-# Cinnamon: the upstream Cinnamon module on X11 with LightDM and the Slick
-# greeter (the module's own choice), Cinnamon's portals (XApp + GTK) and the
-# native applications. GNOME Terminal is the terminal.
-#
-# Appearance adapter. Cinnamon's settings system is GSettings/dconf; Rot
-# writes system-mode dconf defaults and applies the same keys live:
-#
-#   org.cinnamon.desktop.interface      gtk-theme, icon-theme, font-name
-#   org.cinnamon.desktop.wm.preferences theme (Muffin borders; Rot themes
-#                                       ship metacity-1)
-#   org.cinnamon.theme                  name: Rot ships no Cinnamon shell
-#                                       theme, so the panel and menus keep
-#                                       Mint-Y (Mint-Y-Dark-Aqua in dark mode)
-#   org.cinnamon.desktop.background     plain colour from the palette
-#   org.x.apps.portal                   color-scheme (the XApp portal serves
-#                                       Settings for Cinnamon)
-#   org.gnome.Terminal.Legacy.Profile   GNOME Terminal's default profile
-#                                       (relocatable): ANSI colours, text,
-#                                       background, cursor and selection
-#
-# The interface font follows rot.appearance.fonts with either theme and font
-# rendering follows the display (org.cinnamon.settings-daemon.plugins.xsettings,
-# themes/lib.nix fontRendering), as system defaults only: a font chosen in
-# Cinnamon's Fonts settings survives mode switches. GNOME Terminal uses the
-# monospace font of org.gnome.desktop.interface.
-#
-# plus the shared org.gnome.desktop.interface keys. `native` keeps the Linux
-# Mint artwork defaults that the session's schema overrides provide; dark mode
-# selects their Mint-Y-Dark-Aqua variants and light mode returns every key to
-# the upstream value.
+# Cinnamon on X11 with LightDM and the Slick greeter, Cinnamon's portals and
+# the native applications; GNOME Terminal is the terminal. The appearance is
+# dconf defaults for the system mode, applied live by theme-apply; the panel
+# keeps Mint-Y (Rot ships no Cinnamon shell theme). Fonts are defaults only,
+# so a font chosen in Cinnamon's settings survives mode switches. `native`
+# keeps the Linux Mint artwork.
 {
   config,
   lib,
@@ -156,8 +132,8 @@ in
       {
         services.xserver.enable = true;
         services.xserver.desktopManager.cinnamon.enable = true;
-        services.xserver.displayManager.lightdm.enable = true;
-        services.displayManager.defaultSession = "cinnamon";
+        services.xserver.displayManager.lightdm.enable = lib.mkDefault true;
+        services.displayManager.defaultSession = lib.mkDefault "cinnamon";
 
         assertions = [
           {
@@ -199,17 +175,18 @@ in
 
       (lib.mkIf (!isNative) {
         # Slick draws light text over the background in both modes, so the
-        # greeter background and the white-ink lockup are used.
+        # greeter background and the white-ink lockup are used. Priority 900
+        # beats the upstream mkDefault values and yields to a plain definition.
         services.xserver.displayManager.lightdm = {
-          background = full.greeterBackground;
+          background = lib.mkOverride 900 full.greeterBackground;
           greeters.slick = {
             theme = {
-              name = greeter.gtkTheme;
-              package = cfg.packages.rot-gtk-theme.override { appearance = cfg.appearance; };
+              name = lib.mkOverride 900 greeter.gtkTheme;
+              package = lib.mkOverride 900 (cfg.packages.rot-gtk-theme.override { appearance = cfg.appearance; });
             };
             iconTheme = {
-              name = greeter.iconTheme;
-              package = cfg.packages.rot-icons;
+              name = lib.mkOverride 900 greeter.iconTheme;
+              package = lib.mkOverride 900 cfg.packages.rot-icons;
             };
             extraConfig = ''
               logo=${cfg.packages.rot-branding}/share/rot/branding/png/rot-lockup-dark-48.png

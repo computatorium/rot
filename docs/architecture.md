@@ -46,7 +46,7 @@ Package manager: `nix.package = lib.mkDefault pkgs.lixPackageSets.stable.lix`
 rot.release                 read-only; set by nixosModules.default from lib.sourceInfo
                             { version, flakeUrl, rev, narHash, lastModified,
                               nixpkgs = { rev, narHash, lastModified },
-                              apple-silicon = { ... }, cache, stateVersion }
+                              appleSilicon = { ... }, cache, stateVersion }
 rot.platform                "pc" | "apple-silicon" | "vm"   (default from nixpkgs.hostPlatform:
                             aarch64 → apple-silicon, else pc; mkSystem sets it explicitly;
                             vm on either architecture; assertion: only x86_64-linux and

@@ -1,25 +1,8 @@
-# GNOME: the upstream GNOME module with GDM (Wayland), GNOME's own portals,
-# keyring and core applications.
-#
-# Appearance adapter. GNOME's settings system is GSettings/dconf, so Rot
-# Minimal/Contrast is a set of dconf defaults in the system `user` profile
-# (above the shared appearance database) plus the same keys applied live by
-# /etc/rot/theme-apply:
-#
-#   org.gnome.desktop.interface   gtk-theme (GTK 3 applications), icon-theme,
-#                                 color-scheme, accent-color from the accent;
-#                                 fonts (rot.appearance.fonts, either theme)
-#                                 as system defaults only, so a font chosen
-#                                 in Settings survives mode switches
-#   org.gnome.desktop.background  plain colour from the palette
-#   org.gnome.desktop.screensaver plain colour from the palette
-#
-# GNOME Shell keeps its own look: Rot loads no Shell user theme or CSS, so the
-# top bar, overview and dialogs follow only GNOME's own light/dark style and
-# the slate accent. libadwaita applications ignore GTK themes and follow
-# color-scheme and accent-color, which Rot sets. `native` restores GNOME's
-# own interface values (Adwaita, blue accent, upstream wallpaper) and still
-# switches dark/light.
+# GNOME with GDM, GNOME's portals, keyring and core applications. The
+# appearance is dconf defaults (GTK 3 theme, icons, colour scheme, accent,
+# plain backgrounds), applied live by theme-apply; GNOME Shell keeps its own
+# look. Fonts are defaults only, so a font chosen in Settings survives mode
+# switches. `native` restores GNOME's own values.
 {
   config,
   lib,
@@ -141,8 +124,8 @@ in
     lib.mkMerge [
       {
         services.desktopManager.gnome.enable = true;
-        services.displayManager.gdm.enable = true;
-        services.displayManager.defaultSession = "gnome";
+        services.displayManager.gdm.enable = lib.mkDefault true;
+        services.displayManager.defaultSession = lib.mkDefault "gnome";
 
         # GNOME Shell's gschema override for the dash, kept in GNOME's format.
         services.desktopManager.gnome.favoriteAppsOverride = ''

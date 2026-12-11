@@ -1,38 +1,10 @@
-# Application group `foreign-packages`: declarative packages from other
-# distributions (Arch Linux with the AUR, Debian, Ubuntu, Fedora, openSUSE
-# Tumbleweed, Alpine, Void) in one managed Distrobox container per
-# distribution and user, exported to the application launcher and to
-# ~/.local/bin. See docs/foreign-packages.md.
-#
-# One generic mechanism, driven by data:
-#   - modules/foreign/distros.nix holds every distribution-specific detail
-#     (images per architecture, package-manager commands, bootstrap, the
-#     kinds and file formats of third-party repositories).
-#   - rot.foreign.packages says what to install and rot.foreign.repos from
-#     where besides the official repositories. `rot pkg add/remove` and
-#     `rot pkg repo add/remove` edit their rot.json part (foreign.packages
-#     and foreign.repos, applied by modules/base/settings.nix); lists
-#     written in Nix merge with it.
-#   - /etc/rot/foreign/distros.json and /etc/rot/foreign/<distro>.json carry
-#     both to the reconciler `rot-foreign-sync`, which runs as each user.
-#
-# Units, all in the user manager and never on the login path:
-#   - rot-foreign.target is wanted by default.target with
-#     DefaultDependencies=no, so default.target is not ordered after it and
-#     nothing in the session waits for a synchronisation.
-#   - It wants rot-foreign@<distro>.path and rot-foreign@<distro>.service for
-#     every distribution available on this system. Instances for
-#     distributions without packages return at once; keeping them means
-#     that packages from a distribution whose list was emptied or dropped
-#     are still removed.
-#   - The .path instance watches /etc/rot/foreign/<distro>.json. The file is
-#     copied (mode 0444), not linked, so each activation replaces it and the
-#     watch fires; a symlink into the store would never change.
-#   - Activation also starts rot-foreign.target (without waiting) for users
-#     who are logged in, so a switch takes effect immediately.
-#   - The service is an idle-priority oneshot; image downloads and package
-#     transactions happen in the background. Its quiet mode returns at once
-#     when nothing changed, so a normal login starts no container.
+# Application group `foreign-packages`: packages from other distributions in
+# one managed Distrobox container per distribution and user, exported to the
+# launcher and ~/.local/bin (docs/foreign-packages.md). Distribution details
+# are data in modules/foreign/distros.nix; rot-foreign-sync reconciles each
+# user's containers from /etc/rot/foreign in user units that never delay
+# login. The per-distro files are copied, not linked, so their path units
+# fire on every activation.
 {
   config,
   lib,

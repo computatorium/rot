@@ -1,18 +1,7 @@
-# Apple Silicon Macs through nixos-apple-silicon (imported by
-# nixosModules.default on every platform).
-#
-# The Asahi kernel, U-Boot/m1n1 boot payload, sound (asahi-audio DSP
-# chain with speakersafetyd), GPU and video decoder integration come from
-# the upstream module unchanged. Rot adds:
-#   - explicit enablement on Apple Silicon only (and explicit `false` on PCs);
-#   - an explicit firmware-loading choice;
-#   - NetworkManager's iwd backend, Bluetooth on;
-#   - safeguards for the early-boot payload m1n1/boot.bin.
-#
-# Power: the Asahi kernel supports only s2idle suspend, which logind uses
-# without configuration; the upstream module selects the schedutil
-# governor. System firmware (iBoot) is Apple's and is updated by macOS and
-# the Asahi installer, not from Linux, so fwupd is not enabled here.
+# Apple Silicon Macs through nixos-apple-silicon (imported on every
+# platform). Rot adds: enablement on Apple Silicon only, boot-time firmware
+# loading from the ESP, NetworkManager's iwd backend, Bluetooth, and copies
+# of the m1n1 boot payload. System firmware is updated from macOS.
 {
   config,
   lib,
@@ -25,83 +14,13 @@ let
 
   esp = config.boot.loader.efi.efiSysMountPoint;
 
-  # m1n1 boot payload safeguard
-  # ===========================
-  #
-  # Apple's firmware starts the stage-1 m1n1 inside this installation's
-  # macOS stub, which chainloads `m1n1/boot.bin` from this installation's
-  # ESP: the stage-2 m1n1, the device trees and U-Boot, built by
-  # nixos-apple-silicon (modules/boot-m1n1) and installed as a
-  # `boot.loader.systemd-boot.extraFiles` entry. A broken boot.bin means the
-  # Mac cannot reach the Linux boot menu at all, so older generations do not
-  # help; the payload has to be restored on the ESP.
-  #
-  # When the payload is replaced (systemd-boot-builder.py, at this Nixpkgs
-  # revision): switch-to-configuration runs the new system's pre-switch
-  # checks, then the boot loader installer; the installer updates
-  # systemd-boot, writes entries, then deletes every previously installed
-  # extra file (remove_extra_files) and copies the new ones
-  # (copy-extra-files, `install -Dp`), and finally runs
-  # `boot.loader.systemd-boot.extraInstallCommands`. The pre-switch checks
-  # are the only upstream hook that runs before boot.bin is replaced, and
-  # `system.build.installBootLoader` cannot be wrapped (types.unique). So:
-  #
-  #   m1n1/boot.bin.previous    written by the pre-switch check
-  #                             `rot-m1n1-previous` for `boot`/`switch`: when
-  #                             the payload about to be installed differs
-  #                             from the one on the ESP, the current file is
-  #                             copied here first. Reinstalling the same
-  #                             payload never touches it.
-  #   m1n1/boot.bin.known-good  written only by rot-m1n1-known-good.service,
-  #                             which runs once per boot after
-  #                             multi-user.target was reached, at idle
-  #                             priority. Nothing rewrites boot.bin during
-  #                             boot, so the ESP's boot.bin is the payload
-  #                             stage-1 m1n1 chainloaded for this boot;
-  #                             it is copied here when it differs (and seeds
-  #                             the file on the first boot). If a boot loader
-  #                             installation ran since boot (marker
-  #                             /run/rot/m1n1-installed-since-boot, written
-  #                             by the pre-switch check before the change and
-  #                             by extraInstallCommands after it), the ESP no
-  #                             longer holds the booted payload and the
-  #                             service leaves known-good alone until the
-  #                             next boot. A retried or failed update can
-  #                             therefore never overwrite the only copy that
-  #                             is known to boot.
-  #
-  # The builder deletes boot.bin before copying its replacement (and does so
-  # on every installation, even when the payload is unchanged). A power cut
-  # or a full ESP in that moment leaves no boot.bin; the two copies below
-  # are what the Mac is restored from then.
-  #
-  # Copies go through a temporary file in m1n1/, are verified, flushed and
-  # renamed over the target, then the ESP is synced. Both writers share a
-  # lock in /run/rot and refuse to touch an ESP other than the one the
-  # firmware reports in /proc/device-tree/chosen/asahi,efi-system-partition.
-  # Only these two files are ever written: vendorfw/, the macOS stub, the
-  # boot loader files and everything else on the ESP are left alone, and the
-  # ESP is never formatted. Because this lives in the platform module, plain
-  # `nixos-rebuild` and `rot` get the same protection. NIXOS_NO_CHECK=1 skips
-  # pre-switch checks (and so the `.previous` copy) for one invocation.
-  #
-  # Restoring a payload
-  # -------------------
-  # If the Mac no longer reaches the boot menu after an update:
-  #   1. Hold the power button and start macOS, or macOS Recovery (Options)
-  #      if macOS is not installed.
-  #   2. `diskutil list` and find this installation's EFI partition (the FAT
-  #      "EFI" partition next to its stub, usually named after it), then
-  #      `diskutil mount <identifier>`.
-  #   3. In the mounted volume's m1n1 folder, copy `boot.bin.known-good` (or
-  #      `boot.bin.previous` if that is the one you want) over `boot.bin`,
-  #      e.g. `cp /Volumes/<ESP>/m1n1/boot.bin.known-good
-  #      /Volumes/<ESP>/m1n1/boot.bin`; leave every other file as it is.
-  #   4. `diskutil unmount <identifier>`, restart into Linux, choose a
-  #      working generation and run `sudo nixos-rebuild boot` (or
-  #      `rot rollback`) so the installed payload matches it again.
-  # From Linux (installer media or a working system), mount the ESP and do
-  # the same copy with `cp` as root.
+  # The builder deletes m1n1/boot.bin before copying its replacement, and a
+  # broken payload keeps the Mac from reaching the boot menu at all. So the
+  # pre-switch check keeps the outgoing payload as boot.bin.previous, and
+  # rot-m1n1-known-good keeps the payload that booted as boot.bin.known-good
+  # (never after an installation since this boot). Both write only these two
+  # files, atomically, and only on the ESP the firmware booted from.
+  # Restoring: docs/recovery.md.
   safeguard = pkgs.writeShellApplication {
     name = "rot-m1n1-safeguard";
     runtimeInputs = [
@@ -275,41 +194,22 @@ in
 {
   config = lib.mkMerge [
     {
-      # Set on every platform: the asahi module is imported unconditionally
-      # and warns when `hardware.asahi.enable` is left at its option default
-      # (it compares the definition priority with mkOptionDefault). mkDefault
-      # is a real definition, so neither platform warns, and hosts can still
-      # override it.
+      # The asahi module warns when this is left at its option default.
       hardware.asahi.enable = lib.mkDefault isApple;
     }
 
     (lib.mkIf isApple {
-      # Firmware: boot-time loading, the upstream-recommended mode at this
-      # nixos-apple-silicon revision. The initrd unit
-      # asahi-peripheral-firmware mounts this installation's ESP (by the
-      # PARTUUID the firmware reports) and unpacks vendorfw/firmware.cpio,
-      # which the Asahi installer writes from macOS. The firmware is private
-      # and non-redistributable: it never enters the Nix store or a binary
-      # cache, evaluation stays pure, and a firmware refresh from the Asahi
-      # installer takes effect at the next boot without a rebuild.
-      # Build-time loading (`peripheralFirmwareDirectory = <path>`) would
-      # copy it into the store and is deliberately not offered.
+      # Loaded from the ESP at boot: the non-redistributable firmware never
+      # enters the store, and evaluation stays pure.
       hardware.asahi.peripheralFirmwareDirectory = null;
       hardware.asahi.extractPeripheralFirmware = true;
 
-      # Broadcom Wi-Fi in Apple machines needs iwd for WPA3 (SAE);
-      # nixos-apple-silicon recommends iwd and uses it on its installer.
+      # Broadcom Wi-Fi needs iwd for WPA3.
       networking.networkmanager.wifi.backend = lib.mkDefault "iwd";
     })
 
-    # Backport of the nixos-unstable iwd module fix (not in nixos-26.11):
-    # with NetworkManager's iwd backend, NetworkManager starts iwd over
-    # D-Bus (the iwd module registers its D-Bus service), so iwd is not
-    # started eagerly at boot, which races udev interface setup with the
-    # DefaultInterface quirk; pkcs8_key_parser is needed for PKCS#8 keys in
-    # enterprise Wi-Fi. `mkForce` is required because the upstream module
-    # sets `wantedBy` at normal priority; remove this block when Rot moves to
-    # a release that contains the upstream fix.
+    # Backport of the nixos-unstable iwd fix: NetworkManager starts iwd over
+    # D-Bus instead of racing udev at boot. Remove once upstream has it.
     (lib.mkIf
       (config.networking.networkmanager.enable && config.networking.networkmanager.wifi.backend == "iwd")
       {
@@ -329,10 +229,6 @@ in
           '';
         }
         {
-          # Boot-time loading is implemented with systemd stage-1 units.
-          # Systemd is the only stage 1 at this Nixpkgs revision
-          # (`boot.initrd.systemd.enable` was removed), so this checks that
-          # the upstream units are actually part of the initrd.
           assertion = config.boot.initrd.systemd.services ? asahi-peripheral-firmware;
           message = ''
             Rot loads Apple Silicon peripheral firmware from the ESP at boot, but the
@@ -355,11 +251,6 @@ in
     })
 
     (lib.mkIf (isApple && !cfg.installer.enable) {
-      # Every Apple Silicon Mac has a Bluetooth controller (its firmware
-      # comes with the peripheral firmware above). bluetoothd is started by
-      # bluetooth.target when the controller appears, so this costs nothing
-      # before then. rot-install writes an explicit value when the user
-      # changes it.
       hardware.bluetooth.enable = lib.mkDefault true;
     })
 
@@ -368,8 +259,6 @@ in
         ${safeguardExe} keep-previous ${config.system.build.m1n1} "$2"
       '';
 
-      # Runs after every systemd-boot installation, also when pre-switch
-      # checks were skipped: the ESP may now differ from the booted payload.
       boot.loader.systemd-boot.extraInstallCommands = ''
         ${safeguardExe} mark-installed
       '';
@@ -378,11 +267,9 @@ in
         description = "Keep the booted Apple Silicon boot payload as m1n1/boot.bin.known-good";
         documentation = [ "file:///run/current-system/sw/share/doc/rot" ];
         wantedBy = [ "multi-user.target" ];
-        # Starts only once the system is up; nothing waits for it.
         after = [ "multi-user.target" ];
         unitConfig.RequiresMountsFor = [ esp ];
-        # Never re-run by switch-to-configuration: after a rebuild the ESP
-        # may hold a payload that has not booted yet.
+        # After a rebuild the ESP may hold a payload that has not booted.
         restartIfChanged = false;
         serviceConfig = {
           Type = "oneshot";

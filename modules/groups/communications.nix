@@ -25,7 +25,7 @@ in
 {
   config = lib.mkMerge [
     (lib.mkIf (enabled && !plasma) {
-      programs.thunderbird.enable = true;
+      programs.thunderbird.enable = lib.mkDefault true;
 
       xdg.mime.defaultApplications = {
         "x-scheme-handler/mailto" = mailDesktop;

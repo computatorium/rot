@@ -1,65 +1,11 @@
-# Shared lean X11 session for the i3, awesome, bspwm and Openbox profiles.
+# Shared lean X11 session for the i3, awesome, bspwm and Openbox profiles:
+# X with LightDM, Alacritty, rofi, dunst, i3lock-color with xss-lock, maim,
+# arandr and autorandr, and the GTK portal. The window-manager module sets
+# `rot.session.x11.windowManager` and says how to reload itself.
 #
-# Active when the selected desktop is a lean X11 profile in catalog.nix. The
-# window-manager module (modules/desktops/<id>.nix) sets
-# `rot.session.x11.windowManager`, adds its own theme files and says how to
-# reload itself; everything else lives here:
-#
-#   Session    X server with libinput, LightDM with the GTK greeter as the
-#              only login manager, the catalog session as default. The
-#              session wrapper (NixOS) imports DISPLAY/XAUTHORITY into the
-#              user manager and starts graphical-session.target (through
-#              nixos-fake-graphical-session.target) before the window
-#              manager; every service below is a user unit bound to it.
-#   Programs   Alacritty (terminal), rofi (drun launcher, dmenu power menu),
-#              dunst (notifications, D-Bus activated), i3lock-color with
-#              xss-lock (locks on idle, on `loginctl lock-session` and before
-#              suspend), maim + xclip (screenshots), xclip/xsel (clipboard),
-#              arandr + autorandr (displays). The lid is handled by logind
-#              (modules/hardware/laptop.nix).
-#   Portals    xdg-desktop-portal-gtk for every interface, Secret through
-#              gnome-keyring, routed by XDG_CURRENT_DESKTOP = <wm>.
-#   Appearance A theme tree built with themes/lib.nix from the profile's and
-#              the shared templates, linked at /etc/rot/theme; the user link
-#              ~/.local/state/rot/theme selects the mode; the apply program
-#              (rot.session.themeApply) switches it live.
-#
-# GTK light/dark on X11. GTK 3 applications take their theme, icon theme,
-# cursor and font from XSETTINGS when a settings manager owns the screen, and
-# re-read them live when they change. The rot-xsettingsd user service serves
-# ~/.local/state/rot/theme/xsettingsd.conf; `rot theme` retargets the link
-# and sends SIGHUP, so running GTK 3 windows switch between Rot and
-# Rot-Dark (Adwaita/Adwaita-dark for the native theme) at once.
-# GTK 4/libadwaita applications ignore XSETTINGS for the theme and follow
-# org.gnome.desktop.interface color-scheme, which rot-gsettings-apply writes
-# (dconf); xdg-desktop-portal-gtk also publishes it through the Settings
-# portal for sandboxed applications. /etc/xdg/gtk-3.0/settings.ini
-# (modules/appearance) remains the fallback for applications started before
-# xsettingsd and for keys xsettingsd does not set.
-#
-# Program colours are read at run time from ~/.local/state/rot/theme/<file>,
-# never from a store path, so a mode change needs only a reload:
-#
-#   alacritty.toml   imported through ~/.local/state/rot/alacritty.toml, a
-#                    symlink kept in the real directory ~/.local/state/rot so
-#                    that Alacritty's live reload sees it change (it watches
-#                    the parent directory; a retargeted directory link would
-#                    go unnoticed). A missing import is skipped by Alacritty
-#                    (upstream colours).
-#   rofi.rasi        passed with -theme by rot-x11-launcher/rot-x11-menu.
-#   dunstrc          second -config of the dunst unit; dunst warns about and
-#                    skips a missing file; `dunstctl reload` re-reads it.
-#   xsettingsd.conf  xsettingsd exits if its file is missing, so the service
-#                    falls back to /etc/rot/theme/<system mode>/ (see
-#                    rot-x11-theme-file) and is restarted by the apply
-#                    program when it had failed.
-#   colors.sh        lock screen, root window and border colours for the
-#                    helper scripts.
-#
-# The link is created at login by rot-x11-session-init (before the window
-# manager starts) from the user's preference in
-# $XDG_CONFIG_HOME/rot/appearance.conf, else the existing link, else
-# rot.appearance.mode. Nothing is evaluated or downloaded at login.
+# Programs read their colours at run time from ~/.local/state/rot/theme/<file>
+# (a link to the mode's theme tree, made at login), so `rot theme` only
+# reloads them; xsettingsd switches running GTK 3 windows live.
 {
   config,
   lib,
@@ -96,10 +42,8 @@ let
   wm = x.windowManager;
   stateDir = ''"$HOME/.local/state/rot"'';
 
-  # --- Display scale -----------------------------------------------------
   # X11 has no per-output scale: the built-in panel's scale becomes the
-  # server DPI (greeter, Xft.dpi for Alacritty/rofi/polybar) and the GTK
-  # XSETTINGS (integer window scale, fonts for the fractional rest).
+  # server DPI and the GTK window scale.
   round = v: builtins.floor (v + 0.5);
   display = cfg.hardware.internalDisplay;
   scale = if display == null then 1 else display.scale;
@@ -454,12 +398,9 @@ let
 
   # --- Static configuration ---------------------------------------------
   alacrittyConfig = ''
-    # Rot Alacritty defaults (modules/desktops/common/lean-x11.nix).
-    #
-    # Colours and font come from the active Rot theme through the import
-    # below and follow `rot theme` live. A personal
-    # ~/.config/alacritty/alacritty.toml replaces this file; add the same
-    # import line there to keep following the session theme.
+    # Rot Alacritty defaults. Colours and font follow `rot theme` through the
+    # import below. ~/.config/alacritty/alacritty.toml replaces this file;
+    # add the same import there to keep following the theme.
 
     [general]
     import = ["~/.local/state/rot/alacritty.toml"]
@@ -673,18 +614,11 @@ in
     # --- X server and login ---------------------------------------------
     services.xserver = {
       enable = true;
-      # The X server module installs xterm by default; Alacritty is the
-      # only terminal of these profiles.
       excludePackages = [ pkgs.xterm ];
       dpi = mkIf (display != null) (mkDefault (round (96 * scale)));
 
-      # LightDM with the GTK greeter; its Rot appearance comes from
-      # common/graphical.nix (shared with Xfce and MATE).
-      displayManager.lightdm.enable = true;
+      displayManager.lightdm.enable = lib.mkDefault true;
 
-      # Runs in the session wrapper after DISPLAY/XAUTHORITY were imported
-      # into the user manager and before graphical-session.target and the
-      # window manager start.
       displayManager.sessionCommands = ''
         # LightDM exports the session's DesktopNames, "none+${wm}";
         # xdg-desktop-portal rejects names with "+", so name the window
@@ -698,11 +632,9 @@ in
     };
 
     services.libinput.enable = mkDefault true;
-    services.displayManager.defaultSession = d.session;
+    services.displayManager.defaultSession = lib.mkDefault d.session;
 
     # --- Portals ------------------------------------------------------------
-    # xdg.portal.enable comes from common/graphical.nix; the gnome-keyring
-    # module adds its Secret portal.
     xdg.portal = {
       extraPortals = [ pkgs.xdg-desktop-portal-gtk ];
       config.${wm} = {
@@ -755,18 +687,18 @@ in
     };
 
     programs.i3lock = {
-      enable = true;
-      package = pkgs.i3lock-color;
+      enable = lib.mkDefault true;
+      package = lib.mkDefault pkgs.i3lock-color;
     };
     programs.xss-lock = {
-      enable = true;
+      enable = lib.mkDefault true;
       lockerCommand = bin "rot-x11-lock";
       extraOptions = [ "--transfer-sleep-lock" ];
     };
 
     services.autorandr = {
-      enable = true;
-      defaultTarget = "horizontal";
+      enable = lib.mkDefault true;
+      defaultTarget = lib.mkDefault "horizontal";
     };
   };
 }

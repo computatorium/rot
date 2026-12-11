@@ -27,7 +27,7 @@ in
 {
   config = lib.mkMerge [
     (lib.mkIf (g.enabled "web") {
-      programs.firefox.enable = true;
+      programs.firefox.enable = lib.mkDefault true;
 
       xdg.mime.defaultApplications = {
         "x-scheme-handler/http" = browserDesktop;

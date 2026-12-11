@@ -1,21 +1,11 @@
-# Rot recovery media for Apple Silicon Macs: an ARM64 EFI ISO written to a
-# USB stick and started from the U-Boot of an installed Rot (stop autoboot,
-# `bootmenu -e`, choose the USB entry). It runs rot-install, whose repair
-# mode mounts an existing installation and redeploys or opens a shell in it
-# (docs/recovery.md); its manual installation path still works next to an
-# Asahi "UEFI environment only" install. Rot itself is installed with the
-# Asahi installer package (apple-silicon/default.nix).
+# Recovery media for Apple Silicon Macs: an ARM64 EFI ISO started from an
+# installed Rot's U-Boot (`bootmenu -e`). It runs rot-install's repair mode
+# (docs/recovery.md). Rot itself installs through the Asahi installer
+# package (apple-silicon/default.nix). Modelled on nixos-apple-silicon's
+# installer configuration.
 #
-#   nix build .#installer-apple     (on aarch64-linux, natively or through a
-#                                    remote builder, see release/builders.nix)
+#   nix build .#installer-apple   (aarch64-linux)
 #   => result/iso/rot-<version>-apple-silicon-recovery-aarch64-linux.iso
-#
-# Modelled on nixos-apple-silicon's iso-configuration/installer-configuration.nix.
-# Shared with it through installer-common.nix: the upstream profiles base,
-# installation-device and iso-image, EFI boot, terminus font, the
-# `live.nixos.passwd` kernel parameter, ZFS off, no Nixpkgs channel copy.
-# Unlike it, profiles/minimal.nix is not imported (see installer-common.nix).
-# The other deviations are explained where they occur below.
 {
   config,
   lib,

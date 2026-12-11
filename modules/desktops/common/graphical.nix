@@ -72,15 +72,15 @@ in
           pulse.enable = lib.mkDefault true;
         };
         services.pulseaudio.enable = lib.mkDefault false;
-        security.rtkit.enable = true;
+        security.rtkit.enable = lib.mkDefault true;
 
         # Graphics, privileges and settings storage.
         hardware.graphics.enable = lib.mkDefault true;
-        security.polkit.enable = true;
+        security.polkit.enable = lib.mkDefault true;
         programs.dconf.enable = lib.mkDefault true;
 
         # Portals: profiles add their backends and per-desktop routing.
-        xdg.portal.enable = true;
+        xdg.portal.enable = lib.mkDefault true;
 
         # Removable media and power state for file managers and bars.
         services.udisks2.enable = lib.mkDefault true;

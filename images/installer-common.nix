@@ -1,36 +1,9 @@
-# Shared configuration of both Rot installer images (pc-iso.nix, apple-iso.nix).
-#
-# Exported as `nixosModules.installer`. It expects `rotFlake` (the Rot
-# flake's `self`) in `specialArgs` and `nixosModules.default` in the same
-# configuration, exactly as flake.nix builds `installer-pc` and
-# `installer-apple`.
-#
-# Upstream profiles imported here, and why:
-#
-#   profiles/installation-device.nix  live user `nixos` with getty autologin,
-#                                     passwordless sudo (wheelNeedsPassword =
-#                                     false), polkit, NetworkManager, sshd that
-#                                     needs a password or key first, trusted
-#                                     Nix user, low-memory Nix settings
-#   profiles/base.nix                 repair tools: gptfdisk, parted,
-#                                     cryptsetup, efibootmgr, testdisk,
-#                                     smartmontools, nvme-cli, vim, ...
-#   installer/cd-dvd/iso-image.nix    the live ISO itself (squashfs store,
-#                                     tmpfs root, GRUB EFI boot)
-#
-# Not imported:
-#
-#   installer/cd-dvd/installation-cd-base.nix  enables
-#       `hardware.enableAllHardware`, which lists initrd modules that the
-#       Asahi kernel does not build; pc-iso.nix enables it for PCs only.
-#       Its remaining settings that Rot wants are restated below.
-#   profiles/minimal.nix  its mkDefault values (documentation, xdg, udisks2,
-#       default packages) would conflict with the same mkDefault choices in
-#       Rot's base modules, and the live system then differs less from an
-#       installed console-only Rot system. The console profile is already
-#       small; documentation stays on so that `nixos-help`, man pages and
-#       Rot's own docs (/run/current-system/sw/share/doc/rot) are available
-#       offline during installation and recovery.
+# Shared configuration of both installer images (pc-iso.nix, apple-iso.nix),
+# exported as `nixosModules.installer`; needs `rotFlake` in specialArgs and
+# `nixosModules.default`. Imports the upstream installation-device, base and
+# iso-image profiles; not installation-cd-base.nix (its enableAllHardware
+# breaks the Asahi kernel; pc-iso.nix enables it for PCs) and not
+# minimal.nix (documentation stays for offline help during installation).
 {
   config,
   lib,

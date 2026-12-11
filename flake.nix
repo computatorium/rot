@@ -154,6 +154,9 @@
             installerPc = self.nixosConfigurations.installer-pc;
             installerApple = self.nixosConfigurations.installer-apple;
             asahiPackage = self.nixosConfigurations.asahi-package.config.system.build.asahiPackage;
+            vmImages = map (
+              system: self.nixosConfigurations.${vmName system}.config.system.build.vmImage
+            ) systems;
             bootstrap =
               if builtins.pathExists ./installer/bootstrap/default.nix then
                 import ./installer/bootstrap
