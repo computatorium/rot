@@ -20,6 +20,7 @@ pub struct Identity {
     pub desktop_entry: &'static str,
     pub track_path: &'static str,
     pub mime_types: &'static [&'static str],
+    pub rate_control: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -38,6 +39,8 @@ pub struct Snapshot {
     pub can_next: bool,
     pub can_prev: bool,
     pub loaded: bool,
+    pub track_id: u64,
+    pub can_seek: bool,
 }
 
 pub type Shared = Arc<Mutex<Snapshot>>;
@@ -153,8 +156,11 @@ impl Player {
         self.waker.send(Control::SeekBy(offset));
     }
 
-    fn set_position(&self, _track: ObjectPath<'_>, position: i64) {
-        self.waker.send(Control::SeekTo(position));
+    fn set_position(&self, track: ObjectPath<'_>, position: i64) {
+        let current = format!("{}/{}", self.id.track_path, read(&self.state).track_id);
+        if track.as_str() == current {
+            self.waker.send(Control::SeekTo(position));
+        }
     }
 
     fn open_uri(&self, uri: String) {
@@ -202,7 +208,9 @@ impl Player {
 
     #[zbus(property)]
     fn set_rate(&self, v: f64) {
-        self.waker.send(Control::Rate(v));
+        if self.id.rate_control {
+            self.waker.send(Control::Rate(v));
+        }
     }
 
     #[zbus(property)]
@@ -219,7 +227,7 @@ impl Player {
     fn metadata(&self) -> HashMap<String, OwnedValue> {
         let s = read(&self.state);
         let mut m = HashMap::new();
-        let id = ObjectPath::try_from(self.id.track_path).ok();
+        let id = ObjectPath::try_from(format!("{}/{}", self.id.track_path, s.track_id)).ok();
         if let Some(v) = id.and_then(|p| value(p.to_owned())) {
             m.insert("mpris:trackid".to_string(), v);
         }
@@ -262,12 +270,12 @@ impl Player {
 
     #[zbus(property)]
     fn minimum_rate(&self) -> f64 {
-        0.25
+        if self.id.rate_control { 0.25 } else { 1.0 }
     }
 
     #[zbus(property)]
     fn maximum_rate(&self) -> f64 {
-        4.0
+        if self.id.rate_control { 4.0 } else { 1.0 }
     }
 
     #[zbus(property)]
@@ -292,7 +300,7 @@ impl Player {
 
     #[zbus(property)]
     fn can_seek(&self) -> bool {
-        true
+        read(&self.state).can_seek
     }
 
     #[zbus(property)]

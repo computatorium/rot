@@ -349,6 +349,8 @@ impl Media {
             can_next: at + 1 < self.lists.playlist.len() || p.loop_playlist,
             can_prev: at > 0 || p.pos > 0.0,
             loaded: !p.idle,
+            track_id: self.lists.current.map_or(0, |c| c as u64 + 1),
+            can_seek: !p.idle && p.duration > 0.0,
         };
         if let Ok(mut g) = self.shared.lock() {
             *g = snap;

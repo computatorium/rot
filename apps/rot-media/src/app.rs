@@ -41,6 +41,7 @@ const IDENTITY: mpris::Identity = mpris::Identity {
     identity: "Rot Media",
     desktop_entry: "org.rot.Media",
     track_path: "/org/rot/media/track",
+    rate_control: true,
     mime_types: &[
         "audio/mpeg",
         "audio/flac",
