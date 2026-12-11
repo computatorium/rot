@@ -19,6 +19,8 @@ const FREE_TRIES: u32 = 3;
 const FIRST_WAIT: u64 = 5;
 const LONGEST_WAIT: u64 = 60;
 const FINGER_AGAIN: Duration = Duration::from_secs(1);
+const FINGER_TRIES: u32 = 3;
+const FINGER_SPENT: &str = "Too many fingerprint attempts. Type your password.";
 
 enum Msg {
     Tick,
@@ -43,6 +45,7 @@ enum Finger {
     Off,
     Running,
     Resting,
+    Spent,
     Gone,
 }
 
@@ -72,6 +75,7 @@ pub struct Locker {
     phase: Phase,
     failures: u32,
     finger: Finger,
+    finger_misses: u32,
     finger_note: String,
     note: (String, Tone),
     keyboard: KeyboardState,
@@ -154,6 +158,7 @@ impl Locker {
             phase: Phase::Typing,
             failures: 0,
             finger: Finger::Off,
+            finger_misses: 0,
             finger_note: String::new(),
             note: (note, Tone::Urgent),
             keyboard: KeyboardState::default(),
@@ -174,10 +179,9 @@ impl Locker {
     }
 
     fn prompt_text(&self) -> &'static str {
-        if self.finger == Finger::Off || self.finger == Finger::Gone {
-            "Password"
-        } else {
-            "Password or fingerprint"
+        match self.finger {
+            Finger::Running | Finger::Resting => "Password or fingerprint",
+            Finger::Off | Finger::Spent | Finger::Gone => "Password",
         }
     }
 
@@ -186,10 +190,10 @@ impl Locker {
         w.stage.say(ui, &self.note.0, self.note.1);
         let prompt = self.prompt_text();
         ui.update(w.prompt, |l| l.set_text(prompt));
-        let finger = if matches!(self.finger, Finger::Running | Finger::Resting) {
-            self.finger_note.as_str()
-        } else {
-            ""
+        let finger = match self.finger {
+            Finger::Running | Finger::Resting => self.finger_note.as_str(),
+            Finger::Spent => FINGER_SPENT,
+            Finger::Off | Finger::Gone => "",
         };
         ui.update(w.finger, |l| l.set_text(finger));
         ui.set_hidden(w.finger, finger.is_empty());
@@ -229,7 +233,15 @@ impl Locker {
             ui,
         ) {
             Ok(surface) => self.screens.push(Screen { output, surface, w }),
-            Err(e) => eprintln!("{PROGRAM}: cannot cover an output: {e:#}"),
+            Err(e) => {
+                eprintln!("{PROGRAM}: cannot cover an output: {e:#}");
+                if self.screens.is_empty() {
+                    eprintln!(
+                        "{PROGRAM}: no output is covered; leaving so the compositor starts a new lock screen"
+                    );
+                    std::process::exit(1);
+                }
+            }
         }
     }
 
@@ -307,12 +319,11 @@ impl Locker {
             Ok(()) => return self.unlock(host),
             Err(f) => f,
         };
-        let text = if !c.said.is_empty() {
-            c.said.join(" ")
-        } else if failure.kind == Kind::Denied {
-            "Wrong password.".to_string()
-        } else {
-            format!("Cannot check the password: {failure}")
+        let text = match failure.kind {
+            _ if !c.said.is_empty() => c.said.join(" "),
+            Kind::Denied => "Wrong password.".to_string(),
+            Kind::Refused => format!("This account cannot sign in: {failure}"),
+            Kind::Unavailable | Kind::Error => format!("Cannot check the password: {failure}"),
         };
         if failure.kind == Kind::Denied {
             self.failures += 1;
@@ -347,7 +358,10 @@ impl Locker {
     }
 
     fn start_finger(&mut self, host: &mut Host<'_>) {
-        if !self.look.fingerprint || self.phase == Phase::Unlocking || self.finger == Finger::Gone {
+        if !self.look.fingerprint
+            || self.phase == Phase::Unlocking
+            || matches!(self.finger, Finger::Spent | Finger::Gone)
+        {
             return;
         }
         let Some(waker) = self.waker.clone() else {
@@ -374,11 +388,25 @@ impl Locker {
         }
         match t.result {
             Ok(()) => self.unlock(host),
+            Err(f) if f.kind == Kind::Refused => {
+                self.finger = Finger::Gone;
+                self.say(
+                    host,
+                    format!("This account cannot sign in: {f}"),
+                    Tone::Urgent,
+                );
+            }
             Err(_) if t.quick => {
                 self.finger = Finger::Gone;
                 self.render_all(host);
             }
             Err(_) => {
+                self.finger_misses += 1;
+                if self.finger_misses >= FINGER_TRIES {
+                    self.finger = Finger::Spent;
+                    self.render_all(host);
+                    return;
+                }
                 self.finger = Finger::Resting;
                 if let Some(w) = &self.waker {
                     w.send_after(FINGER_AGAIN, Msg::FingerAgain);
@@ -390,8 +418,11 @@ impl Locker {
     fn unlock(&mut self, host: &mut Host<'_>) {
         self.phase = Phase::Unlocking;
         self.clear_fields(host);
-        host.unlock_session();
-        host.quit();
+        self.render_all(host);
+        if self.locked {
+            host.unlock_session();
+            host.quit();
+        }
     }
 
     fn on_msg(&mut self, host: &mut Host<'_>, m: Msg) {
@@ -463,7 +494,11 @@ impl MultiApp for Locker {
         match ev {
             LockEvent::Locked => {
                 self.locked = true;
-                self.start_finger(host);
+                if self.phase == Phase::Unlocking {
+                    self.unlock(host);
+                } else {
+                    self.start_finger(host);
+                }
             }
             LockEvent::Finished if self.locked || self.phase == Phase::Unlocking => host.quit(),
             LockEvent::Finished => {

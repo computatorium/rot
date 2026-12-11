@@ -44,6 +44,7 @@ unsafe extern "C" {
         pamh: *mut *mut PamHandle,
     ) -> c_int;
     fn pam_authenticate(pamh: *mut PamHandle, flags: c_int) -> c_int;
+    fn pam_acct_mgmt(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_setcred(pamh: *mut PamHandle, flags: c_int) -> c_int;
     fn pam_end(pamh: *mut PamHandle, status: c_int) -> c_int;
     fn pam_strerror(pamh: *mut PamHandle, errnum: c_int) -> *const c_char;
@@ -55,11 +56,14 @@ const PAM_PROMPT_ECHO_ON: c_int = 2;
 const PAM_ERROR_MSG: c_int = 3;
 const PAM_TEXT_INFO: c_int = 4;
 const PAM_BUF_ERR: c_int = 5;
+const PAM_PERM_DENIED: c_int = 6;
 const PAM_AUTH_ERR: c_int = 7;
 const PAM_CRED_INSUFFICIENT: c_int = 8;
 const PAM_AUTHINFO_UNAVAIL: c_int = 9;
 const PAM_USER_UNKNOWN: c_int = 10;
 const PAM_MAXTRIES: c_int = 11;
+const PAM_NEW_AUTHTOK_REQD: c_int = 12;
+const PAM_ACCT_EXPIRED: c_int = 13;
 const PAM_CONV_ERR: c_int = 19;
 const PAM_REFRESH_CRED: c_int = 0x0010;
 const MAX_MESSAGES: c_int = 32;
@@ -75,6 +79,7 @@ pub enum Prompt<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Denied,
+    Refused,
     Unavailable,
     Error,
 }
@@ -105,6 +110,7 @@ fn failure(kind: Kind, message: impl Into<String>) -> Failure {
 fn kind_of(code: c_int) -> Kind {
     match code {
         PAM_AUTH_ERR | PAM_MAXTRIES | PAM_USER_UNKNOWN | PAM_CRED_INSUFFICIENT => Kind::Denied,
+        PAM_PERM_DENIED | PAM_ACCT_EXPIRED => Kind::Refused,
         PAM_AUTHINFO_UNAVAIL => Kind::Unavailable,
         _ => Kind::Error,
     }
@@ -220,7 +226,13 @@ pub fn authenticate(
             format!("PAM could not start (error {started})"),
         ));
     }
-    let code = unsafe { pam_authenticate(pamh, 0) };
+    let mut code = unsafe { pam_authenticate(pamh, 0) };
+    if code == PAM_SUCCESS {
+        code = match unsafe { pam_acct_mgmt(pamh, 0) } {
+            PAM_NEW_AUTHTOK_REQD => PAM_SUCCESS,
+            other => other,
+        };
+    }
     let result = if code == PAM_SUCCESS {
         unsafe { pam_setcred(pamh, PAM_REFRESH_CRED) };
         Ok(())
