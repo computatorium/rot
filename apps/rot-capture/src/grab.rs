@@ -83,6 +83,9 @@ struct Job {
     buffer: Option<Buffer>,
     transform: Transform,
     phase: Phase,
+    resized: bool,
+    fresh: bool,
+    waiting: bool,
 }
 
 pub struct St {
@@ -205,6 +208,9 @@ impl Grabber {
             buffer: None,
             transform: Transform::Normal,
             phase: Phase::Negotiating,
+            resized: false,
+            fresh: false,
+            waiting: false,
         });
         Ok(())
     }
@@ -381,8 +387,11 @@ fn capture_into(qh: &QueueHandle<St>, job: &mut Job, index: usize) {
     }
     let f = job.session.create_frame(qh, JobUd(index));
     f.attach_buffer(buffer.wl_buffer());
-    f.damage_buffer(0, 0, wi, hi);
+    if std::mem::take(&mut job.fresh) {
+        f.damage_buffer(0, 0, wi, hi);
+    }
     f.capture();
+    job.waiting = true;
     job.frame = Some(f);
 }
 
@@ -458,7 +467,11 @@ impl St {
         let Some(job) = self.jobs.get_mut(i) else {
             return;
         };
-        if job.phase != Phase::Negotiating {
+        let resized = std::mem::take(&mut job.resized);
+        if job.phase == Phase::Ready && resized {
+            job.phase = Phase::Negotiating;
+        }
+        if job.phase != Phase::Negotiating && !resized {
             return;
         }
         let (w, h) = job.size;
@@ -492,14 +505,19 @@ impl St {
             return;
         };
         match pool.create_buffer(wi, hi, si, format) {
-            Ok((buffer, _)) => job.buffer = Some(buffer),
+            Ok((buffer, _)) => {
+                job.buffer = Some(buffer);
+                job.fresh = true;
+            }
             Err(e) => {
                 job.phase = Phase::Failed(format!("shared memory: {e}"));
                 return;
             }
         }
-        job.phase = Phase::Capturing;
-        capture_into(qh, job, i);
+        if job.phase == Phase::Negotiating || (job.phase == Phase::Capturing && !job.waiting) {
+            job.phase = Phase::Capturing;
+            capture_into(qh, job, i);
+        }
     }
 }
 
@@ -619,7 +637,7 @@ impl Dispatch2<ExtImageCopyCaptureSessionV1, St> for JobUd {
         match e {
             session::Event::BufferSize { width, height } => {
                 if job.size != (width, height) && job.phase != Phase::Negotiating {
-                    job.phase = Phase::Failed("the source changed size".into());
+                    job.resized = true;
                 }
                 job.size = (width, height);
             }
@@ -646,7 +664,7 @@ impl Dispatch2<ExtImageCopyCaptureFrameV1, St> for JobUd {
         _: &ExtImageCopyCaptureFrameV1,
         e: frame::Event,
         _: &Connection,
-        _: &QueueHandle<St>,
+        qh: &QueueHandle<St>,
     ) {
         let Some(job) = st.jobs.get_mut(self.0) else {
             return;
@@ -655,8 +673,22 @@ impl Dispatch2<ExtImageCopyCaptureFrameV1, St> for JobUd {
             frame::Event::Transform {
                 transform: WEnum::Value(t),
             } => job.transform = t,
-            frame::Event::Ready => job.phase = Phase::Ready,
+            frame::Event::Ready => {
+                job.waiting = false;
+                job.phase = Phase::Ready;
+            }
+            frame::Event::Failed { reason }
+                if (job.fresh || job.resized)
+                    && reason != WEnum::Value(frame::FailureReason::Stopped) =>
+            {
+                job.waiting = false;
+                job.phase = Phase::Capturing;
+                if !job.resized {
+                    capture_into(qh, job, self.0);
+                }
+            }
             frame::Event::Failed { reason } => {
+                job.waiting = false;
                 let why = match reason {
                     WEnum::Value(frame::FailureReason::Stopped) => "the capture was stopped",
                     WEnum::Value(frame::FailureReason::BufferConstraints) => {

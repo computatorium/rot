@@ -349,6 +349,41 @@ struct Writer {
     active: Duration,
 }
 
+fn fit(f: &Frame, canvas: &Input) -> Frame {
+    let (cw, ch) = (canvas.width as usize, canvas.height as usize);
+    let (fw, fh) = (f.width as usize, f.height as usize);
+    let mut data = vec![0u8; cw * ch * 4];
+    if fw > 0 && fh > 0 {
+        let scale = (cw as f64 / fw as f64).min(ch as f64 / fh as f64);
+        let w = ((fw as f64 * scale) as usize).clamp(1, cw);
+        let h = ((fh as f64 * scale) as usize).clamp(1, ch);
+        let (ox, oy) = ((cw - w) / 2, (ch - h) / 2);
+        let swap = f.format != canvas.format;
+        for y in 0..h {
+            let sy = (y * fh / h).min(fh - 1);
+            for x in 0..w {
+                let sx = (x * fw / w).min(fw - 1);
+                let at = (sy * fw + sx) * 4;
+                let to = ((oy + y) * cw + ox + x) * 4;
+                if let (Some(src), Some(dst)) = (f.data.get(at..at + 4), data.get_mut(to..to + 4))
+                {
+                    dst.copy_from_slice(src);
+                    if swap {
+                        dst.swap(0, 2);
+                    }
+                }
+            }
+        }
+    }
+    Frame {
+        data,
+        width: canvas.width,
+        height: canvas.height,
+        format: canvas.format,
+        serial: f.serial,
+    }
+}
+
 fn even(v: u32) -> u32 {
     v - v % 2
 }
@@ -412,7 +447,8 @@ impl Writer {
         };
         match self.input {
             Some(i) if (i.width, i.height, i.format) != (f.width, f.height, f.format) => {
-                bail!("the recorded screen or window changed size")
+                let fitted = fit(f, &i);
+                self.frame = Some(fitted);
             }
             Some(_) => {}
             None => self.input = Some(self.input_for(f)?),

@@ -609,6 +609,7 @@ pub fn refresh(rot: &mut Rot) {
         return;
     }
     let mut sessions = std::mem::take(&mut c.capture.sessions);
+    let mut resized = Vec::new();
     sessions.retain_mut(|s| {
         let Some(t) = source_target(c, &s.session.source(), false) else {
             return false;
@@ -617,10 +618,21 @@ pub fn refresh(rot: &mut Rot) {
             s.size = t.full;
             s.damage = None;
             s.session.update_constraints(constraints(c, t.full));
+            resized.push(s.session.as_ref());
         }
         true
     });
     c.capture.sessions = sessions;
+    if resized.is_empty() {
+        return;
+    }
+    let (stale, keep): (Vec<Pending>, Vec<Pending>) = std::mem::take(&mut c.capture.pending)
+        .into_iter()
+        .partition(|p| matches!(&p.reply, Reply::Ext { session, .. } if resized.contains(session)));
+    c.capture.pending = keep;
+    for p in stale {
+        fail(p.reply, CaptureFailureReason::BufferConstraints);
+    }
 }
 
 impl ImageCaptureSourceHandler for Rot {}
