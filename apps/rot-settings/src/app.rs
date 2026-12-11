@@ -2170,7 +2170,7 @@ impl Settings {
             (Ok(()), Op::WifiConnect { ssid, .. } | Op::WifiEnterprise { ssid, .. }) => {
                 self.say(ui, format!("Connecting to {ssid}\u{2026}"));
             }
-            (Ok(()), Op::Hotspot { ssid, password, .. }) => self.say(
+            (Ok(()), Op::Hotspot { ssid, password, .. }) => self.instruct(
                 ui,
                 format!(
                     "Hotspot {ssid} is on. Password: {}. Write it down; it is not shown again.",
