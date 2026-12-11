@@ -13,4 +13,25 @@
     <family>serif</family>
     <prefer><family>@documentFont@</family></prefer>
   </alias>
+  <alias binding="same">
+    <family>sans-serif</family>
+    <accept>
+      <family>Noto Sans CJK JP</family>
+      <family>Noto Color Emoji</family>
+    </accept>
+  </alias>
+  <alias binding="same">
+    <family>monospace</family>
+    <accept>
+      <family>Noto Sans Mono CJK JP</family>
+      <family>Noto Color Emoji</family>
+    </accept>
+  </alias>
+  <alias binding="same">
+    <family>serif</family>
+    <accept>
+      <family>Noto Serif CJK JP</family>
+      <family>Noto Color Emoji</family>
+    </accept>
+  </alias>
 </fontconfig>
