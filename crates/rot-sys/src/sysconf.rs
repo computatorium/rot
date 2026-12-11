@@ -17,3 +17,22 @@ pub fn physical_memory() -> u64 {
         .filter(|n| *n > 0)
         .map_or(u64::MAX, |n| n.saturating_mul(page_size()))
 }
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "std::time::Instant reads CLOCK_MONOTONIC, which stops during suspend; this needs CLOCK_BOOTTIME"
+)]
+pub fn boot_time() -> std::time::Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    let r = unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &raw mut ts) };
+    if r != 0 {
+        return std::time::Duration::ZERO;
+    }
+    std::time::Duration::new(
+        u64::try_from(ts.tv_sec).unwrap_or(0),
+        u32::try_from(ts.tv_nsec).unwrap_or(0),
+    )
+}

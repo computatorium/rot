@@ -12,6 +12,7 @@ use zeroize::Zeroizing;
 
 const STAT_MAX: u64 = 4096;
 const FDINFO_MAX: u64 = 4096;
+const MAX_ANCESTORS: usize = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Peer {
@@ -23,6 +24,13 @@ pub struct Peer {
 pub struct Process {
     pub exe: PathBuf,
     pub parent_exe: PathBuf,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Caller {
+    pub exe: Option<PathBuf>,
+    pub ancestors: Vec<PathBuf>,
+    pub scope: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,6 +123,16 @@ fn still(fd: &OwnedFd, pid: u32) -> bool {
     })
 }
 
+fn scope_of(pid: u32) -> io::Result<String> {
+    let text = crate::fsutil::read_capped(Path::new(&format!("/proc/{pid}/cgroup")), STAT_MAX)
+        .map_err(|_| invalid("the peer process is gone"))?;
+    Ok(text
+        .lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .unwrap_or_default()
+        .to_string())
+}
+
 pub fn peer_exe(s: &UnixStream) -> io::Result<PathBuf> {
     let pid = peer(s)?.pid;
     let own = pidfd_of_peer(s)?;
@@ -123,6 +141,30 @@ pub fn peer_exe(s: &UnixStream) -> io::Result<PathBuf> {
         return Err(invalid("the peer process changed while it was checked"));
     }
     Ok(exe)
+}
+
+pub fn caller(s: &UnixStream) -> io::Result<Caller> {
+    let pid = peer(s)?.pid;
+    let own = pidfd_of_peer(s)?;
+    let exe = exe_of(pid).ok();
+    let scope = scope_of(pid)?;
+    let mut ancestors = Vec::new();
+    let mut at = parent_of(pid).ok();
+    while let Some(p) = at.filter(|p| *p > 1 && ancestors.len() < MAX_ANCESTORS) {
+        match exe_of(p) {
+            Ok(e) => ancestors.push(e),
+            Err(_) => break,
+        }
+        at = parent_of(p).ok();
+    }
+    if !still(&own, pid) {
+        return Err(invalid("the peer process changed while it was checked"));
+    }
+    Ok(Caller {
+        exe,
+        ancestors,
+        scope,
+    })
 }
 
 pub fn process(s: &UnixStream) -> io::Result<Process> {

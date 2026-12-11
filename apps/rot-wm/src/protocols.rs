@@ -7,8 +7,8 @@ use smithay::backend::input::TabletToolDescriptor;
 use smithay::desktop::{PopupKind, PopupManager};
 use smithay::input::pointer::CursorImageStatus;
 use smithay::input::tablet::TabletSeatHandler;
-use smithay::reexports::wayland_server::Client;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+use smithay::reexports::wayland_server::{Client, Resource};
 use smithay::utils::{Logical, Rectangle};
 use smithay::wayland::input_method::{InputMethodHandler, PopupSurface};
 use smithay::wayland::keyboard_shortcuts_inhibit::{
@@ -45,6 +45,66 @@ pub fn trusted(client: &Client) -> bool {
 
 pub fn locker(client: &Client) -> bool {
     client.get_data::<ClientState>().is_some_and(|s| s.locker)
+}
+
+const PROTECTED: [(&str, &str); 1] = [("/usr/bin/rot-secrets", "rot-secrets.service")];
+const UNIT_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+pub fn protected_surface(surface: &WlSurface) -> bool {
+    surface
+        .client()
+        .is_some_and(|c| c.get_data::<ClientState>().is_some_and(|s| s.protected))
+}
+
+async fn unit_main_pid(pid: u32) -> Option<(String, u32)> {
+    let conn = zbus::Connection::session().await.ok()?;
+    let manager = zbus::Proxy::new(
+        &conn,
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+    )
+    .await
+    .ok()?;
+    let unit: zbus::zvariant::OwnedObjectPath = manager.call("GetUnitByPID", &(pid,)).await.ok()?;
+    let service = zbus::Proxy::new(
+        &conn,
+        "org.freedesktop.systemd1",
+        unit,
+        "org.freedesktop.systemd1.Service",
+    )
+    .await
+    .ok()?;
+    let main: u32 = service.get_property("MainPID").await.ok()?;
+    let id: String = zbus::Proxy::new(
+        &conn,
+        "org.freedesktop.systemd1",
+        service.path().to_owned(),
+        "org.freedesktop.systemd1.Unit",
+    )
+    .await
+    .ok()?
+    .get_property("Id")
+    .await
+    .ok()?;
+    Some((id, main))
+}
+
+pub fn is_protected_peer(stream: &UnixStream) -> bool {
+    let (Ok(peer), Ok(exe)) = (rot_sys::ipc::peer(stream), rot_sys::ipc::peer_exe(stream)) else {
+        return false;
+    };
+    let Some(&(_, unit)) = PROTECTED.iter().find(|(path, _)| exe == Path::new(path)) else {
+        return false;
+    };
+    let lookup = async {
+        futures_lite::future::or(unit_main_pid(peer.pid), async {
+            async_io::Timer::after(UNIT_WAIT).await;
+            None
+        })
+        .await
+    };
+    async_io::block_on(lookup).is_some_and(|(id, main)| id == unit && main == peer.pid)
 }
 
 pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
