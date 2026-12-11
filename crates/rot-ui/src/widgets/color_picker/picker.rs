@@ -1,349 +1,6 @@
-use crate::widget::{Constraint, MeasureCx, Measured};
-use std::cell::Cell;
-use std::rc::Rc;
-use std::time::{Duration, Instant};
+use super::*;
 
-use rot_theme::{Hsv, Rgba};
-
-use crate::geom::{Bounds, PxRect, snap};
-use crate::image::Image;
-use crate::layout::Layout;
-use crate::popup::{KeyAction, PopupContent, PopupResult, PopupSpec};
-use crate::ui::Ui;
-use crate::widget::{
-    Access, BUTTON_LEFT, CursorShape, Cx, Event, ImeState, Input, Key, KeyPress, PaintCx, Role,
-    Widget,
-};
-
-use super::{SpinBox, TextInput, control_frame};
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ColorModel {
-    hsv: Hsv,
-    alpha: u8,
-}
-
-impl ColorModel {
-    pub fn new(c: Rgba) -> ColorModel {
-        ColorModel {
-            hsv: c.to_hsv(),
-            alpha: c.a,
-        }
-    }
-
-    pub fn rgba(&self) -> Rgba {
-        Rgba::from_hsv(self.hsv).with_alpha(self.alpha)
-    }
-
-    pub fn hue(&self) -> f64 {
-        self.hsv.h
-    }
-
-    pub fn saturation(&self) -> f64 {
-        self.hsv.s
-    }
-
-    pub fn value(&self) -> f64 {
-        self.hsv.v
-    }
-
-    pub fn alpha(&self) -> u8 {
-        self.alpha
-    }
-
-    pub fn set_rgba(&mut self, c: Rgba) -> bool {
-        if c == self.rgba() {
-            return false;
-        }
-        let n = c.to_hsv();
-        let hue = if n.s == 0.0 || n.v == 0.0 {
-            self.hsv.h
-        } else {
-            n.h
-        };
-        self.hsv = Hsv {
-            h: hue,
-            s: if n.v == 0.0 { self.hsv.s } else { n.s },
-            v: n.v,
-        };
-        self.alpha = c.a;
-        true
-    }
-
-    pub fn set_sv(&mut self, s: f64, v: f64) -> bool {
-        let n = Hsv {
-            h: self.hsv.h,
-            s: s.clamp(0.0, 1.0),
-            v: v.clamp(0.0, 1.0),
-        };
-        let changed = n != self.hsv;
-        self.hsv = n;
-        changed
-    }
-
-    pub fn set_hue(&mut self, h: f64) -> bool {
-        let h = if h.is_finite() {
-            h.rem_euclid(360.0)
-        } else {
-            0.0
-        };
-        let changed = h != self.hsv.h;
-        self.hsv.h = h;
-        changed
-    }
-
-    pub fn set_alpha(&mut self, a: u8) -> bool {
-        let changed = a != self.alpha;
-        self.alpha = a;
-        changed
-    }
-}
-
-pub fn fraction_at(p: f32, from: f32, to: f32) -> f64 {
-    if to <= from {
-        return 0.0;
-    }
-    f64::from(((p - from) / (to - from)).clamp(0.0, 1.0))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part {
-    Plane,
-    Hue,
-    Alpha,
-    Hex,
-    Red,
-    Green,
-    Blue,
-    Opacity,
-}
-
-impl Part {
-    fn is_text(self) -> bool {
-        !matches!(self, Part::Plane | Part::Hue | Part::Alpha)
-    }
-
-    fn tip(self) -> &'static str {
-        match self {
-            Part::Plane => "Saturation and value",
-            Part::Hue => "Hue",
-            Part::Alpha => "Opacity",
-            Part::Hex => "Colour as hex, rgb(), hsl() or oklch()",
-            Part::Red => "Red",
-            Part::Green => "Green",
-            Part::Blue => "Blue",
-            Part::Opacity => "Opacity (0 to 255)",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PickerGeometry {
-    pub plane: Bounds,
-    pub hue: Bounds,
-
-    pub alpha: Bounds,
-    pub hex: Bounds,
-    pub swatch: Bounds,
-    pub channels: [Bounds; 4],
-    pub with_alpha: bool,
-    pub size: (f32, f32),
-}
-
-impl PickerGeometry {
-    pub fn new(at: Bounds, m: &crate::theme::Metrics, with_alpha: bool) -> PickerGeometry {
-        let (h, gap) = (m.control_h, m.sm);
-        let side = h * 8.0;
-        let strip = m.chip_h;
-        let w = side + gap + strip;
-        let (x0, mut y) = (at.x0, at.y0);
-        let plane = Bounds::new(x0, y, x0 + side, y + side);
-        let hue = Bounds::new(x0 + side + gap, y, x0 + w, y + side);
-        y += side + gap;
-        let alpha = if with_alpha {
-            let a = Bounds::new(x0, y, x0 + w, y + strip);
-            y += strip + gap;
-            a
-        } else {
-            Bounds::new(x0, y, x0, y)
-        };
-        let swatch_w = m.swatch_w;
-        let hex = Bounds::new(x0, y, x0 + w - swatch_w - gap, y + h);
-        let swatch = Bounds::new(x0 + w - swatch_w, y, x0 + w, y + h);
-        y += h + gap;
-        let n = if with_alpha { 4.0 } else { 3.0 };
-        let cw = ((w - (n - 1.0) * gap) / n).floor();
-        let mut channels = [Bounds::new(x0, y, x0, y); 4];
-        for (i, c) in channels.iter_mut().enumerate() {
-            let cx0 = x0 + (cw + gap) * i as f32;
-            *c = Bounds::new(cx0, y, cx0 + cw, y + h);
-        }
-        PickerGeometry {
-            plane,
-            hue,
-            alpha,
-            hex,
-            swatch,
-            channels,
-            with_alpha,
-            size: (w, y + h - at.y0),
-        }
-    }
-
-    pub fn part_at(&self, x: f32, y: f32) -> Option<Part> {
-        let n = if self.with_alpha { 4 } else { 3 };
-        let chan = [Part::Red, Part::Green, Part::Blue, Part::Opacity];
-        if self.plane.contains(x, y) {
-            Some(Part::Plane)
-        } else if self.hue.contains(x, y) {
-            Some(Part::Hue)
-        } else if self.with_alpha && self.alpha.contains(x, y) {
-            Some(Part::Alpha)
-        } else if self.hex.contains(x, y) {
-            Some(Part::Hex)
-        } else {
-            self.channels
-                .iter()
-                .zip(chan)
-                .take(n)
-                .find(|(b, _)| b.contains(x, y))
-                .map(|(_, p)| p)
-        }
-    }
-
-    pub fn bounds_of(&self, p: Part) -> Bounds {
-        match p {
-            Part::Plane => self.plane,
-            Part::Hue => self.hue,
-            Part::Alpha => self.alpha,
-            Part::Hex => self.hex,
-            Part::Red => self.channels[0],
-            Part::Green => self.channels[1],
-            Part::Blue => self.channels[2],
-            Part::Opacity => self.channels[3],
-        }
-    }
-}
-
-pub(crate) fn paint_checker(cx: &mut PaintCx<'_, '_>, r: PxRect, cell: i32) {
-    let c = &cx.theme.tokens.colors;
-    let (a, b) = (c.sunken, c.raised);
-    let cell = cell.max(1);
-    let clip = cx.painter.clip();
-    cx.painter.set_clip(clip.intersect(&r));
-    let mut y = r.y0;
-    let mut row = 0;
-    while y < r.y1 {
-        let mut x = r.x0;
-        let mut col = row;
-        while x < r.x1 {
-            let sq = PxRect::new(x, y, (x + cell).min(r.x1), (y + cell).min(r.y1));
-            cx.painter.fill(sq, if col % 2 == 0 { a } else { b });
-            x += cell;
-            col += 1;
-        }
-        y += cell;
-        row += 1;
-    }
-    cx.painter.set_clip(clip);
-}
-
-pub(crate) fn paint_swatch(cx: &mut PaintCx<'_, '_>, r: PxRect, c: Rgba) {
-    let look = cx.look(&cx.theme.input);
-    let lw = cx.line(1.0);
-    let inner = r.inset(lw);
-    if c.a < 255 {
-        let cell = cx.line(cx.theme.metrics.xs * 2.0);
-        paint_checker(cx, inner, cell);
-    }
-    cx.painter.fill(inner, c);
-    cx.painter.frame(r, lw, look.border);
-}
-
-#[derive(Default)]
-struct Pictures {
-    plane: Option<((i32, i32, u32), Image)>,
-    hue: Option<((i32, i32), Image)>,
-    alpha: Option<((i32, i32, u32), Image)>,
-}
-
-pub fn plane_pixels(w: i32, h: i32, hue: f64) -> Vec<u8> {
-    let (w, h) = (w.max(1) as usize, h.max(1) as usize);
-    let mut out = Vec::with_capacity(w * h * 4);
-    for y in 0..h {
-        let v = 1.0 - y as f64 / (h - 1).max(1) as f64;
-        for x in 0..w {
-            let s = x as f64 / (w - 1).max(1) as f64;
-            let c = Rgba::from_hsv(Hsv { h: hue, s, v });
-            out.extend_from_slice(&[c.r, c.g, c.b, 255]);
-        }
-    }
-    out
-}
-
-pub fn hue_pixels(w: i32, h: i32) -> Vec<u8> {
-    let (w, h) = (w.max(1) as usize, h.max(1) as usize);
-    let mut out = Vec::with_capacity(w * h * 4);
-    for y in 0..h {
-        let c = Rgba::from_hsv(Hsv {
-            h: 360.0 * y as f64 / h as f64,
-            s: 1.0,
-            v: 1.0,
-        });
-        for _ in 0..w {
-            out.extend_from_slice(&[c.r, c.g, c.b, 255]);
-        }
-    }
-    out
-}
-
-pub fn alpha_pixels(w: i32, h: i32, c: Rgba) -> Vec<u8> {
-    let (w, h) = (w.max(1) as usize, h.max(1) as usize);
-    let mut out = Vec::with_capacity(w * h * 4);
-    for _ in 0..h {
-        for x in 0..w {
-            let a = crate::geom::px(255.0 * x as f64 / (w - 1).max(1) as f64, 1.0) as u8;
-            out.extend_from_slice(&[c.r, c.g, c.b, a]);
-        }
-    }
-    out
-}
-
-impl Pictures {
-    fn plane(&mut self, w: i32, h: i32, hue: f64) -> Option<&Image> {
-        let key = (w, h, crate::geom::px(hue * 4.0, 1.0) as u32);
-        if self.plane.as_ref().is_none_or(|(k, _)| *k != key) {
-            let img = Image::from_rgba(
-                w as u32,
-                h as u32,
-                plane_pixels(w, h, f64::from(key.2) / 4.0),
-            )
-            .ok()?;
-            self.plane = Some((key, img));
-        }
-        self.plane.as_ref().map(|(_, i)| i)
-    }
-
-    fn hue(&mut self, w: i32, h: i32) -> Option<&Image> {
-        let key = (w, h);
-        if self.hue.as_ref().is_none_or(|(k, _)| *k != key) {
-            let img = Image::from_rgba(w as u32, h as u32, hue_pixels(w, h)).ok()?;
-            self.hue = Some((key, img));
-        }
-        self.hue.as_ref().map(|(_, i)| i)
-    }
-
-    fn alpha(&mut self, w: i32, h: i32, c: Rgba) -> Option<&Image> {
-        let key = (w, h, u32::from_be_bytes([0, c.r, c.g, c.b]));
-        if self.alpha.as_ref().is_none_or(|(k, _)| *k != key) {
-            let img = Image::from_rgba(w as u32, h as u32, alpha_pixels(w, h, c)).ok()?;
-            self.alpha = Some((key, img));
-        }
-        self.alpha.as_ref().map(|(_, i)| i)
-    }
-}
-
-const PARTS: [Part; 8] = [
+pub(super) const PARTS: [Part; 8] = [
     Part::Plane,
     Part::Hue,
     Part::Alpha,
@@ -368,7 +25,7 @@ pub struct ColorPicker {
     last: Option<PickerGeometry>,
 }
 
-fn channel_box(v: u8) -> SpinBox {
+pub(super) fn channel_box(v: u8) -> SpinBox {
     SpinBox::new(0.0, 255.0, f64::from(v))
 }
 
@@ -430,7 +87,7 @@ impl ColorPicker {
         changed
     }
 
-    fn sync_fields(&mut self) {
+    pub(super) fn sync_fields(&mut self) {
         let c = self.value();
         if !self.hex_typing {
             self.hex.set_value(c.hex());
@@ -440,7 +97,7 @@ impl ColorPicker {
         }
     }
 
-    fn parts(&self) -> Vec<Part> {
+    pub(super) fn parts(&self) -> Vec<Part> {
         PARTS
             .iter()
             .copied()
@@ -448,11 +105,11 @@ impl ColorPicker {
             .collect()
     }
 
-    fn geometry(&self, b: Bounds, cx_metrics: &crate::theme::Metrics) -> PickerGeometry {
+    pub(super) fn geometry(&self, b: Bounds, cx_metrics: &crate::theme::Metrics) -> PickerGeometry {
         PickerGeometry::new(b, cx_metrics, self.with_alpha)
     }
 
-    fn focus_part(&mut self, cx: &mut Cx<'_>, g: &PickerGeometry, p: Part) {
+    pub(super) fn focus_part(&mut self, cx: &mut Cx<'_>, g: &PickerGeometry, p: Part) {
         if self.focus == p {
             return;
         }
@@ -463,7 +120,7 @@ impl ColorPicker {
         cx.repaint();
     }
 
-    fn send(&mut self, cx: &mut Cx<'_>, g: &PickerGeometry, p: Part, ev: &Input) -> bool {
+    pub(super) fn send(&mut self, cx: &mut Cx<'_>, g: &PickerGeometry, p: Part, ev: &Input) -> bool {
         if !p.is_text() {
             return false;
         }
@@ -484,7 +141,7 @@ impl ColorPicker {
         used
     }
 
-    fn part_event(&mut self, cx: &mut Cx<'_>, p: Part, e: Event) {
+    pub(super) fn part_event(&mut self, cx: &mut Cx<'_>, p: Part, e: Event) {
         match (p, e) {
             (Part::Hex, Event::Changed(_)) => {
                 let typed = self.hex.value().trim().to_owned();
@@ -535,7 +192,7 @@ impl ColorPicker {
         }
     }
 
-    fn drag_to(&mut self, cx: &mut Cx<'_>, g: &PickerGeometry, p: Part, x: f32, y: f32) {
+    pub(super) fn drag_to(&mut self, cx: &mut Cx<'_>, g: &PickerGeometry, p: Part, x: f32, y: f32) {
         let changed = match p {
             Part::Plane => {
                 let s = fraction_at(x, g.plane.x0, g.plane.x1);
@@ -555,7 +212,7 @@ impl ColorPicker {
         self.changed(cx, changed);
     }
 
-    fn changed(&mut self, cx: &mut Cx<'_>, did: bool) {
+    pub(super) fn changed(&mut self, cx: &mut Cx<'_>, did: bool) {
         if did {
             self.hex_typing = false;
             self.sync_fields();
@@ -564,7 +221,7 @@ impl ColorPicker {
         }
     }
 
-    fn adjust(&mut self, cx: &mut Cx<'_>, k: &KeyPress) -> bool {
+    pub(super) fn adjust(&mut self, cx: &mut Cx<'_>, k: &KeyPress) -> bool {
         let step = if k.mods.shift { 0.10 } else { 0.01 };
         let sign = |neg: Key, pos: Key| {
             if k.key == neg {
@@ -615,7 +272,7 @@ impl ColorPicker {
     }
 }
 
-fn p_index(p: Part) -> usize {
+pub(super) fn p_index(p: Part) -> usize {
     match p {
         Part::Red => 0,
         Part::Green => 1,
@@ -862,205 +519,5 @@ impl Widget for ColorPicker {
     fn tooltip(&self) -> Option<(String, Bounds)> {
         let (p, g) = (self.over?, self.last?);
         Some((p.tip().to_owned(), g.bounds_of(p)))
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Chosen {
-    color: Rgba,
-    cancelled: bool,
-}
-
-struct ColorPopup {
-    start: Rgba,
-    alpha: bool,
-    out: Rc<Cell<Chosen>>,
-    picker: Option<crate::Id<ColorPicker>>,
-}
-
-impl PopupContent for ColorPopup {
-    fn build(&mut self, ui: &mut Ui) {
-        let root = ui.root();
-        let id = ui.add(
-            root,
-            ColorPicker::new(self.start).alpha(self.alpha),
-            Layout::default().grow(1.0),
-        );
-        ui.set_focus(Some(id.id()));
-        self.picker = Some(id);
-    }
-
-    fn event(&mut self, ui: &mut Ui, e: Event) -> Option<PopupResult> {
-        if let Event::Changed(w) = e
-            && let Some(p) = self.picker
-            && w == p
-            && let Some(picker) = ui.get(p)
-        {
-            let mut o = self.out.get();
-            o.color = picker.value();
-            self.out.set(o);
-        }
-        None
-    }
-
-    fn key(&mut self, _ui: &mut Ui, k: &KeyPress) -> KeyAction {
-        if k.key == Key::Escape {
-            let mut o = self.out.get();
-            o.cancelled = true;
-            self.out.set(o);
-            return KeyAction::Close(PopupResult::Dismissed);
-        }
-        KeyAction::Pass
-    }
-}
-
-pub struct ColorButton {
-    value: Rgba,
-    with_alpha: bool,
-    open: Option<Rc<Cell<Chosen>>>,
-    dismissed: Option<Instant>,
-}
-
-const REOPEN_GUARD: Duration = Duration::from_millis(250);
-
-impl ColorButton {
-    pub fn new(c: Rgba) -> ColorButton {
-        ColorButton {
-            value: c,
-            with_alpha: false,
-            open: None,
-            dismissed: None,
-        }
-    }
-
-    pub fn alpha(mut self, on: bool) -> ColorButton {
-        self.with_alpha = on;
-        if !on {
-            self.value.a = 255;
-        }
-        self
-    }
-
-    pub fn value(&self) -> Rgba {
-        self.value
-    }
-
-    pub fn set_value(&mut self, c: Rgba) -> bool {
-        let c = if self.with_alpha {
-            c
-        } else {
-            c.with_alpha(255)
-        };
-        let changed = c != self.value;
-        self.value = c;
-        changed
-    }
-
-    fn open(&mut self, cx: &mut Cx<'_>) {
-        let out = Rc::new(Cell::new(Chosen {
-            color: self.value,
-            cancelled: false,
-        }));
-        self.open = Some(out.clone());
-        let content = ColorPopup {
-            start: self.value,
-            alpha: self.with_alpha,
-            out,
-            picker: None,
-        };
-        cx.open_popup(PopupSpec::below(cx.bounds, Box::new(content)));
-        cx.repaint();
-    }
-}
-
-impl Widget for ColorButton {
-    fn measure(&mut self, cx: &mut MeasureCx<'_>, _c: Constraint) -> Measured {
-        let h = cx.theme.metrics.control_h;
-        Measured::from((h * 2.2, h))
-    }
-
-    fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
-        let look = cx.look(&cx.theme.button);
-        let open = self.open.is_some();
-        let bg = if open {
-            look.bg_pressed
-        } else if cx.hovered {
-            look.bg_hover
-        } else {
-            look.bg
-        };
-        if let Some(bg) = bg {
-            cx.painter.fill(cx.px, bg);
-        }
-        let inner = control_frame(cx, &look, cx.px, open);
-        let pad = crate::geom::px(cx.theme.metrics.xs, cx.scale).max(1);
-        paint_swatch(cx, inner.inset(pad), self.value);
-    }
-
-    fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
-        match ev {
-            Input::PointerEnter | Input::PointerLeave => {
-                cx.repaint();
-                false
-            }
-            Input::Press {
-                button: BUTTON_LEFT,
-                ..
-            } => {
-                let again = self.dismissed.is_some_and(|t| t.elapsed() < REOPEN_GUARD);
-                if self.open.is_none() && !again {
-                    self.open(cx);
-                }
-                true
-            }
-            Input::Release {
-                button: BUTTON_LEFT,
-                ..
-            } => true,
-            Input::Popup(_) => {
-                if let Some(out) = self.open.take() {
-                    let o = out.get();
-                    if !o.cancelled && self.set_value(o.color) {
-                        cx.emit(Event::Changed(cx.id));
-                    }
-                }
-                self.dismissed = Some(Instant::now());
-                cx.repaint();
-                true
-            }
-            Input::Key(k) if !k.mods.ctrl && !k.mods.shift => {
-                let open_key = matches!(k.key, Key::Enter | Key::Space | Key::F(4))
-                    || (k.key == Key::Down && k.mods.alt);
-                if open_key {
-                    if self.open.is_none() {
-                        self.open(cx);
-                    }
-                    return true;
-                }
-                false
-            }
-            Input::FocusIn | Input::FocusOut => {
-                cx.repaint();
-                false
-            }
-            _ => false,
-        }
-    }
-
-    fn focusable(&self) -> bool {
-        true
-    }
-
-    fn access(&self) -> Access {
-        Access {
-            role: Role::Button,
-            label: Some("Colour".into()),
-            value: Some(self.value.hex()),
-            ..Access::default()
-        }
-    }
-
-    fn form_value(&self) -> Option<crate::dialog::Value> {
-        Some(crate::dialog::Value::Text(self.value.hex()))
     }
 }
