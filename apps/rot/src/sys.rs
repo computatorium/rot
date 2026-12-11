@@ -5,6 +5,7 @@ use clap::Subcommand;
 use rot_core::config;
 use rot_core::fmt;
 use rot_core::schema;
+use rot_desktop::store::{Scope, Target};
 use rot_sys::cancel::CancelToken;
 use rot_sys::hw::{devices, system};
 use rot_sys::process::Cmd;
@@ -473,19 +474,8 @@ impl ConfigCmd {
 
 const DEFAULT_COMPONENT: &str = "rot";
 
-fn target(component: &str, system: bool) -> Result<PathBuf> {
-    if system {
-        Ok(config::machine_file(component))
-    } else {
-        config::user_file(component)
-    }
-}
-
-fn applied(system: bool, component: &str, key: &str) -> Result<()> {
-    if system {
-        return Ok(());
-    }
-    crate::live::apply(component, key)
+fn scope(system: bool) -> Scope {
+    if system { Scope::Machine } else { Scope::User }
 }
 
 fn print_value(json: bool, v: &toml::Value) -> Result<()> {
@@ -500,7 +490,7 @@ fn print_value(json: bool, v: &toml::Value) -> Result<()> {
 }
 
 fn unknown_component(name: &str) -> anyhow::Error {
-    let known: Vec<String> = schema::registry()
+    let known: Vec<String> = crate::store::catalog()
         .iter()
         .map(|s| s.component().to_string())
         .collect();
@@ -549,8 +539,8 @@ fn check(json: bool, component: Option<String>, files: &[PathBuf]) -> Result<()>
         return check_problems(problems);
     }
     let mut problems = Vec::new();
-    let (all, broken) = schema::load_registry();
-    problems.extend(broken);
+    problems.extend(schema::load_registry().1);
+    let all = crate::store::catalog();
     let wanted = |name: &str| component.as_deref().is_none_or(|c| c == name);
     for s in all.iter().filter(|s| wanted(s.component())) {
         problems.extend(config::load_component::<toml::Table>(s, &[]).problems);
@@ -582,11 +572,7 @@ fn list(json: bool) -> Result<()> {
         keys: usize,
         commands: usize,
     }
-    let (all, broken) = schema::load_registry();
-    for d in &broken {
-        eprintln!("{d}");
-    }
-    let rows: Vec<Row> = all
+    let rows: Vec<Row> = crate::store::catalog()
         .iter()
         .map(|s| Row {
             component: s.component().into(),
@@ -608,19 +594,24 @@ fn list(json: bool) -> Result<()> {
 }
 
 fn defaults(component: Option<String>, file: Option<PathBuf>) -> Result<()> {
-    let s = match file {
-        Some(f) => schema::load_file(&f)?,
-        None => {
-            let name = component.as_deref().unwrap_or(DEFAULT_COMPONENT);
-            schema::find(name).ok_or_else(|| unknown_component(name))?
-        }
+    let text = match file {
+        Some(f) => schema::load_file(&f)?.render_defaults(),
+        None => find(component.as_deref().unwrap_or(DEFAULT_COMPONENT))?.render_defaults(),
     };
-    print!("{}", s.render_defaults());
+    print!("{text}");
     Ok(())
 }
 
-fn with_schema(json: bool, s: &schema::Schema, cmd: ConfigCmd) -> Result<()> {
+fn find(name: &str) -> Result<&'static schema::Schema> {
+    crate::store::catalog()
+        .iter()
+        .find(|s| s.component() == name)
+        .ok_or_else(|| unknown_component(name))
+}
+
+fn with_schema(json: bool, s: &'static schema::Schema, cmd: ConfigCmd) -> Result<()> {
     let name = s.component();
+    let target = Target::of(s);
     match cmd {
         ConfigCmd::Path => {
             let paths = [
@@ -653,21 +644,23 @@ fn with_schema(json: bool, s: &schema::Schema, cmd: ConfigCmd) -> Result<()> {
                     "{name} has no setting {key:?}; `rot config --component {name} defaults` lists them"
                 );
             }
-            let f = target(name, system)?;
             let v = s.value_from_text(&key, &value);
-            config::set_key(&f, &key, v, s.version(), &config::schema_validator(s, &[]))?;
-            eprintln!("{key} set in {}", f.display());
-            applied(system, name, &key)
+            let scope = scope(system);
+            let env = crate::store::env()?;
+            crate::store::write(&env, scope, target, &key, &v)?;
+            eprintln!("{key} set in {}", scope.path(&env, target).display());
+            Ok(())
         }
         ConfigCmd::Reset { key, system } => {
-            let f = target(name, system)?;
-            if config::unset_key(&f, &key, &config::parses_as_toml)? {
-                eprintln!("{key} reset in {}", f.display());
-                applied(system, name, &key)
+            let scope = scope(system);
+            let env = crate::store::env()?;
+            let file = scope.path(&env, target);
+            if crate::store::reset(&env, scope, target, &key)? {
+                eprintln!("{key} reset in {}", file.display());
             } else {
-                eprintln!("{key} was not set in {}", f.display());
-                Ok(())
+                eprintln!("{key} was not set in {}", file.display());
             }
+            Ok(())
         }
         ConfigCmd::Check { .. } | ConfigCmd::Defaults { .. } | ConfigCmd::List => Ok(()),
     }
@@ -678,12 +671,6 @@ pub fn config(json: bool, component: Option<String>, cmd: ConfigCmd) -> Result<(
         ConfigCmd::List => list(json),
         ConfigCmd::Check { schema } => check(json, component, &schema),
         ConfigCmd::Defaults { schema } => defaults(component, schema),
-        cmd => {
-            let name = component.as_deref().unwrap_or(DEFAULT_COMPONENT);
-            match schema::find(name) {
-                Some(s) => with_schema(json, &s, cmd),
-                None => Err(unknown_component(name)),
-            }
-        }
+        cmd => with_schema(json, find(component.as_deref().unwrap_or(DEFAULT_COMPONENT))?, cmd),
     }
 }

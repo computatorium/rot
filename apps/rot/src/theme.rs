@@ -1,12 +1,14 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Subcommand;
 use rot_core::usage;
-use rot_theme::{Extra, Mode, Overrides, Palette, Schemes, Tokens, render};
+use rot_desktop::appearance::{apply_system, apply_user, render_dir};
+use rot_theme::{Extra, Mode, Overrides, Palette, Schemes, Tokens};
 use serde::Serialize;
 
 use rot_core::appearance::{self, themes_dir};
+use rot_desktop::store::{Scope, Target};
 use rot_core::cli::emit;
 use rot_core::fmt;
 
@@ -69,73 +71,6 @@ pub enum ThemeCmd {
     },
 }
 
-fn selected() -> Result<(Overrides, Palette)> {
-    let o = appearance::overrides(&appearance::load_config()?)?;
-    let p = appearance::find_palette(o.palette.as_deref().unwrap_or("rot"))?;
-    Ok((o, p))
-}
-
-pub fn apply_user() -> Result<Vec<PathBuf>> {
-    let out = rot_sys::fsutil::xdg_state_home()?.join("rot/theme");
-    let (o, p) = selected()?;
-    let tokens = appearance::resolve(&p, &o)?;
-    let extra = Extra::default().with_both_modes(&p, &o)?;
-    let written = render_all(&themes_dir().join("templates"), &out, &tokens, &extra)?;
-    if let Err(e) = rot_desktop::appearance::apply(&tokens, &extra) {
-        eprintln!("rot: gsettings appearance not applied: {e:#}");
-    }
-    Ok(written)
-}
-
-pub fn render_dir(dir: &Path, out: &Path, tokens: &Tokens, extra: &Extra) -> Result<Vec<PathBuf>> {
-    let mut written = Vec::new();
-    for f in std::fs::read_dir(dir)
-        .with_context(|| format!("reading {}", dir.display()))?
-        .flatten()
-    {
-        let p = f.path();
-        let Some(name) = p
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_suffix(".in"))
-        else {
-            continue;
-        };
-        let text = rot_sys::fsutil::read_capped(&p, 1 << 20)?;
-        let rendered =
-            render(&text, tokens, extra).with_context(|| format!("rendering {}", p.display()))?;
-        let dst = out.join(name);
-
-        rot_sys::fsutil::atomic_write(&dst, rendered.as_bytes(), 0o644)?;
-        written.push(dst);
-    }
-    Ok(written)
-}
-
-pub fn render_all(
-    templates: &Path,
-    out: &Path,
-    tokens: &Tokens,
-    extra: &Extra,
-) -> Result<Vec<PathBuf>> {
-    let mut written = Vec::new();
-    let mut apps: Vec<_> = std::fs::read_dir(templates)
-        .with_context(|| format!("reading {}", templates.display()))?
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .collect();
-    apps.sort_by_key(|e| e.file_name());
-    for app in apps {
-        written.extend(render_dir(
-            &app.path(),
-            &out.join(app.file_name()),
-            tokens,
-            extra,
-        )?);
-    }
-    Ok(written)
-}
-
 #[derive(Serialize)]
 struct Row {
     id: String,
@@ -191,15 +126,15 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
         }
         ThemeCmd::Set { palette } => {
             appearance::find_palette(&palette)?;
-            let f = rot_core::config::user_path()?;
-            rot_core::config::set_key(
-                &f,
+            let env = crate::store::env()?;
+            crate::store::write(
+                &env,
+                Scope::User,
+                Target::ROT,
                 "appearance.palette",
-                toml::Value::String(palette.clone()),
-                rot_core::config::SCHEMA,
-                &rot_core::config::rot_toml_validator(Some(&appearance::appearance_check)),
+                &toml::Value::String(palette),
             )?;
-            run(json, ThemeCmd::Apply { system: false })
+            Ok(())
         }
         ThemeCmd::Render {
             source,
@@ -216,26 +151,11 @@ pub fn run(json: bool, cmd: ThemeCmd) -> Result<()> {
             })
         }
         ThemeCmd::Apply { system } => {
-            let templates = themes_dir().join("templates");
             let written = if system {
                 if !rot_sys::tools::is_root() {
                     usage!("--system writes /etc/rot/theme and must run as root; run it with sudo");
                 }
-                let (o, p) = selected()?;
-                let mut all = Vec::new();
-                let extra = Extra::default().with_both_modes(&p, &o)?;
-                for mode in [Mode::Dark, Mode::Light] {
-                    if p.variant(mode).is_some() {
-                        let t = Tokens::resolve(&p, mode, &o)?;
-                        all.extend(render_all(
-                            &templates,
-                            &Path::new("/etc/rot/theme").join(mode.as_str()),
-                            &t,
-                            &extra,
-                        )?);
-                    }
-                }
-                all
+                apply_system()?
             } else {
                 apply_user()?
             };

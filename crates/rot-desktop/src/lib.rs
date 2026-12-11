@@ -18,6 +18,7 @@ pub mod region;
 pub mod secrets;
 pub mod session;
 pub mod sources;
+pub mod store;
 pub mod thumbnailer;
 pub mod thumbs;
 pub mod trash;

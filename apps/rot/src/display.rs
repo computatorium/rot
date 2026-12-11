@@ -1,7 +1,8 @@
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use clap::{Args, Subcommand, ValueEnum};
 use rot_core::cli::emit;
-use rot_core::{config, fmt, schema, usage};
+use rot_core::{fmt, usage};
+use rot_desktop::store::{Env, Layers, Scope, Target};
 use rot_desktop::outputs::{self, HeadCfg, Transform};
 use serde::Serialize;
 use toml::{Table, Value};
@@ -112,28 +113,17 @@ fn running() -> Result<Vec<HeadCfg>> {
     outputs::running().map_err(|e| anyhow!("{e}; start a rot-wm session first"))
 }
 
-fn wm_schema() -> Result<schema::Schema> {
-    schema::find("wm").context("the rot-wm schema is not installed (package rot-wm)")
-}
-
-fn existing(schema: &schema::Schema) -> Vec<Value> {
-    let loaded = config::load_component::<Table>(schema, &[]);
-    match config::lookup(&loaded.value, "output") {
-        Some(Value::Array(a)) => a.clone(),
+fn existing(env: &Env) -> Result<Vec<Value>> {
+    let layers = Layers::load(env, Target::WM).map_err(|e| anyhow!(e))?;
+    Ok(match layers.effective("output") {
+        Some(Value::Array(a)) => a,
         _ => Vec::new(),
-    }
+    })
 }
 
-fn write(schema: &schema::Schema, records: Vec<Value>) -> Result<()> {
-    let file = config::user_file("wm")?;
-    config::set_key(
-        &file,
-        "output",
-        Value::Array(records),
-        schema.version(),
-        &config::schema_validator(schema, &[]),
-    )?;
-    eprintln!("Saved to {}", file.display());
+fn write(env: &Env, records: Vec<Value>) -> Result<()> {
+    crate::store::write(env, Scope::User, Target::WM, "output", &Value::Array(records))?;
+    eprintln!("Saved to {}", Target::WM.user_path(env).display());
     Ok(())
 }
 
@@ -171,12 +161,12 @@ pub fn run(json: bool, cmd: DisplayCmd) -> Result<()> {
         }
         DisplayCmd::Set { name, edit } => set(&name, edit),
         DisplayCmd::Save => {
-            let schema = wm_schema()?;
+            let env = crate::store::env()?;
             let heads = running()?;
             if heads.is_empty() {
                 usage!("rot-wm reports no displays");
             }
-            write(&schema, outputs::merge(&existing(&schema), &heads))
+            write(&env, outputs::merge(&existing(&env)?, &heads))
         }
     }
 }
@@ -232,9 +222,6 @@ fn set(name: &str, args: Edit) -> Result<()> {
             "nothing to change; give --mode, --scale, --position, --transform, --vrr, --on or --off"
         );
     }
-    let schema = wm_schema()?;
-    write(
-        &schema,
-        outputs::upsert(&existing(&schema), edit, connector),
-    )
+    let env = crate::store::env()?;
+    write(&env, outputs::upsert(&existing(&env)?, edit, connector))
 }
