@@ -8,10 +8,10 @@ use rot_sys::fsutil;
 
 use crate::source::ArtRef;
 
-const COVER_NAMES: [&str; 7] = [
+pub const COVER_NAMES: [&str; 7] = [
     "cover", "folder", "front", "album", "albumart", "art", "artwork",
 ];
-const COVER_EXTS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+pub const COVER_EXTS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 const CACHE_LIMIT: u64 = 256 << 20;
 
 pub fn key(parts: &[&str]) -> u64 {

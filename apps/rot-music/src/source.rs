@@ -78,7 +78,11 @@ impl Source for PlexSource {
             server: self.session.machine_id().to_owned(),
             key: key.clone(),
         };
-        let gain = t.rec.gain(self.album_gain).map(f64::from).filter(|_| self.gain_enabled);
+        let gain = t
+            .rec
+            .gain(self.album_gain)
+            .map(f64::from)
+            .filter(|_| self.gain_enabled);
         if let Some(file) = self.cache_file(lib, id) {
             return Some(Playable {
                 target: file.to_string_lossy().into_owned(),

@@ -37,8 +37,13 @@ impl UserData {
             Err(e) => {
                 let aside = p.with_extension("json.bad");
                 let note = match std::fs::rename(&p, &aside) {
-                    Ok(()) => format!("The ratings file was unreadable ({e}); it was kept as {}.", aside.display()),
-                    Err(m) => format!("The ratings file is unreadable ({e}) and could not be moved aside: {m}."),
+                    Ok(()) => format!(
+                        "The ratings file was unreadable ({e}); it was kept as {}.",
+                        aside.display()
+                    ),
+                    Err(m) => format!(
+                        "The ratings file is unreadable ({e}) and could not be moved aside: {m}."
+                    ),
                 };
                 (UserData::default(), Some(note))
             }

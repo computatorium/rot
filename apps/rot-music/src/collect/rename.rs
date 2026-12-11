@@ -69,7 +69,9 @@ pub fn relocate(from: &Path, to: &Path) -> std::io::Result<()> {
         Err(e) if e.raw_os_error() == Some(rustix_exdev()) => {
             let tmp = to.with_file_name(format!(
                 ".{}.rot-move",
-                to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                to.file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
             ));
             std::fs::copy(from, &tmp)?;
             let same = std::fs::metadata(from)?.len() == std::fs::metadata(&tmp)?.len();

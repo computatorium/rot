@@ -14,10 +14,7 @@ use super::rec::{AUDIO_EXTENSIONS, Art, Format, NO_VALUE, Rec};
 use super::strings::{Interner, Strings};
 use super::{Library, MULTI};
 
-const COVER_NAMES: [&str; 7] = [
-    "cover", "folder", "front", "album", "albumart", "art", "artwork",
-];
-const COVER_EXTS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+use crate::art::{COVER_EXTS, COVER_NAMES};
 const WATCH_LIMIT: usize = 4096;
 
 #[derive(Clone, Copy, Debug)]

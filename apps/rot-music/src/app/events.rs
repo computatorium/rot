@@ -22,7 +22,12 @@ impl Music {
             user.apply(&mut lib);
             let ranks = base_ranks(&lib);
             crate::art::prune();
-            LibraryLoaded { user, note, lib, ranks }
+            LibraryLoaded {
+                user,
+                note,
+                lib,
+                ranks,
+            }
         });
         if spawned.is_err() {
             self.problem(ui, "Cannot load the library.");
@@ -60,7 +65,9 @@ impl Music {
                 removed: s.removed,
                 offline: s.offline,
                 truncated: s.truncated,
-                save_error: saved.err().map(|e| format!("Cannot save the library index: {e:#}")),
+                save_error: saved
+                    .err()
+                    .map(|e| format!("Cannot save the library index: {e:#}")),
             }
         });
         if spawned.is_err() {
@@ -112,10 +119,16 @@ impl Music {
         }
         if !s.offline.is_empty() {
             let names: Vec<String> = s.offline.iter().map(|p| p.display().to_string()).collect();
-            self.problem(ui, format!("Not available, kept as last seen: {}.", names.join(", ")));
+            self.problem(
+                ui,
+                format!("Not available, kept as last seen: {}.", names.join(", ")),
+            );
         }
         if s.truncated {
-            self.say(ui, "Too many folders to watch; the library is rescanned every few minutes instead.");
+            self.say(
+                ui,
+                "Too many folders to watch; the library is rescanned every few minutes instead.",
+            );
             if let Some(w) = &self.waker {
                 w.send_after(RESCAN_EVERY, WatchBatch);
             }
@@ -385,11 +398,15 @@ impl Music {
             ui.set_hidden(self.ids.searchbar, true);
             ui.set_hidden(self.ids.facets_row, true);
         }
-        std::thread::spawn(|| {
-            if let Err(e) = rot_desktop::wm::action("pip toggle") {
-                eprintln!("rot-music: picture in picture: {e}");
-            }
-        });
+        if let Some(w) = self.waker.clone() {
+            let _ = w.spawn_job("pip", || {
+                Said(
+                    rot_desktop::wm::action("pip toggle")
+                        .map(|_| String::new())
+                        .map_err(|e| format!("Picture in picture: {e}")),
+                )
+            });
+        }
         self.refresh_menus(ui);
     }
 
@@ -458,12 +475,7 @@ impl Music {
             })
         });
         if is_plex {
-            self.rate_on_server(
-                ui,
-                session,
-                paths.into_iter().map(|p| p.1).collect(),
-                rating,
-            );
+            self.rate_on_server(session, paths.into_iter().map(|p| p.1).collect(), rating);
         } else {
             for (loc, _) in &paths {
                 let mut s: Stats = self.user.get(loc);
@@ -485,7 +497,7 @@ impl Music {
         );
     }
 
-    pub(super) fn count_if_due(&mut self, ui: &mut Ui) {
+    pub(super) fn count_if_due(&mut self) {
         let (pos, dur) = (self.props.pos, self.props.duration);
         let Some(cur) = self.lists.current else {
             return;
@@ -516,7 +528,7 @@ impl Music {
         let location = lib.strings.get(loc).to_owned();
         let plex = c.plex.is_some();
         if plex {
-            self.scrobble_on_server(ui, &item);
+            self.scrobble_on_server(&item);
         } else {
             let mut s = self.user.get(&location);
             s.plays = plays;
@@ -541,7 +553,11 @@ impl Music {
             return;
         };
         if w.spawn_job("user-save", move || {
-            Said(user.save().map(|()| String::new()).map_err(|e| format!("Cannot save ratings and play counts: {e:#}")))
+            Said(
+                user.save()
+                    .map(|()| String::new())
+                    .map_err(|e| format!("Cannot save ratings and play counts: {e:#}")),
+            )
         })
         .is_err()
         {

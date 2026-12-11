@@ -88,7 +88,10 @@ pub fn servers(
         &Request::new(Method::Get, RESOURCES, &headers, cancel),
         "listing servers",
     )?;
-    let mut found: Vec<Server> = raw.into_iter().filter_map(|r| server(r, account, plain_lan)).collect();
+    let mut found: Vec<Server> = raw
+        .into_iter()
+        .filter_map(|r| server(r, account, plain_lan))
+        .collect();
     found.sort_by(|a, b| b.owned.cmp(&a.owned).then_with(|| a.name.cmp(&b.name)));
     Ok(found)
 }
@@ -125,7 +128,10 @@ pub fn reachable(client: &Client, server: &Server, cancel: &CancelToken) -> Resu
                 })
             })
             .collect();
-        tasks.into_iter().map(|t| t.join().unwrap_or(false)).collect()
+        tasks
+            .into_iter()
+            .map(|t| t.join().unwrap_or(false))
+            .collect()
     });
     server
         .connections

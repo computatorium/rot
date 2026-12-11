@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
+use lofty::TextEncoding;
 use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::{AudioFile, FileType, TaggedFileExt};
 use lofty::flac::FlacFile;
@@ -10,7 +11,6 @@ use lofty::mpeg::MpegFile;
 use lofty::ogg::{OpusFile, VorbisComments, VorbisFile};
 use lofty::probe::Probe;
 use lofty::tag::Accessor;
-use lofty::TextEncoding;
 
 use crate::field::Field;
 use crate::library::MULTI;
@@ -28,7 +28,12 @@ pub const WRITABLE: [Field; 10] = [
     Field::Comment,
 ];
 
-pub const MULTI_FIELDS: [Field; 4] = [Field::Artist, Field::AlbumArtist, Field::Genre, Field::Composer];
+pub const MULTI_FIELDS: [Field; 4] = [
+    Field::Artist,
+    Field::AlbumArtist,
+    Field::Genre,
+    Field::Composer,
+];
 
 const RATING_SCALE: u32 = 10;
 const POPM_EMAIL: &str = "rot@localhost";
@@ -57,7 +62,11 @@ pub fn values(field: Field, text: &str) -> Vec<String> {
             .collect()
     } else {
         let t = text.trim();
-        if t.is_empty() { Vec::new() } else { vec![t.to_owned()] }
+        if t.is_empty() {
+            Vec::new()
+        } else {
+            vec![t.to_owned()]
+        }
     }
 }
 
@@ -122,7 +131,11 @@ fn edit_id3(tag: &mut Id3v2Tag, changes: &[(Field, String)], rating: Option<u32>
                 _ => (!vals.is_empty()).then(|| vals.join("\0")),
             };
             if let Some(v) = value {
-                tag.insert(Frame::Text(TextInformationFrame::new(fid, TextEncoding::UTF8, v)));
+                tag.insert(Frame::Text(TextInformationFrame::new(
+                    fid,
+                    TextEncoding::UTF8,
+                    v,
+                )));
             }
         } else if *field == Field::Comment {
             match vals.first() {
@@ -143,14 +156,18 @@ fn edit_id3(tag: &mut Id3v2Tag, changes: &[(Field, String)], rating: Option<u32>
             .unwrap_or_else(|| (POPM_EMAIL.to_owned(), 0));
         if r > 0 {
             let scaled = (r * POPM_SCALE / RATING_SCALE).clamp(1, 255) as u8;
-            tag.insert(Frame::Popularimeter(PopularimeterFrame::new(email, scaled, counter)));
+            tag.insert(Frame::Popularimeter(PopularimeterFrame::new(
+                email, scaled, counter,
+            )));
         }
     }
 }
 
 fn edit_vorbis(tag: &mut VorbisComments, changes: &[(Field, String)], rating: Option<u32>) {
     for (field, text) in changes {
-        let Some(key) = vorbis_key(*field) else { continue };
+        let Some(key) = vorbis_key(*field) else {
+            continue;
+        };
         let removed: Vec<_> = tag.remove(key).collect();
         drop(removed);
         let vals = match field {
@@ -192,7 +209,8 @@ fn edit_mp4(tag: &mut Ilst, changes: &[(Field, String)], rating: Option<u32>) {
                 let Some(ident) = mp4_ident(*f) else { continue };
                 let removed: Vec<_> = tag.remove(&ident).collect();
                 drop(removed);
-                let data: Vec<AtomData> = values(*f, text).into_iter().map(AtomData::UTF8).collect();
+                let data: Vec<AtomData> =
+                    values(*f, text).into_iter().map(AtomData::UTF8).collect();
                 if let Some(atom) = Atom::from_collection(ident, data) {
                     tag.insert(atom);
                 }
@@ -216,11 +234,19 @@ fn edit_mp4(tag: &mut Ilst, changes: &[(Field, String)], rating: Option<u32>) {
 }
 
 fn temp_beside(path: &Path) -> PathBuf {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     path.with_file_name(format!(".{name}.rot-tags"))
 }
 
-fn edit(copy: &Path, kind: FileType, changes: &[(Field, String)], rating: Option<u32>) -> Result<(), TagError> {
+fn edit(
+    copy: &Path,
+    kind: FileType,
+    changes: &[(Field, String)],
+    rating: Option<u32>,
+) -> Result<(), TagError> {
     let mut f = File::options().read(true).write(true).open(copy)?;
     let opts = ParseOptions::new();
     let write = WriteOptions::default();
@@ -269,8 +295,14 @@ fn verify(copy: &Path, changes: &[(Field, String)]) -> Result<(), TagError> {
     for (field, text) in changes {
         let wanted = values(*field, text);
         let ok = match field {
-            Field::Title => tag.title().as_deref().unwrap_or_default() == wanted.first().map_or("", String::as_str),
-            Field::Album => tag.album().as_deref().unwrap_or_default() == wanted.first().map_or("", String::as_str),
+            Field::Title => {
+                tag.title().as_deref().unwrap_or_default()
+                    == wanted.first().map_or("", String::as_str)
+            }
+            Field::Album => {
+                tag.album().as_deref().unwrap_or_default()
+                    == wanted.first().map_or("", String::as_str)
+            }
             _ => true,
         };
         if !ok {
@@ -280,8 +312,15 @@ fn verify(copy: &Path, changes: &[(Field, String)]) -> Result<(), TagError> {
     Ok(())
 }
 
-pub fn write(path: &Path, changes: &[(Field, String)], rating: Option<u32>) -> Result<(), TagError> {
-    let kind = Probe::open(path)?.guess_file_type()?.file_type().ok_or(TagError::Unsupported)?;
+pub fn write(
+    path: &Path,
+    changes: &[(Field, String)],
+    rating: Option<u32>,
+) -> Result<(), TagError> {
+    let kind = Probe::open(path)?
+        .guess_file_type()?
+        .file_type()
+        .ok_or(TagError::Unsupported)?;
     let copy = temp_beside(path);
     std::fs::copy(path, &copy)?;
     let result = edit(&copy, kind, changes, rating)

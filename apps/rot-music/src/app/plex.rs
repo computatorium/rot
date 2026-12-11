@@ -96,7 +96,7 @@ impl Music {
                 pin.code
             ),
             PinKind::Browser => {
-                if let (Some(client), true) = (&self.client, true) {
+                if let Some(client) = &self.client {
                     let url = auth::auth_url(client, &pin);
                     if let Err(e) = rot_desktop::launch::open_uri(&url) {
                         self.problem(ui, format!("Cannot open the browser: {e}"));
@@ -228,7 +228,9 @@ impl Music {
         let cancel = self.cancel.clone();
         let plain = self.cfg.plex.allow_plain_http;
         let r = w.spawn_job("plex-servers", move || {
-            PlexServers(discovery::servers(&client, &account, plain, &cancel).map_err(|e| e.to_string()))
+            PlexServers(
+                discovery::servers(&client, &account, plain, &cancel).map_err(|e| e.to_string()),
+            )
         });
         if r.is_err() {
             self.problem(ui, "Cannot reach Plex.");
@@ -576,11 +578,10 @@ impl Music {
         }
     }
 
-    pub(super) fn plex_delete_playlist(&mut self, ui: &mut Ui, corpus: usize, key: RatingKey) {
+    pub(super) fn plex_delete_playlist(&mut self, corpus: usize, key: RatingKey) {
         let (Some(session), Some(w)) = (self.session_of(corpus), self.waker.clone()) else {
             return;
         };
-        let _ = ui;
         let server = session.machine_id().to_owned();
         let _ = w.clone().spawn_job("plex-playlist-delete", move || {
             if let Err(e) = session.delete_playlist(&key) {
@@ -654,6 +655,7 @@ impl Music {
         let lib = c.lib.clone();
         let _ = w.spawn_job("plex-download", move || {
             let (mut done, mut failed) = (0, 0);
+            let mut batch: Vec<std::path::PathBuf> = Vec::new();
             for id in ids {
                 let Some(t) = lib.track(TrackId(id)) else {
                     continue;
@@ -664,11 +666,12 @@ impl Music {
                 match session.fetch_file(&url, &dest, DOWNLOAD_MAX) {
                     Ok(()) => {
                         done += 1;
-                        cache.evict(Some(&dest));
+                        batch.push(dest);
                     }
                     Err(_) => failed += 1,
                 }
             }
+            cache.evict(&batch);
             PlexDownloaded {
                 done,
                 failed,
@@ -680,7 +683,6 @@ impl Music {
 
     pub(super) fn rate_on_server(
         &mut self,
-        ui: &mut Ui,
         session: Option<Session>,
         keys: Vec<String>,
         tenths: u32,
@@ -688,7 +690,6 @@ impl Music {
         let (Some(session), Some(w)) = (session, self.waker.clone()) else {
             return;
         };
-        let _ = ui;
         let _ = w.spawn_job("plex-rate", move || {
             let rating = rating_of(tenths);
             let failed = keys
@@ -706,14 +707,13 @@ impl Music {
         });
     }
 
-    pub(super) fn scrobble_on_server(&mut self, ui: &mut Ui, item: &QueueItem) {
+    pub(super) fn scrobble_on_server(&mut self, item: &QueueItem) {
         let Origin::Plex { key, .. } = &item.origin else {
             return;
         };
         let (Some(session), Some(w)) = (self.session_of(item.corpus), self.waker.clone()) else {
             return;
         };
-        let _ = ui;
         let key = key.clone();
         let _ = w.spawn_job("plex-scrobble", move || {
             Said(

@@ -345,7 +345,7 @@ impl Music {
                 }
             }
             super::Entry::PlexPlaylist { corpus, key, .. } => {
-                self.plex_delete_playlist(ui, corpus, key);
+                self.plex_delete_playlist(corpus, key);
                 return;
             }
             _ => return self.say(ui, "Select a playlist to delete."),
@@ -488,7 +488,11 @@ impl Music {
             } => self.apply_tags(ui, ids, corpus, initial, &r),
             Pending::RenameForm { ids, corpus } => self.preview_rename(ui, ids, corpus, &r),
             Pending::RenamePlan(plan) => self.run_rename(ui, plan),
-            Pending::TagPlan { ids, corpus, changes } => self.run_tags(ui, ids, corpus, changes),
+            Pending::TagPlan {
+                ids,
+                corpus,
+                changes,
+            } => self.run_tags(ui, ids, corpus, changes),
             Pending::PlexCode | Pending::PlexBrowser => {}
         }
     }
@@ -513,7 +517,12 @@ impl Music {
             } else {
                 now.to_owned()
             };
-            lines.push(format!("{}: \"{}\" becomes \"{}\"", f.info().title, before, now));
+            lines.push(format!(
+                "{}: \"{}\" becomes \"{}\"",
+                f.info().title,
+                before,
+                now
+            ));
             changes.push((*f, stored));
         }
         if changes.is_empty() {
@@ -530,10 +539,24 @@ impl Music {
         for l in lines {
             d = d.change(l);
         }
-        self.pending(ui, d.spec(), Pending::TagPlan { ids, corpus, changes });
+        self.pending(
+            ui,
+            d.spec(),
+            Pending::TagPlan {
+                ids,
+                corpus,
+                changes,
+            },
+        );
     }
 
-    fn run_tags(&mut self, ui: &mut Ui, ids: Vec<u32>, corpus: usize, changes: Vec<(Field, String)>) {
+    fn run_tags(
+        &mut self,
+        ui: &mut Ui,
+        ids: Vec<u32>,
+        corpus: usize,
+        changes: Vec<(Field, String)>,
+    ) {
         let Some(lib) = self.corpora.get(corpus).map(|c| c.lib.clone()) else {
             return;
         };
@@ -621,7 +644,10 @@ impl Music {
         }
         let mut d = MessageDialog::confirm(
             "Rename and move",
-            format!("{} will move. Undo can move them back.", count(plan.moves.len(), "file", "files")),
+            format!(
+                "{} will move. Undo can move them back.",
+                count(plan.moves.len(), "file", "files")
+            ),
             "Rename",
         );
         for l in lines {
@@ -660,7 +686,12 @@ impl Music {
                 moved: applied
                     .done
                     .into_iter()
-                    .map(|m| (m.from.to_string_lossy().into_owned(), m.to.to_string_lossy().into_owned()))
+                    .map(|m| {
+                        (
+                            m.from.to_string_lossy().into_owned(),
+                            m.to.to_string_lossy().into_owned(),
+                        )
+                    })
                     .collect(),
             }
         });
@@ -671,31 +702,34 @@ impl Music {
 
     pub(super) fn undo_files(&mut self, ui: &mut Ui) {
         let Some(w) = self.waker.clone() else { return };
-        let spawned = w.spawn_job("undo", || {
-            match journal::undo_last() {
-                Ok(Some(u)) => FilesChanged {
-                    done: u.restored + u.moves.len(),
-                    failed: u.failed,
-                    rescan: true,
-                    moved: u
-                        .moves
-                        .into_iter()
-                        .map(|(a, b)| (a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned()))
-                        .collect(),
-                },
-                Ok(None) => FilesChanged {
-                    done: 0,
-                    failed: vec!["There is nothing to undo.".to_owned()],
-                    rescan: false,
-                    moved: Vec::new(),
-                },
-                Err(e) => FilesChanged {
-                    done: 0,
-                    failed: vec![format!("{e:#}")],
-                    rescan: false,
-                    moved: Vec::new(),
-                },
-            }
+        let spawned = w.spawn_job("undo", || match journal::undo_last() {
+            Ok(Some(u)) => FilesChanged {
+                done: u.restored + u.moves.len(),
+                failed: u.failed,
+                rescan: true,
+                moved: u
+                    .moves
+                    .into_iter()
+                    .map(|(a, b)| {
+                        (
+                            a.to_string_lossy().into_owned(),
+                            b.to_string_lossy().into_owned(),
+                        )
+                    })
+                    .collect(),
+            },
+            Ok(None) => FilesChanged {
+                done: 0,
+                failed: vec!["There is nothing to undo.".to_owned()],
+                rescan: false,
+                moved: Vec::new(),
+            },
+            Err(e) => FilesChanged {
+                done: 0,
+                failed: vec![format!("{e:#}")],
+                rescan: false,
+                moved: Vec::new(),
+            },
         });
         if spawned.is_err() {
             self.problem(ui, "Cannot start the undo.");

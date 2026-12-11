@@ -6,12 +6,12 @@ use rot_sys::secret::Secret;
 
 use crate::client::Client;
 use crate::discovery::{Connection, Server};
+use crate::error::PlexError;
 use crate::error::Result;
 use crate::http::{self, IMAGE_MAX, Method, Request};
-use crate::error::PlexError;
-use crate::model::{Station, 
+use crate::model::{
     Container, Envelope, Library, LibraryKind, MediaKind, Metadata, Page, PlayState, Rating,
-    RatingKey,
+    RatingKey, Station,
 };
 
 pub const PAGE: u32 = 500;
@@ -376,7 +376,12 @@ impl Session {
         Ok(self.queue(c))
     }
 
-    pub fn select_streams(&self, part: u64, audio: Option<u64>, subtitle: Option<u64>) -> Result<()> {
+    pub fn select_streams(
+        &self,
+        part: u64,
+        audio: Option<u64>,
+        subtitle: Option<u64>,
+    ) -> Result<()> {
         let mut q: Vec<(&str, String)> = Vec::new();
         if let Some(a) = audio {
             q.push(("audioStreamID", a.to_string()));

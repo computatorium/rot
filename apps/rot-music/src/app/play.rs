@@ -389,7 +389,7 @@ impl Music {
         }
         if old.pos != p.pos || old.duration != p.duration {
             self.refresh_time(ui);
-            self.count_if_due(ui);
+            self.count_if_due();
         }
         if old.volume != p.volume {
             let v = p.volume;
@@ -507,7 +507,7 @@ impl Music {
             .get(corpus)
             .and_then(|c| c.plex.as_ref())
             .map(|p| p.session.clone());
-        let edge = 192 * COVER_EDGE_FACTOR;
+        let edge = self.cover_px * COVER_EDGE_FACTOR;
         let _ = w.spawn_job("cover", move || {
             let path = art::locate(&art, key, edge, session.as_ref());
             let frame = path

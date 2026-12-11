@@ -41,7 +41,8 @@ pub fn create_pin(client: &Client, kind: PinKind, cancel: &CancelToken) -> Resul
         code: raw.code,
         kind,
         lifetime_secs: raw.expires_in.unwrap_or(900),
-        expires: std::time::Instant::now() + std::time::Duration::from_secs(raw.expires_in.unwrap_or(900)),
+        expires: std::time::Instant::now()
+            + std::time::Duration::from_secs(raw.expires_in.unwrap_or(900)),
     })
 }
 

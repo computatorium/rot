@@ -43,7 +43,13 @@ impl DownloadCache {
 
     pub fn lookup(&self, machine_id: &str, rating_key: &str, extension: &str) -> Option<PathBuf> {
         let p = self.path_for(machine_id, rating_key, extension);
-        p.is_file().then_some(p)
+        if !p.is_file() {
+            return None;
+        }
+        let at = std::time::UNIX_EPOCH
+            + std::time::Duration::from_secs(u64::try_from(rot_core::fmt::now()).unwrap_or(0));
+        let _ = std::fs::File::open(&p).and_then(|f| f.set_modified(at));
+        Some(p)
     }
 
     fn entries(&self) -> Vec<(PathBuf, u64, SystemTime)> {
@@ -64,7 +70,7 @@ impl DownloadCache {
         self.entries().iter().map(|e| e.1).sum()
     }
 
-    pub fn evict(&self, keep: Option<&Path>) -> u64 {
+    pub fn evict(&self, keep: &[PathBuf]) -> u64 {
         let mut entries = self.entries();
         let mut total: u64 = entries.iter().map(|e| e.1).sum();
         entries.sort_by_key(|e| e.2);
@@ -73,7 +79,7 @@ impl DownloadCache {
             if total <= self.limit {
                 break;
             }
-            if Some(path.as_path()) == keep {
+            if keep.contains(&path) {
                 continue;
             }
             if std::fs::remove_file(&path).is_ok() {

@@ -116,9 +116,8 @@ pub fn undo_last() -> anyhow::Result<Option<Undone>> {
                     .and_then(|_| std::fs::rename(&tmp, path))
                     .inspect(|()| out.restored += 1)
             }
-            Op::Move { from, to } => {
-                super::rename::relocate(to, from).inspect(|()| out.moves.push((to.clone(), from.clone())))
-            }
+            Op::Move { from, to } => super::rename::relocate(to, from)
+                .inspect(|()| out.moves.push((to.clone(), from.clone()))),
         };
         if let Err(e) = r {
             out.failed.push(e.to_string());

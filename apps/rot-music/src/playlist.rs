@@ -34,6 +34,13 @@ fn extension(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+fn playable_target(target: &str) -> bool {
+    match target.split_once("://") {
+        Some((scheme, _)) => matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https"),
+        None => true,
+    }
+}
+
 fn resolve(base: &Path, target: &str) -> String {
     if target.contains("://") || target.starts_with('/') {
         target.to_owned()
@@ -43,15 +50,19 @@ fn resolve(base: &Path, target: &str) -> String {
 }
 
 pub fn read(path: &Path) -> Result<Vec<ListEntry>, PlaylistError> {
-    let text =
-        fsutil::read_capped(path, PLAYLIST_CAP).map_err(|e| PlaylistError::Io(format!("{e:#}")))?;
+    let bytes = fsutil::read_bytes_capped(path, PLAYLIST_CAP)
+        .map_err(|e| PlaylistError::Io(e.to_string()))?;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.into_bytes().iter().map(|b| char::from(*b)).collect());
     let base = path.parent().unwrap_or(Path::new("/"));
-    match extension(path).as_str() {
-        "m3u" | "m3u8" => Ok(parse_m3u(&text, base)),
-        "pls" => Ok(parse_pls(&text, base)),
-        "cue" => Ok(parse_cue(&text, base)),
-        other => Err(PlaylistError::Unsupported(other.to_owned())),
-    }
+    let mut entries = match extension(path).as_str() {
+        "m3u" | "m3u8" => parse_m3u(&text, base),
+        "pls" => parse_pls(&text, base),
+        "cue" => parse_cue(&text, base),
+        other => return Err(PlaylistError::Unsupported(other.to_owned())),
+    };
+    entries.retain(|e| playable_target(&e.target));
+    Ok(entries)
 }
 
 pub fn parse_m3u(text: &str, base: &Path) -> Vec<ListEntry> {

@@ -456,7 +456,6 @@ impl Music {
         if spawned.is_err() {
             self.problem(ui, "Cannot start the list job.");
         }
-        let _ = ui;
     }
 
     pub(super) fn on_computed(&mut self, ui: &mut Ui, c: Computed) {

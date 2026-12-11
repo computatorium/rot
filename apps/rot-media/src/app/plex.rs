@@ -366,7 +366,9 @@ impl Media {
         let account = Secret::new(account.expose().to_owned());
         let cancel = self.plex.cancel.clone();
         if w.spawn_job("plex-servers", move || {
-            Servers(discovery::servers(&client, &account, false, &cancel).map_err(|e| e.to_string()))
+            Servers(
+                discovery::servers(&client, &account, false, &cancel).map_err(|e| e.to_string()),
+            )
         })
         .is_err()
         {
@@ -455,7 +457,7 @@ impl Media {
         let Some(w) = self.waker.clone() else { return };
         let quality = VIDEO_QUALITIES.get(self.plex.quality).copied();
         let sid = self.plex.session_id.clone();
-        let (Some(quality), true) = (quality, true) else {
+        let Some(quality) = quality else {
             return;
         };
         let spawned = w.spawn_job("plex-play", move || {

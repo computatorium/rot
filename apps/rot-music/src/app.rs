@@ -154,7 +154,11 @@ pub enum Pending {
     ExportM3u,
     ExportCsv,
     ExportJson,
-    TagPlan { ids: Vec<u32>, corpus: usize, changes: Vec<(Field, String)> },
+    TagPlan {
+        ids: Vec<u32>,
+        corpus: usize,
+        changes: Vec<(Field, String)>,
+    },
     EditTags {
         ids: Vec<u32>,
         corpus: usize,
@@ -214,6 +218,7 @@ pub struct Music {
     pub scanning: bool,
     pub rescan_due: bool,
     pub quality_index: usize,
+    pub cover_px: u32,
     pub tags_dialogs: Vec<(rot_ui::DialogId, Pending)>,
 }
 
@@ -511,6 +516,7 @@ impl Music {
             scanning: false,
             rescan_due: false,
             quality_index,
+            cover_px: rot_base::px(m.icon_xl2, 1.0) as u32,
             tags_dialogs: Vec::new(),
             cfg,
         };
