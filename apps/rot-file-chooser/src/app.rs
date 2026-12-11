@@ -8,7 +8,7 @@ use rot_ui::{
 };
 
 use crate::Config;
-use crate::portal::{self, Answer, Ask, Kind, Options, PortalFilter};
+use crate::portal::{self, Answer, Ask, Kind, Options, Outcome, PortalFilter};
 
 const PROGRAM: &str = "rot-file-chooser";
 const GLOB: u32 = 0;
@@ -24,7 +24,7 @@ struct Pending {
     handle: String,
     filters: Vec<PortalFilter>,
     choices: Vec<String>,
-    reply: async_channel::Sender<Option<Answer>>,
+    reply: async_channel::Sender<Outcome>,
 }
 
 pub struct Chooser {
@@ -116,15 +116,12 @@ fn dialog(ask: &mut Ask, show_hidden: bool) -> (FileDialog, Vec<PortalFilter>, V
     (d.current_filter(at).show_hidden(show_hidden), list, ids)
 }
 
-fn answer(p: &Pending, r: &DialogResult) -> Option<Answer> {
-    if !r.is(FILE_OK) {
-        return None;
-    }
+fn answer(p: &Pending, r: &DialogResult) -> Outcome {
     let paths = r.paths();
-    if paths.is_empty() {
-        return None;
+    if !r.is(FILE_OK) || paths.is_empty() {
+        return Outcome::Cancelled;
     }
-    Some(Answer {
+    Outcome::Chosen(Answer {
         paths,
         filter: r.index(FILTER_KEY).and_then(|i| p.filters.get(i).cloned()),
         choices: p
@@ -161,7 +158,7 @@ impl Chooser {
             }),
             Err(e) => {
                 eprintln!("{PROGRAM}: cannot show the dialog: {e:#}");
-                let _ = ask.reply.try_send(None);
+                let _ = ask.reply.try_send(Outcome::Failed);
             }
         }
     }
@@ -172,7 +169,7 @@ impl Chooser {
         };
         let p = self.pending.swap_remove(i);
         host.close(p.surface);
-        let _ = p.reply.try_send(None);
+        let _ = p.reply.try_send(Outcome::Cancelled);
     }
 }
 

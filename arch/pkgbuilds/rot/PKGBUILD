@@ -219,7 +219,7 @@ package_rot-lock() {
 
 package_rot-file-chooser() {
   pkgdesc='Rot file chooser: xdg-desktop-portal FileChooser backend showing the Rot file dialog'
-  depends=(gcc-libs glibc fontconfig wayland libxkbcommon rot-data inter-font dbus lcms2 libheif xdg-desktop-portal shared-mime-info)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font dbus liblcms2.so libheif.so xdg-desktop-portal shared-mime-info)
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-file-chooser FileChooser
   install -Dm644 apps/rot-file-chooser/data/rot.portal -t "$pkgdir/usr/share/xdg-desktop-portal/portals"

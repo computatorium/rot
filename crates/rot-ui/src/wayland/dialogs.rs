@@ -30,6 +30,15 @@ pub(super) struct DialogInfo {
     pub(super) imported: Option<ZxdgImportedV2>,
 }
 
+const MAX_HANDLE: usize = 255;
+
+pub fn foreign_handle(handle: &str) -> Option<&str> {
+    let ok = !handle.is_empty()
+        && handle.len() <= MAX_HANDLE
+        && handle.bytes().all(|b| b.is_ascii_graphic());
+    ok.then_some(handle)
+}
+
 enum Owner {
     Window(Option<XdgToplevel>),
     Foreign(Option<String>),
@@ -112,6 +121,12 @@ impl State {
     ) -> anyhow::Result<WinId> {
         if self.xdg.is_none() {
             anyhow::bail!("dialogs need xdg_wm_base, which the compositor does not offer");
+        }
+        if parent
+            .as_deref()
+            .is_some_and(|h| foreign_handle(h).is_none())
+        {
+            anyhow::bail!("the parent window handle is not a valid xdg-foreign handle");
         }
         let qh = self.qh.clone();
         let id = self.alloc_id();

@@ -76,6 +76,7 @@ mod video;
 mod win;
 
 pub use app::{App, Host, MultiApp, Wire};
+pub use dialogs::foreign_handle;
 pub use lock::{KeyboardState, LockEvent};
 pub use spec::{Anchor, Extent, KeyboardMode, LayerSpec, SurfaceKind, WindowSize, WindowSpec};
 

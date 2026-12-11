@@ -42,13 +42,19 @@ pub struct Options {
     pub files: Vec<PathBuf>,
 }
 
+pub enum Outcome {
+    Chosen(Answer),
+    Cancelled,
+    Failed,
+}
+
 pub struct Ask {
     pub handle: String,
     pub kind: Kind,
     pub parent: Option<String>,
     pub title: String,
     pub options: Options,
-    pub reply: async_channel::Sender<Option<Answer>>,
+    pub reply: async_channel::Sender<Outcome>,
 }
 
 pub struct Answer {
@@ -77,7 +83,11 @@ fn parse(mut o: HashMap<String, OwnedValue>) -> Options {
         filters: take(&mut o, "filters").unwrap_or_default(),
         current_filter: take(&mut o, "current_filter"),
         choices: take(&mut o, "choices").unwrap_or_default(),
-        current_name: take(&mut o, "current_name"),
+        current_name: take::<String>(&mut o, "current_name").and_then(|n| {
+            std::path::Path::new(&n)
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+        }),
         current_folder: take::<Vec<u8>>(&mut o, "current_folder").and_then(bytes_path),
         current_file: take::<Vec<u8>>(&mut o, "current_file").and_then(bytes_path),
         files: take::<Vec<Vec<u8>>>(&mut o, "files")
@@ -105,7 +115,7 @@ fn unmnemonic(label: &str) -> String {
 fn parent_handle(parent_window: &str) -> Option<String> {
     parent_window
         .strip_prefix("wayland:")
-        .filter(|h| !h.is_empty())
+        .and_then(rot_ui::foreign_handle)
         .map(str::to_string)
 }
 
@@ -123,6 +133,11 @@ fn results(kind: Kind, a: Answer) -> Results {
         && let Some(v) = owned(Value::from(a.choices))
     {
         out.insert("choices".into(), v);
+    }
+    if kind == Kind::Open
+        && let Some(v) = owned(Value::from(true))
+    {
+        out.insert("writable".into(), v);
     }
     if kind != Kind::SaveFiles
         && let Some(f) = a.filter
@@ -176,9 +191,9 @@ impl Chooser {
         };
         let out = if self.tx.send(Msg::Ask(Box::new(ask))) {
             match answer.recv().await {
-                Ok(Some(a)) => (SUCCESS, results(kind, a)),
-                Ok(None) => (CANCELLED, Results::new()),
-                Err(_) => (ENDED, Results::new()),
+                Ok(Outcome::Chosen(a)) => (SUCCESS, results(kind, a)),
+                Ok(Outcome::Cancelled) => (CANCELLED, Results::new()),
+                Ok(Outcome::Failed) | Err(_) => (ENDED, Results::new()),
             }
         } else {
             (ENDED, Results::new())
