@@ -480,6 +480,10 @@ fn fdo(state: &mut State, root: &Root, call: Fdo) -> Reply {
             Ok(id) => Reply::Created(id),
             Err(e) => fdo_failed(&e),
         },
+        Fdo::AppKey(app_id) => match s.fdo_app_key(root, &app_id, at) {
+            Ok(p) => Reply::Secret(p),
+            Err(e) => fdo_failed(&e),
+        },
         Fdo::SetSecret(id, payload) => done(s.fdo_set_secret(root, id, payload, at)),
         Fdo::SetLabel(id, label) => done(s.fdo_set_label(root, id, label, at)),
         Fdo::SetAttributes(id, attributes) => done(s.fdo_set_attributes(root, id, attributes, at)),
@@ -492,6 +496,7 @@ fn fdo(state: &mut State, root: &Root, call: Fdo) -> Reply {
         Fdo::RenameCollection(id, label) => done(s.fdo_set_collection_label(root, id, &label, at)),
     };
     if mutates
+        && s.dirty()
         && !matches!(reply, Reply::Failed(_) | Reply::Missing(_))
         && let Err(e) = s.save()
     {

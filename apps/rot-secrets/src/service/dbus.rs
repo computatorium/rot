@@ -38,6 +38,12 @@ const MAX_OBJECTS: usize = 4096;
 const SEARCH_WAIT: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(250);
 const ASK_AGAIN: Duration = Duration::from_secs(60);
+const PORTAL: &str = "/org/freedesktop/portal/desktop";
+const PORTAL_FRONTEND: &str = "org.freedesktop.portal.Desktop";
+const MAX_APP_ID: usize = 255;
+const PORTAL_DONE: u32 = 0;
+const PORTAL_CANCELLED: u32 = 1;
+const PORTAL_FAILED: u32 = 2;
 
 #[derive(Debug, zbus::DBusError)]
 #[zbus(prefix = "org.freedesktop.Secret.Error")]
@@ -283,6 +289,71 @@ impl Shared {
             async_io::Timer::after(POLL).await;
         }
         self.state().open
+    }
+}
+
+struct PortalIface {
+    shared: Arc<Shared>,
+}
+
+impl PortalIface {
+    async fn from_frontend(conn: &Connection, hdr: &Header<'_>) -> bool {
+        let Ok(bus) = zbus::fdo::DBusProxy::new(conn).await else {
+            return false;
+        };
+        let Ok(name) = zbus::names::BusName::try_from(PORTAL_FRONTEND) else {
+            return false;
+        };
+        let Ok(owner) = bus.get_name_owner(name).await else {
+            return false;
+        };
+        hdr.sender().is_some_and(|s| s.as_str() == owner.as_str())
+    }
+
+    async fn app_key(&self, conn: &Connection, app_id: &str) -> Option<Zeroizing<Vec<u8>>> {
+        let reply = self.shared.call(Fdo::AppKey(app_id.to_string())).await;
+        refresh(conn, &self.shared).await;
+        match reply {
+            Ok(Reply::Secret(p)) => Some(p.value),
+            _ => None,
+        }
+    }
+}
+
+#[interface(name = "org.freedesktop.impl.portal.Secret")]
+impl PortalIface {
+    #[zbus(property, name = "version")]
+    fn version(&self) -> u32 {
+        1
+    }
+
+    async fn retrieve_secret(
+        &self,
+        _handle: OwnedObjectPath,
+        app_id: &str,
+        fd: zbus::zvariant::OwnedFd,
+        _options: HashMap<String, OwnedValue>,
+        #[zbus(header)] hdr: Header<'_>,
+        #[zbus(connection)] conn: &Connection,
+    ) -> (u32, HashMap<String, OwnedValue>) {
+        let done = |code| (code, HashMap::new());
+        if app_id.is_empty() || app_id.len() > MAX_APP_ID || !Self::from_frontend(conn, &hdr).await {
+            return done(PORTAL_FAILED);
+        }
+        if !self.shared.state().open {
+            self.shared.ask_unlock();
+            if !self.shared.wait_open(SEARCH_WAIT).await {
+                return done(PORTAL_CANCELLED);
+            }
+        }
+        let Some(key) = self.app_key(conn, app_id).await else {
+            return done(PORTAL_FAILED);
+        };
+        let mut out = std::fs::File::from(std::os::fd::OwnedFd::from(fd));
+        match std::io::Write::write_all(&mut out, &key) {
+            Ok(()) => done(PORTAL_DONE),
+            Err(_) => done(PORTAL_FAILED),
+        }
     }
 }
 
@@ -1166,6 +1237,14 @@ async fn serve(
             b.serve_at(
                 SERVICE,
                 ServiceIface {
+                    shared: shared.clone(),
+                },
+            )
+        })
+        .and_then(|b| {
+            b.serve_at(
+                PORTAL,
+                PortalIface {
                     shared: shared.clone(),
                 },
             )

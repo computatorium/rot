@@ -435,6 +435,7 @@ package_rot-secrets() {
   install -d "$pkgdir/usr/lib/systemd/user/rot-session.target.wants"
   ln -s ../rot-secrets.service "$pkgdir/usr/lib/systemd/user/rot-session.target.wants/rot-secrets.service"
   install -Dm644 apps/rot-secrets/data/org.rot.Secrets.service -t "$pkgdir/usr/share/dbus-1/services"
+  install -Dm644 apps/rot-secrets/data/rot-secrets.portal -t "$pkgdir/usr/share/xdg-desktop-portal/portals"
   install -Dm644 apps/rot-secrets/data/50-rot-secrets-ssh-agent.conf -t "$pkgdir/usr/lib/environment.d"
   install -Dm755 target/release/rot-secrets-browser -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-secrets/data/org.rot.secrets.firefox.json "$pkgdir/usr/lib/mozilla/native-messaging-hosts/org.rot.secrets.json"

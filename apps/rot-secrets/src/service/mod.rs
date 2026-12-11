@@ -70,6 +70,7 @@ impl Hub {
 pub enum Fdo {
     Snapshot,
     Secret(Uuid),
+    AppKey(String),
     CreateItem {
         collection: Option<Uuid>,
         item: NewItem,

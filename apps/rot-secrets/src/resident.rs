@@ -335,9 +335,7 @@ impl MultiApp for Resident {
         if let Err(e) = serve_control(waker.clone()) {
             eprintln!("rot-secrets: {e}");
         }
-        if let Some(events) = self.events.take()
-            && self.config.service.enabled
-        {
+        if let Some(events) = self.events.take() {
             service::dbus::start(
                 worker.clone(),
                 waker.clone(),

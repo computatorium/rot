@@ -16,6 +16,9 @@ pub const CONTENT_TYPE: &str = "FDO_SECRETS_CONTENT_TYPE";
 pub const TEXT: &str = "text/plain";
 pub const DEFAULT_FOLDER: &str = "Keyring";
 const UNNAMED: &str = "Login";
+const APP_KEY_SCHEMA: &str = "org.freedesktop.impl.portal.Secret";
+const APP_KEY_BYTES: usize = 64;
+const APP_KEY_TYPE: &str = "application/octet-stream";
 pub const MAX_ATTRIBUTES: usize = 64;
 pub const MAX_TEXT_BYTES: usize = 4096;
 
@@ -269,6 +272,42 @@ impl Session {
         Ok(Payload {
             value,
             content_type,
+        })
+    }
+
+    pub fn fdo_app_key(&mut self, root: &Root, app_id: &str, at: i64) -> Result<Payload> {
+        check_text(app_id, "application id")?;
+        let attributes: BTreeMap<String, String> = [
+            ("app_id".to_string(), app_id.to_string()),
+            ("xdg:schema".to_string(), APP_KEY_SCHEMA.to_string()),
+        ]
+        .into();
+        let known = paths::find_group(&self.database().root, root.parts()).and_then(|top| {
+            top.entries
+                .iter()
+                .find(|e| attributes_of(e) == attributes)
+                .map(|e| e.uuid)
+        });
+        if let Some(id) = known {
+            return self.fdo_secret(root, id);
+        }
+        let mut value = Zeroizing::new(vec![0u8; APP_KEY_BYTES]);
+        getrandom::fill(value.as_mut_slice())
+            .map_err(|e| VaultError::Invalid(format!("no randomness for the key: {e}")))?;
+        let payload = Payload {
+            value: value.clone(),
+            content_type: APP_KEY_TYPE.to_string(),
+        };
+        let item = NewItem {
+            label: format!("Application key for {app_id}"),
+            attributes,
+            payload,
+            replace: false,
+        };
+        self.fdo_create_item(root, None, item, at)?;
+        Ok(Payload {
+            value,
+            content_type: APP_KEY_TYPE.to_string(),
         })
     }
 

@@ -145,7 +145,6 @@ pub struct Config {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Service {
-    pub enabled: bool,
     pub folder: String,
     pub unlock_on_search: bool,
 }
