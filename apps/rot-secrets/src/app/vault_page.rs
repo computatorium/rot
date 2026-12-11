@@ -531,7 +531,7 @@ impl Secrets {
                 match note {
                     Some(Note { text, urgent: true }) => self.problem(ui, text),
                     Some(Note { text, .. }) => self.say(ui, text),
-                    None => self.status_clear(ui),
+                    None => self.clear_status(ui),
                 }
                 self.editor_saved(ui);
                 self.health_refresh(ui);
@@ -549,11 +549,11 @@ impl Secrets {
             }
             Msg::GeneratorHistory(items) => self.generator_with_history(ui, items),
             Msg::KeyVerified => {
-                self.status_clear(ui);
+                self.clear_status(ui);
                 self.change_key_verified(ui);
             }
             Msg::KeyRejected(text) => {
-                self.status_clear(ui);
+                self.clear_status(ui);
                 self.change_key_rejected(ui, &text);
             }
             Msg::Ssh(view) => self.keys_vault_loaded(ui, *view),
@@ -584,7 +584,7 @@ impl Secrets {
                 self.health_finished(ui);
                 self.editor_failed(ui);
                 if text.is_empty() {
-                    self.status_clear(ui);
+                    self.clear_status(ui);
                 } else {
                     self.problem(ui, text);
                 }

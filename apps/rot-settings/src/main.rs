@@ -17,8 +17,8 @@ mod schemas;
 mod sys;
 
 use anyhow::Result;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
 Usage: rot-settings [PAGE] [--preferences [KEY]]
@@ -78,7 +78,7 @@ fn run(page: Option<String>, preferences: Option<Option<String>>) -> Result<()> 
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Settings", "org.rot.Settings", 960, 640),
+            WindowSpec::sized(ui, "Settings", "org.rot.Settings", WindowSize::Standard),
             app::Settings::build(ui, loaded, component, env, host, page, preferences),
         )
     })?;

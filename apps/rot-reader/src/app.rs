@@ -1638,7 +1638,7 @@ impl Reader {
                 match &link {
                     Some(t) => self.say(ui, target_text(t)),
                     None => {
-                        ui.update(self.status, |s| s.clear_message());
+                        self.clear_status(ui);
                     }
                 }
                 self.last_link = link;

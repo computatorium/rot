@@ -554,7 +554,7 @@ impl ColorApp {
                 self.say(ui, format!("Picked {}", c.hex()));
             }
             Ok(None) => {
-                ui.update(self.status, |s| s.clear_message());
+                self.clear_status(ui);
             }
             Err(e) => self.problem(ui, e),
         }

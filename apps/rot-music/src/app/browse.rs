@@ -563,7 +563,7 @@ impl Music {
             Ok(q) => {
                 self.browse.query = q;
                 self.browse.text = text;
-                ui.update(self.ids.status, |s| s.clear_message());
+                self.clear_status(ui);
                 self.refresh_view(ui);
             }
             Err(e) => self.problem(ui, format!("Query: {e}")),

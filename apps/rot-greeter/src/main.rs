@@ -4,7 +4,7 @@ mod greetd;
 mod state;
 
 use anyhow::Result;
-use rot_ui::{WindowSpec, standard};
+use rot_ui::{WindowSize, WindowSpec, standard};
 use serde::Deserialize;
 
 const SCHEMA: &str = include_str!("../data/greeter.schema.toml");
@@ -79,7 +79,7 @@ fn run(session: Option<String>) -> Result<()> {
     rot_ui::check_display()?;
     rot_ui::run(read, move |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Login", "org.rot.Greeter", 800, 600),
+            WindowSpec::sized(ui, "Login", "org.rot.Greeter", WindowSize::Compact),
             app::Greeter::build(ui, loaded, component, session),
         )
     })?;

@@ -1326,7 +1326,7 @@ impl Explorer {
         self.cur.restore_keys.clear();
         self.cur.restore_scroll = 0.0;
         if !self.foreign {
-            ui.update(self.status, |s| s.clear_message());
+            self.clear_status(ui);
             ui.update(self.search, |s| s.set_value(""));
         }
         self.cur.rows.borrow_mut().set_filter("");
@@ -3686,7 +3686,7 @@ impl App for Explorer {
             Event::DialogClosed(id, r) => self.dialog_closed(ui, id, r),
             Event::RowActivated(w, key) if self.is_view(w) => self.activated(ui, key),
             Event::RowSelected(w, _) if self.is_view(w) => {
-                ui.update(self.status, |s| s.clear_message());
+                self.clear_status(ui);
                 self.update_status(ui);
                 self.sync_open_with(ui);
             }

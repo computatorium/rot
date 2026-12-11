@@ -321,10 +321,6 @@ impl Secrets {
         s
     }
 
-    pub(crate) fn status_clear(&mut self, ui: &mut Ui) {
-        ui.update(self.status, |s| s.clear_message());
-    }
-
     fn bind_keys(&mut self, ui: &mut Ui) {
         let mut problems = self.component.unhandled::<Command>();
         problems.extend(self.component.bind(ui, &self.config.keys));

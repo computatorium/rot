@@ -342,7 +342,7 @@ impl Calculator {
                 self.say(ui, b);
             }
             _ => {
-                ui.update(self.status, |s| s.clear_message());
+                self.clear_status(ui);
             }
         }
     }

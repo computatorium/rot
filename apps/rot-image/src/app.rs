@@ -816,7 +816,7 @@ impl Viewer {
         let keep = self.cfg.image.keep_zoom;
         let fit = self.cfg.fit();
         ui.set_hidden(self.notice, true);
-        ui.update(self.status, |s| s.clear_message());
+        self.clear_status(ui);
         ui.update(self.view, |v| {
             let a = if keep { false } else { v.set_fit(fit) };
             let b = v.set_image(Some(first));

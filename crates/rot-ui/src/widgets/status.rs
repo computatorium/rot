@@ -373,6 +373,10 @@ pub trait StatusReport {
             s.set_message_for(text, Tone::Urgent, PROBLEM_LIFETIME)
         });
     }
+
+    fn clear_status(&self, ui: &mut Ui) {
+        ui.update(self.status_bar(), StatusBar::clear_message);
+    }
 }
 
 fn one_line(text: &str) -> String {

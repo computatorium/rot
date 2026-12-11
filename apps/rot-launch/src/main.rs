@@ -562,8 +562,14 @@ fn run(args: Args) -> Result<i32> {
     if let Some(focus) = args.preferences.clone() {
         rot_ui::check_display()?;
         rot_ui::run(read, |ui, _, component| {
+            let m = ui.theme().metrics;
             (
-                WindowSpec::toplevel("Launcher preferences", "org.rot.Launch", 520, 420),
+                WindowSpec::toplevel(
+                    "Launcher preferences",
+                    "org.rot.Launch",
+                    m.dialog_normal as u32,
+                    m.dialog_narrow as u32,
+                ),
                 PrefsHost::build(ui, component, focus),
             )
         })?;
