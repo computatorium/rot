@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::Stdio;
 
@@ -23,6 +24,7 @@ use smithay::wayland::xwayland_shell::{XWaylandShellHandler, XWaylandShellState}
 use smithay::xwayland::xwm::{Reorder, ResizeEdge, WmWindowProperty, WmWindowType, XwmId};
 use smithay::xwayland::{X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler};
 use tracing::{error, info, warn};
+use x11rb::rust_connection::{DefaultStream, RustConnection};
 
 use crate::config::XFollow;
 use crate::focus::KbTarget;
@@ -164,25 +166,37 @@ pub fn start(rot: &mut Rot) {
         Ok(s) => {
             info!(
                 display = s.display,
-                "X11 display bound; XWayland starts now and DISPLAY is exported once Xft.dpi is set"
+                "X11 display bound; XWayland starts with the first X11 client"
             );
             rot.c.x_display = Some(s.display);
             rot.c.xsockets = Some(s);
             ready_channel(rot);
-            rot.c.handle.insert_idle(spawn);
-            return;
+            rot.update_child_env();
+            listen_for_clients(rot);
         }
         Err(e) => warn!(error = %e, "no X11 display; X11 programs will not run"),
     }
     rot.xwayland_settled();
 }
 
-fn publish_display(rot: &mut Rot) {
-    if !rot.c.x_published {
-        rot.c.x_published = true;
-        rot.update_child_env();
-    }
-    rot.xwayland_settled();
+pub struct Initialized {
+    init: RustConnection,
+    wm: UnixStream,
+}
+
+fn init_socket(display: u32) -> std::io::Result<(OwnedFd, UnixStream)> {
+    use smithay::reexports::rustix::net::{
+        AddressFamily, SocketAddrUnix, SocketFlags, SocketType, bind, connect, listen, socket_with,
+    };
+    let name = format!("rot-wm-xinit-{}-{display}", std::process::id());
+    let addr = SocketAddrUnix::new_abstract_name(name.as_bytes())?;
+    let stream = || socket_with(AddressFamily::UNIX, SocketType::STREAM, SocketFlags::CLOEXEC, None);
+    let listener = stream()?;
+    bind(&listener, &addr)?;
+    listen(&listener, 1)?;
+    let client = stream()?;
+    connect(&client, &addr)?;
+    Ok((listener, UnixStream::from(client)))
 }
 
 fn listen_for_clients(rot: &mut Rot) {
@@ -239,11 +253,25 @@ fn spawn(rot: &mut Rot) {
             }
         }
     }
-    let mut args = Vec::with_capacity(2 * inherit.len());
+    let mut args = Vec::with_capacity(2 * inherit.len() + 2);
     for d in &inherit {
         args.push("-listenfd".to_string());
         args.push(d.as_raw_fd().to_string());
     }
+    let mut init = match init_socket(s.display)
+        .and_then(|(l, c)| Ok((smithay::reexports::rustix::io::dup(&l)?, c)))
+    {
+        Ok((listener, client)) => {
+            args.push("-initfd".to_string());
+            args.push(listener.as_raw_fd().to_string());
+            inherit.push(listener);
+            Some(client)
+        }
+        Err(e) => {
+            warn!(error = %e, "X11 init socket; X11 clients may start before Xft.dpi is set");
+            None
+        }
+    };
     let cursor = &rot.c.config.raw.input.cursor;
     let env = [
         ("XCURSOR_THEME", cursor.theme.clone()),
@@ -280,20 +308,18 @@ fn spawn(rot: &mut Rot) {
                 display_number: _,
             } => {
                 rot.c.x_client = Some(client.clone());
-                apply_scale(rot);
-                let scale = rot.c.x_scale;
-                let dh = rot.c.dh.clone();
-                match X11Wm::start_wm(rot.c.handle.clone(), &dh, x11_socket, client.clone()) {
-                    Ok(mut wm) => {
-                        if let Some((px, size, hot)) = rot.c.cursors.default_image()
-                            && let Err(e) = wm.set_cursor(&px, size.into(), hot.into())
-                        {
-                            warn!(error = %e, "XWayland root cursor");
-                        }
-                        rot.c.xwm = Some(wm);
-                        info!(display = ?rot.c.x_display, scale, "XWayland ready");
+                let scale = rescale(rot);
+                let cursor = rot.c.config.raw.input.cursor.size;
+                match (init.take(), rot.c.x_ready.clone()) {
+                    (Some(stream), Some(done)) => {
+                        publish_resources(Via::Init(stream, x11_socket, done), scale, cursor);
                     }
-                    Err(e) => error!(error = %e, "attaching the X11 window manager failed"),
+                    _ => {
+                        if let Some(d) = rot.c.x_display {
+                            publish_resources(Via::Display(d), scale, cursor);
+                        }
+                        start_wm(rot, x11_socket);
+                    }
                 }
             }
             XWaylandEvent::Error => {
@@ -316,6 +342,25 @@ fn spawn(rot: &mut Rot) {
     }
 }
 
+fn start_wm(rot: &mut Rot, socket: UnixStream) {
+    let Some(client) = rot.c.x_client.clone() else {
+        return;
+    };
+    let dh = rot.c.dh.clone();
+    match X11Wm::start_wm(rot.c.handle.clone(), &dh, socket, client) {
+        Ok(mut wm) => {
+            if let Some((px, size, hot)) = rot.c.cursors.default_image()
+                && let Err(e) = wm.set_cursor(&px, size.into(), hot.into())
+            {
+                warn!(error = %e, "XWayland root cursor");
+            }
+            rot.c.xwm = Some(wm);
+            info!(display = ?rot.c.x_display, scale = rot.c.x_scale, "XWayland ready");
+        }
+        Err(e) => error!(error = %e, "attaching the X11 window manager failed"),
+    }
+}
+
 fn forget_server(rot: &mut Rot) {
     if let Some(t) = rot.c.x_source.take() {
         rot.c.handle.remove(t);
@@ -329,7 +374,6 @@ fn start_failed(rot: &mut Rot) {
             "XWayland failed to start {MAX_FAILED_STARTS} times; X11 clients are refused until reload"
         );
     }
-    publish_display(rot);
     listen_for_clients(rot);
 }
 
@@ -360,10 +404,11 @@ fn ready_channel(rot: &mut Rot) {
     if rot.c.x_ready.is_some() {
         return;
     }
-    let (tx, rx) = channel::<()>();
+    let (tx, rx) = channel::<Initialized>();
     let res = rot.c.handle.insert_source(rx, |e, _, rot| {
-        if let Event::Msg(()) = e {
-            publish_display(rot);
+        if let Event::Msg(done) = e {
+            rot.c.x_init = Some(done.init);
+            start_wm(rot, done.wm);
         }
     });
     match res {
@@ -433,39 +478,68 @@ pub fn scale_changed(rot: &mut Rot) {
 
 fn apply_scale(rot: &mut Rot) {
     let scale = effective_scale(&rot.c);
-    let Some(client) = rot.c.x_client.clone() else {
-        return;
-    };
-    if rot.c.x_scale == scale || rot.c.x_scale > 0.0 && x_clients_open(&rot.c) {
+    if rot.c.x_client.is_none()
+        || rot.c.x_scale == scale
+        || rot.c.x_scale > 0.0 && x_clients_open(&rot.c)
+    {
         return;
     }
-    rot.c.x_scale = scale;
-    rot.client_compositor_state(&client).set_client_scale(scale);
-    rot.c.x11_conf.clear();
+    let scale = rescale(rot);
     if let Some(d) = rot.c.x_display {
-        let done = rot.c.x_ready.clone();
-        publish_resources(d, scale, rot.c.config.raw.input.cursor.size, done);
+        publish_resources(Via::Display(d), scale, rot.c.config.raw.input.cursor.size);
     }
+}
+
+fn rescale(rot: &mut Rot) -> f64 {
+    let scale = effective_scale(&rot.c);
+    rot.c.x_scale = scale;
+    if let Some(client) = rot.c.x_client.clone() {
+        rot.client_compositor_state(&client).set_client_scale(scale);
+    }
+    rot.c.x11_conf.clear();
     rot.apply();
+    scale
+}
+
+enum Via {
+    Display(u32),
+    Init(
+        UnixStream,
+        UnixStream,
+        smithay::reexports::calloop::channel::Sender<Initialized>,
+    ),
 }
 
 const OURS: [&str; 2] = ["Xft.dpi", "Xcursor.size"];
 
-fn publish_resources(
-    display: u32,
-    scale: f64,
-    cursor: u32,
-    done: Option<smithay::reexports::calloop::channel::Sender<()>>,
-) {
+fn publish_resources(via: Via, scale: f64, cursor: u32) {
     let ours = [rot_base::px(96.0, scale), rot_base::px(cursor, scale)];
     let spawned = std::thread::Builder::new()
         .name("rot-wm-xresources".into())
-        .spawn(move || {
-            if let Err(e) = write_resources(display, ours) {
-                warn!(error = %e, "X resources (Xft.dpi) not set");
+        .spawn(move || match via {
+            Via::Display(display) => {
+                let set = x11rb::connect(Some(&format!(":{display}")))
+                    .map_err(|e| e.to_string())
+                    .and_then(|(conn, screen)| write_resources(&conn, screen, ours));
+                if let Err(e) = set {
+                    warn!(error = %e, "X resources (Xft.dpi) not set");
+                }
             }
-            if let Some(d) = done {
-                let _ = d.send(());
+            Via::Init(stream, wm, done) => {
+                let conn = DefaultStream::from_unix_stream(stream)
+                    .map_err(|e| e.to_string())
+                    .and_then(|(s, _)| {
+                        RustConnection::connect_to_stream(s, 0).map_err(|e| e.to_string())
+                    });
+                match conn {
+                    Ok(init) => {
+                        if let Err(e) = write_resources(&init, 0, ours) {
+                            warn!(error = %e, "X resources (Xft.dpi) not set");
+                        }
+                        let _ = done.send(Initialized { init, wm });
+                    }
+                    Err(e) => warn!(error = %e, "X11 init connection; the X11 window manager does not start"),
+                }
             }
         });
     if let Err(e) = spawned {
@@ -488,12 +562,14 @@ fn merged(old: &[u8], ours: [i32; 2]) -> String {
     text
 }
 
-fn write_resources(display: u32, ours: [i32; 2]) -> Result<(), String> {
-    use x11rb::connection::Connection as _;
+fn write_resources(
+    conn: &impl x11rb::connection::Connection,
+    screen: usize,
+    ours: [i32; 2],
+) -> Result<(), String> {
     use x11rb::protocol::xproto::ConnectionExt as _;
     use x11rb::protocol::xproto::{AtomEnum, PropMode};
     use x11rb::wrapper::ConnectionExt as _;
-    let (conn, screen) = x11rb::connect(Some(&format!(":{display}"))).map_err(|e| e.to_string())?;
     let root = conn
         .setup()
         .roots
@@ -539,7 +615,6 @@ fn stop(rot: &mut Rot) {
     rot.teardown_x11();
     rot.c.xsockets = None;
     rot.c.x_display = None;
-    rot.c.x_published = false;
     rot.c.xwayland_failed = 0;
     rot.update_child_env();
     info!("X11 support stopped");
@@ -617,6 +692,7 @@ impl Rot {
         }
 
         forget_server(self);
+        self.c.x_init = None;
         self.c.x_client = None;
         self.c.x_scale = 0.0;
         self.c.xwayland_running = false;

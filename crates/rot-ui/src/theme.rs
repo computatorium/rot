@@ -140,7 +140,7 @@ impl Metrics {
                 (275.0 * u, 190.0 * u),
                 (295.0 * u, 195.0 * u),
             ],
-            note: (60.0 * u, 60.0 * u),
+            note: (f32::from(s.note()), f32::from(s.note())),
             column_w: 40.0 * u,
             column_min_w: control_h * 1.5,
             table_w: 210.0 * u,

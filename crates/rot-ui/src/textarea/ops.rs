@@ -113,6 +113,10 @@ impl TextArea {
                 if l < l0 {
                     self.cache.insert(l, line);
                 } else if l > l1 {
+                    let mut line = line;
+                    if delta != 0 {
+                        line.number = None;
+                    }
                     self.cache.insert(l.saturating_add_signed(delta), line);
                 }
             }

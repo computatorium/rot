@@ -1,7 +1,7 @@
 [Unit]
 Description=Tell you about updates, restarts, backups and disk problems
 Documentation=man:rot(1)
-After=rot-session.target
+After=graphical-session.target
 
 [Service]
 Type=oneshot

@@ -257,8 +257,8 @@ pub struct Core {
     pub xwayland_running: bool,
     pub x_client: Option<smithay::reexports::wayland_server::Client>,
     pub x_scale: f64,
-    pub x_published: bool,
-    pub x_ready: Option<smithay::reexports::calloop::channel::Sender<()>>,
+    pub x_ready: Option<smithay::reexports::calloop::channel::Sender<crate::xwayland::Initialized>>,
+    pub x_init: Option<x11rb::rust_connection::RustConnection>,
     pub xwm_retired: Vec<smithay::xwayland::X11Wm>,
 
     pub x_source: Option<smithay::reexports::calloop::RegistrationToken>,
@@ -782,7 +782,7 @@ impl Rot {
             crate::theme::Look::builtin()
         });
 
-        let mut wm = Wm::new(&config);
+        let mut wm = Wm::new(&config, look.note);
         wm.state.header_height = look.header_height;
         let cursors = Cursors::load(&config.raw.input.cursor.theme, config.raw.input.cursor.size);
         let wallpaper =
@@ -846,8 +846,8 @@ impl Rot {
                 xwayland_running: false,
                 x_client: None,
                 x_scale: 0.0,
-                x_published: false,
                 x_ready: None,
+                x_init: None,
                 xwm_retired: Vec::new(),
                 x_source: None,
                 xwayland_failed: 0,
@@ -1569,6 +1569,7 @@ impl Rot {
     }
 
     pub fn set_look(&mut self, look: crate::theme::Look) {
+        self.c.wm.set_note(look.note);
         let metrics = (look.header_height, look.title_inset);
         if metrics != (self.c.wm.state.header_height, self.c.title_inset) {
             self.c.wm.state.header_height = look.header_height;

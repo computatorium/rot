@@ -1,7 +1,7 @@
 [Unit]
 Description=Rot Calendar reminders
 PartOf=rot-session.target
-After=rot-session.target
+After=rot-session.target graphical-session.target
 StartLimitIntervalSec=60
 StartLimitBurst=5
 

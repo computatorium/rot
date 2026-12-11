@@ -6,7 +6,7 @@ use crate::widget::{
     PaintCx, Role, Widget,
 };
 
-const SIDE_ICON: &str = "sidebar";
+const SIDE_ICON: &str = "sidebar-show-symbolic;sidebar";
 
 pub(super) fn toggle_width(m: &Metrics) -> f32 {
     m.icon_sm + 2.0 * m.xs
@@ -27,9 +27,7 @@ pub(super) fn paint_toggle(cx: &mut PaintCx<'_, '_>, area: Bounds, hover: bool, 
     let x = area.x0 + (area.w() - side) / 2;
     let dest = PxRect::new(x, area.y0 + inset, x + side, area.y0 + inset + side);
     let fg = if active { look.fg } else { look.muted };
-    if let Some(img) = cx.icon(SIDE_ICON, side.max(1) as u32) {
-        cx.painter.image(&img, dest, Some(fg));
-    }
+    super::paint_icon(cx, Some(SIDE_ICON), None, m.icon_sm, dest, fg);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -321,17 +319,9 @@ impl Widget for SplitPane {
             1 => (Pane::Second, self.min.1),
             _ => return,
         };
-        if self.narrow {
-            child.width = Size::Px(0.0);
-            child.height = Size::Px(0.0);
-            child.grow = 1.0;
-            child.shrink = 1.0;
-            child.min_w = 0.0;
-            child.min_h = 0.0;
-            return;
-        }
-        let fixed = pane == self.anchor;
+        let fixed = pane == self.anchor && !self.narrow;
         let len = Size::Px(if fixed { self.position } else { 0.0 });
+        let min = if self.narrow { 0.0 } else { min };
         child.grow = if fixed { 0.0 } else { 1.0 };
         child.shrink = 1.0;
         match self.dir {

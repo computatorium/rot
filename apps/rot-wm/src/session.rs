@@ -53,7 +53,7 @@ impl Rot {
             xdg_config_dirs: own.as_deref(),
             cursor_theme: &cur.theme,
             cursor_size: cur.size,
-            x_display: self.c.x_display.filter(|_| self.c.x_published),
+            x_display: self.c.x_display,
             x_scale: self
                 .c
                 .config
@@ -401,6 +401,10 @@ impl Rot {
                     self.c.lock.is_confirmed(),
                 );
                 self.sleep_step(step);
+                if !start {
+                    crate::backend::udev::woke(self);
+                    self.activity();
+                }
             }
         }
     }

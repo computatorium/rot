@@ -138,7 +138,6 @@ impl Widget for RadioGroup {
         self.arrange(&m, look.pad_x, Some(cx.bounds.w()));
         let bs = px(m.mark, s);
         let bw = cx.line(m.border);
-        let ring = cx.focused && cx.window_focused;
         for (i, (r, l)) in self.rects.iter().zip(&self.text).enumerate() {
             let rb = r.translate(cx.bounds.x0, cx.bounds.y0);
             let rp = snap(rb, s);
@@ -154,7 +153,7 @@ impl Widget for RadioGroup {
                     .draw(cx.painter, bx, bg, None, |w, h| circle(w, h, 0.0));
             }
             let chosen = i == self.selected;
-            let edge = if ring && chosen { look.focus } else { look.fg };
+            let edge = look.fg;
             let sw = (bw as f32).max(1.0);
             self.ring.draw(cx.painter, bx, edge, Some(sw), |w, h| {
                 circle(w, h, sw / 2.0)
@@ -167,6 +166,9 @@ impl Widget for RadioGroup {
                     });
             }
             let (x, y) = text_origin(rp, bs + px(look.pad_x, s), l);
+            if chosen {
+                super::focus_label(cx, &look, rp, x, l);
+            }
             cx.painter.text(cx.text, l, x, y, look.fg);
         }
     }

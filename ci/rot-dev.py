@@ -1328,6 +1328,165 @@ def schema_files() -> list[Path]:
 def rot_cli(*args: str) -> None:
     run(["cargo", "run", "--quiet", "--locked", "-p", "rot", "--bin", "rot", "--", *args], cwd=ROOT)
 
+UnitText = dict[str, list[str]]
+
+SYSTEMD_USER_UNITS: dict[str, UnitText] = {
+    "default.target": {"Requires": ["basic.target"], "After": ["basic.target"]},
+    "basic.target": {"Wants": ["sockets.target", "timers.target", "paths.target"],
+                     "After": ["sockets.target", "timers.target", "paths.target"]},
+    "sockets.target": {},
+    "timers.target": {},
+    "paths.target": {},
+    "shutdown.target": {"DefaultDependencies": ["no"]},
+    "exit.target": {},
+    "graphical-session.target": {"Requires": ["basic.target"]},
+    "graphical-session-pre.target": {"Requires": ["basic.target"], "Before": ["graphical-session.target"]},
+    "xdg-desktop-autostart.target": {},
+    "app.slice": {},
+    "session.slice": {},
+    "background.slice": {},
+    "xdg-autostart-generated.service": {"PartOf": ["graphical-session.target"], "After": ["graphical-session.target"],
+                                        "WantedBy": ["xdg-desktop-autostart.target"]},
+}
+UNIT_SUFFIXES = (".service", ".target", ".timer", ".path", ".socket", ".slice", ".scope")
+REQUIRING = ("Wants", "Requires", "Requisite", "BindsTo")
+REFERENCING = (*REQUIRING, "PartOf", "Upholds", "Conflicts", "After", "Before", "OnFailure", "OnSuccess",
+               "Slice", "Unit", "WantedBy", "RequiredBy", "UpheldBy")
+
+def parse_unit(text: str) -> UnitText:
+    out: UnitText = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", ";", "[")) or "=" not in line:
+            continue
+        key, value = (s.strip() for s in line.split("=", 1))
+        out.setdefault(key, []).extend(value.split())
+    return out
+
+def expand_braces(word: str) -> list[str]:
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", word)
+    if m is None:
+        return [word]
+    return [x for alt in m.group(1).split(",") for x in expand_braces(word[:m.start()] + alt + word[m.end():])]
+
+def shipped_user_units(pkgbuild: str) -> tuple[dict[str, Path], list[tuple[str, str]], list[Path]]:
+    units: dict[str, Path] = {}
+    wants: list[tuple[str, str]] = []
+    dbus: list[Path] = []
+    for line in pkgbuild.splitlines():
+        words = [w for raw in line.split() for w in expand_braces(raw.strip('"'))]
+        if words[:1] == ["_session_unit"] and len(words) >= 3:
+            path = ROOT / words[2] / words[1]
+            units[words[1]] = path
+            wants.append(("rot-session.target", words[1]))
+            continue
+        if "install" not in words[:1]:
+            continue
+        files = [ROOT / w for w in words if "$" not in w and (ROOT / w).is_file()]
+        if "systemd/user" in line:
+            units.update({f.name: f for f in files if f.name.endswith(UNIT_SUFFIXES)})
+        elif "dbus-1/services" in line:
+            dbus += files
+    return units, wants, dbus
+
+def unit_graph_problems(pkgbuild: str) -> list[str]:
+    paths, static_wants, dbus = shipped_user_units(pkgbuild)
+    problems = [f"{name}: {path.relative_to(ROOT)} does not exist" for name, path in paths.items() if not path.is_file()]
+    units: dict[str, UnitText] = {n: dict(u) for n, u in SYSTEMD_USER_UNITS.items()}
+    units.update({n: parse_unit(p.read_text()) for n, p in paths.items() if p.is_file()})
+
+    def known(name: str) -> bool:
+        template = re.sub(r"@[^.]+(\.[a-z]+)$", r"@\1", name)
+        return name in units or template in units
+
+    for name, u in sorted(units.items()):
+        for key in REFERENCING:
+            problems += [f"{name}: {key}={ref} names a unit that does not exist" for ref in u.get(key, []) if not known(ref)]
+    for f in dbus:
+        for ref in parse_unit(f.read_text()).get("SystemdService", []):
+            if not known(ref):
+                problems.append(f"{f.relative_to(ROOT)}: SystemdService={ref} names a unit that does not exist")
+
+    pulls: dict[str, set[str]] = {n: set() for n in units}
+    after: dict[str, set[str]] = {n: set() for n in units}
+
+    def order(first: str, then: str) -> None:
+        if first in units and then in units:
+            after[then].add(first)
+
+    for name, u in units.items():
+        for key in REQUIRING:
+            pulls[name].update(r for r in u.get(key, []) if r in units)
+        for key in ("WantedBy", "RequiredBy"):
+            for r in u.get(key, []):
+                if r in pulls:
+                    pulls[r].add(name)
+        for r in u.get("After", []):
+            order(r, name)
+        for r in u.get("Before", []):
+            order(name, r)
+    for target, wanted in static_wants:
+        if target in pulls:
+            pulls[target].add(wanted)
+
+    def defaults(name: str) -> bool:
+        return units[name].get("DefaultDependencies", ["yes"]) != ["no"]
+
+    for name, u in units.items():
+        if not defaults(name):
+            continue
+        kind = name.rsplit(".", 1)[-1]
+        if kind == "service":
+            order("basic.target", name)
+        elif kind in ("timer", "path"):
+            order(name, f"{kind}s.target")
+            for triggered in u.get("Unit", [name.rsplit(".", 1)[0] + ".service"]):
+                order(name, triggered)
+    explicit = {n: set(a) for n, a in after.items()}
+    for name in units:
+        if not name.endswith(".target") or not defaults(name):
+            continue
+        for dep in pulls[name]:
+            if defaults(dep) and name not in explicit[dep]:
+                order(dep, name)
+
+    state: dict[str, int] = {}
+    stack: list[str] = []
+    cycles: list[str] = []
+
+    def visit(n: str) -> None:
+        state[n] = 1
+        stack.append(n)
+        for m in sorted(after[n]):
+            if state.get(m) == 1:
+                cycles.append(" -> ".join([*stack[stack.index(m):], m]))
+            elif m not in state:
+                visit(m)
+        stack.pop()
+        state[n] = 2
+
+    for n in sorted(units):
+        if n not in state:
+            visit(n)
+    problems += [f"ordering cycle (each unit starts after the next): {c}" for c in cycles]
+    return problems
+
+def unit_graph(pkgbuild: str) -> list[str]:
+    paths, _, _ = shipped_user_units(pkgbuild)
+    lines = []
+    for name, path in sorted(paths.items()):
+        u = parse_unit(path.read_text()) if path.is_file() else {}
+        deps = "; ".join(f"{k}={' '.join(u[k])}" for k in ("PartOf", "BindsTo", "Wants", "After", "Before", "WantedBy") if k in u)
+        lines.append(f"  {name}: {deps}")
+    return lines
+
+def check_unit_graph(pkgbuild: str) -> list[str]:
+    problems = unit_graph_problems(pkgbuild)
+    if not problems:
+        print("user units: no ordering cycle, every referenced unit exists")
+        print("\n".join(unit_graph(pkgbuild)))
+    return problems
+
 def cmd_check_packaging(_: argparse.Namespace) -> None:
     rot_cli("config", "check", *[arg for f in schema_files() for arg in ("--schema", str(f))])
     rot_cli("catalog", "check", str(ROOT / "arch" / "catalog.toml"))
@@ -1335,7 +1494,7 @@ def cmd_check_packaging(_: argparse.Namespace) -> None:
     catalog = tomllib.loads((ROOT / "arch" / "catalog.toml").read_text())
     ui_apps = {d.parent.name for d in (ROOT / "apps").glob("*/Cargo.toml")
                if re.search(r"^rot-ui\b", d.read_text(), re.M)}
-    problems = packaging_problems(pkgbuild, catalog, ui_apps)
+    problems = packaging_problems(pkgbuild, catalog, ui_apps) + check_unit_graph(pkgbuild)
     for p in problems:
         print(p)
     if problems:

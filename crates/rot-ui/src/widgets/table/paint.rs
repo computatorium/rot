@@ -204,7 +204,6 @@ impl<M: TableModel> Table<M> {
                             thumb.as_ref(),
                             sz,
                             area,
-                            None,
                             fg,
                         );
                         indent += sz + look.pad_x;

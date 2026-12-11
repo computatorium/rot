@@ -217,7 +217,8 @@ impl State {
         let started = rot_base::stats::snapshot();
         win.ui.take_damage().take_into(&mut win.pending);
         if win.ui.take_relaid()
-            && let (Kind::Surface(_), Surf::Window(window)) = (&win.kind, &win.surf)
+            && matches!(win.kind, Kind::Surface(_) | Kind::Dialog(_))
+            && let Some(top) = win.surf.toplevel()
         {
             let (sw, sh) = output_extent(&self.output_state, win.output.as_ref());
             let (mw, mh) = win.ui.min_content_size();
@@ -227,8 +228,8 @@ impl State {
             );
             if min != win.min {
                 win.min = min;
-                window.set_min_size(Some(min));
-                window.commit();
+                top.set_min_size(min.0 as i32, min.1 as i32);
+                wl.commit();
             }
         }
         if win.pending.is_empty() {

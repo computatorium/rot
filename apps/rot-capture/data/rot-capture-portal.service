@@ -1,7 +1,7 @@
 [Unit]
 Description=Rot screenshot portal
 PartOf=rot-session.target
-After=rot-session.target
+After=graphical-session.target
 
 [Service]
 Type=dbus

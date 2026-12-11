@@ -159,7 +159,7 @@ impl ColorField {
         named: Option<&(String, String)>,
         value: &str,
     ) -> ColorField {
-        let colour = Rgba::parse(value).unwrap_or(ui.theme().tokens.colors.accent);
+        let colour = shown_colour(ui, value);
         let button = ui.add(
             parent,
             ColorButton::new(colour).alpha(true),
@@ -189,10 +189,17 @@ impl ColorField {
             ui.update(*check, |w| w.set_value(on));
         }
         ui.set_disabled(self.button, on);
-        let palette = ui.theme().tokens.colors.accent;
-        let shown = Rgba::parse(value).unwrap_or(palette);
+        let shown = shown_colour(ui, value);
         ui.update(self.button, |w| w.set_value(shown));
     }
+}
+
+fn shown_colour(ui: &Ui, value: &str) -> Rgba {
+    let roles = &ui.theme().tokens.colors;
+    Rgba::parse(value)
+        .ok()
+        .or_else(|| roles.setting(value))
+        .unwrap_or(roles.accent)
 }
 
 pub struct TimeField {

@@ -74,6 +74,12 @@ pub struct Spacing {
     pub radius: u16,
 }
 
+impl Spacing {
+    pub fn note(&self) -> u16 {
+        60 * self.unit
+    }
+}
+
 impl Density {
     pub fn spacing(self) -> Spacing {
         let (unit, control_height) = match self {

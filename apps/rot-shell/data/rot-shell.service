@@ -2,8 +2,8 @@
 Description=Rot shell: bar, notifications and tray
 Documentation=man:rot-shell(1)
 PartOf=rot-session.target
-After=rot-session.target
-Before=xdg-desktop-autostart.target
+After=graphical-session-pre.target
+Before=graphical-session.target
 StartLimitIntervalSec=60
 StartLimitBurst=5
 

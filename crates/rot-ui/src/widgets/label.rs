@@ -1,5 +1,6 @@
 use rot_text::{Align, Elide, Paragraph, Span, TextStyle, TextSystem};
 
+use crate::geom::PxRect;
 use crate::theme::{Look, Theme, Tone};
 use crate::widget::{Access, Avail, Constraint, MeasureCx, Measured, PaintCx, Role, Widget};
 
@@ -183,9 +184,34 @@ impl Widget for Label {
             return;
         }
         let at = self.wraps_at(Some(cx.bounds.w()));
+        let max_lines = self.max_lines;
         let l = self.paragraph(cx.theme, &look).layout(cx.text, at, scale);
-        let (x, y) = super::text_origin(cx.px, 0, l);
+        let last = max_lines
+            .filter(|&n| l.lines().count() > n)
+            .and_then(|n| l.lines().nth(n.checked_sub(1)?));
+        let Some(last) = last else {
+            let (x, y) = super::text_origin(cx.px, 0, l);
+            cx.painter.text(cx.text, l, x, y, c);
+            return;
+        };
+        let (x, y) = (cx.px.x0 as f32, cx.px.y0 as f32);
+        let top = cx.px.y0 + crate::geom::px(last.y, scale);
+        let clip = cx.painter.clip();
+        cx.painter
+            .set_clip(clip.intersect(&PxRect::new(cx.px.x0, cx.px.y0, cx.px.x1, top)));
         cx.painter.text(cx.text, l, x, y, c);
+        let rest = self
+            .text
+            .get(last.range.start..)
+            .unwrap_or_default()
+            .replace('\n', " ");
+        let style = Label::style(&mut self.aligned, self.align, cx.theme, &look);
+        let tail = cx
+            .text
+            .layout_elided(&rest, style, cx.bounds.w(), scale, Elide::End);
+        cx.painter.set_clip(clip.intersect(&cx.px));
+        cx.painter.text(cx.text, &tail, x, top as f32, c);
+        cx.painter.set_clip(clip);
     }
 
     fn access(&self) -> Access {

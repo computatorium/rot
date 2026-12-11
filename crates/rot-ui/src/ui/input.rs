@@ -93,6 +93,14 @@ impl Ui {
         false
     }
 
+    fn press_default(&mut self, k: &KeyPress) -> bool {
+        let found = self
+            .focus_chain()
+            .into_iter()
+            .find(|id| self.node(*id).is_some_and(|n| n.widget.is_default()));
+        found.is_some_and(|id| self.deliver(id, &Input::Key(k.clone())))
+    }
+
     pub fn focus_next(&mut self, forward: bool) -> bool {
         self.layout();
         let chain = self.focus_chain();
@@ -520,6 +528,7 @@ impl Ui {
             Key::Escape if k.mods == crate::widget::Mods::default() => {
                 self.events.push_back(Event::Cancel)
             }
+            Key::Enter if k.mods == crate::widget::Mods::default() && self.press_default(&k) => {}
             _ => self.events.push_back(Event::Key(k)),
         }
     }

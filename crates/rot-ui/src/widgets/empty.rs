@@ -55,7 +55,7 @@ impl Empty {
             let x0 = px(area.x0 + (area.w() - size) / 2.0, s);
             let top = px(y, s);
             let dest = crate::geom::PxRect::new(x0, top, x0 + side, top + side);
-            super::paint_icon(cx, Some(name), None, size, dest, Some(look.muted), look.fg);
+            super::paint_icon(cx, Some(name), None, size, dest, look.muted);
             y += size + m.sm;
         }
         let x = px(area.x0 + (area.w() - title.width()) / 2.0, s);
