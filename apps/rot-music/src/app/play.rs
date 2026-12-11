@@ -1,3 +1,4 @@
+use rot_ui::StatusReport as _;
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::time::Duration;
@@ -239,6 +240,17 @@ impl Music {
         let ids = self.selected_ids(ui);
         let corpus = self.browse.corpus;
         self.play_ids(ui, corpus, &ids, place);
+    }
+
+    pub(super) fn play_album(&mut self, ui: &mut Ui, key: u64) {
+        let Some(ids) = usize::try_from(key).ok().and_then(|row| {
+            ui.get(self.ids.artwork)
+                .map(|g| g.model().members(row).to_vec())
+        }) else {
+            return;
+        };
+        let corpus = self.browse.corpus;
+        self.play_ids(ui, corpus, &ids, Place::Replace);
     }
 
     pub(super) fn play_from(&mut self, ui: &mut Ui, key: u64) {
@@ -506,8 +518,8 @@ impl Music {
         let session = self
             .corpora
             .get(corpus)
-            .and_then(|c| c.plex.as_ref())
-            .map(|p| p.session.clone());
+            .and_then(|c| c.source.session())
+            .cloned();
         let edge = self.cover_px * COVER_EDGE_FACTOR;
         let _ = w.spawn_job("cover", move || {
             let path = art::locate(&art, key, edge, session.as_ref());

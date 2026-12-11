@@ -76,6 +76,14 @@ label = "Facet browser"
 help = "The fields that filter the list, left to right, each narrowing the next."
 
 [[key]]
+path = "view.artwork"
+group = "view"
+type = "bool"
+default = false
+label = "Browse by artwork"
+help = "Show albums as a grid of covers instead of the track list."
+
+[[key]]
 path = "view.facets_shown"
 group = "view"
 type = "bool"
@@ -159,7 +167,7 @@ group = "playback"
 type = "string"
 default = ""
 label = "Audio device"
-help = "An mpv audio device name such as pipewire or alsa/hw:0,0. Empty uses the system default. mpv --audio-device=help lists them."
+help = "The output device by its mpv name, empty for the system default. Choose it from the list under Playback, Output device."
 applies = "restart"
 
 [[key]]
@@ -504,6 +512,13 @@ label = "Sidebar"
 menu = "View"
 
 [[command]]
+name = "toggle_artwork"
+chord = "F7"
+scope = "global"
+label = "Artwork grid"
+menu = "View"
+
+[[command]]
 name = "toggle_facets"
 chord = "F8"
 scope = "global"
@@ -516,6 +531,27 @@ chord = "Ctrl+F9"
 scope = "global"
 label = "Mini player"
 menu = "View"
+
+[[command]]
+name = "command_palette"
+chord = "Ctrl+Shift+P"
+scope = "global"
+label = "Command palette"
+menu = "View"
+
+[[command]]
+name = "jump_to"
+chord = "Ctrl+G"
+scope = "global"
+label = "Jump to artist or album"
+menu = "View"
+
+[[command]]
+name = "output_device"
+chord = ""
+scope = "global"
+label = "Output device"
+menu = "Playback"
 
 [[command]]
 name = "statistics"

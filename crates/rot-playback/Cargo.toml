@@ -14,6 +14,8 @@ async-io = "2"
 libmpv2 = "7"
 rot-desktop = { path = "../rot-desktop" }
 rot-sys.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 rot-ui = { path = "../rot-ui", default-features = false }
 zbus = { version = "5", default-features = false, features = ["async-io"] }
 

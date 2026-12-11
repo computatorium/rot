@@ -5099,6 +5099,8 @@ dependencies = [
  "rot-desktop",
  "rot-sys",
  "rot-ui",
+ "serde",
+ "serde_json",
  "zbus",
 ]
 

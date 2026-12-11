@@ -1,7 +1,9 @@
+use rot_ui::StatusReport as _;
+use rot_ui::standard::Configured as _;
 use std::sync::Arc;
 
 use rot_core::fmt::{bytes, count, duration};
-use rot_ui::{ListRow, Menu, MenuItem, SortDir, Tone, Ui};
+use rot_ui::{ListRow, Menu, MenuItem, SortDir, Ui};
 
 use super::{
     BUILTINS, Browse, Builtin, Entry, FACET_SLOTS, HIGH_RATING, Music, Page, RECENT_LIMIT, Scope,
@@ -10,6 +12,7 @@ use crate::cmd::Command;
 use crate::collect::dupes;
 use crate::field::{FIELDS, Field};
 use crate::library::{Library, TrackId};
+use crate::models::AlbumModel;
 use crate::msg::Computed;
 use crate::playlist::{self};
 use crate::query::{self, Expr};
@@ -65,16 +68,6 @@ pub fn compute(lib: &Library, ranks: &[u32], b: &Browse) -> Computed {
 }
 
 impl Music {
-    pub(super) fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.ids.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    pub(super) fn problem(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into();
-        ui.update(self.ids.status, |s| s.set_message(t, Tone::Urgent));
-    }
-
     pub(super) fn apply_chrome(&mut self, ui: &mut Ui) {
         let order: Vec<usize> = self
             .columns
@@ -126,19 +119,6 @@ impl Music {
                     .unwrap_or_default(),
             })
             .collect();
-    }
-
-    pub(super) fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = rot_ui::standard::problem_line(&self.component.bind(ui, &self.cfg.keys))
-        {
-            self.problem(ui, msg);
-        }
-    }
-
-    pub(super) fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
     }
 
     pub(super) fn reload_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
@@ -224,8 +204,9 @@ impl Music {
     pub(super) fn refresh_menus(&mut self, ui: &mut Ui) {
         let (columns, quality) = (self.columns.clone(), self.quality_index);
         let (repeat, shuffle) = (self.props.loop_playlist, self.shuffle);
-        let (facets, sidebar, mini) = (
+        let (facets, artwork, sidebar, mini) = (
             self.cfg.view.facets_shown,
+            self.cfg.view.artwork,
             self.cfg.view.sidebar_shown,
             self.mini,
         );
@@ -237,6 +218,7 @@ impl Music {
             }
             b.set_submenu("playlists", &targets);
             b.set_checked(&Command::ToggleFacets.name(), facets);
+            b.set_checked(&Command::ToggleArtwork.name(), artwork);
             b.set_checked(&Command::ToggleSidebar.name(), sidebar);
             b.set_checked(&Command::ToggleMini.name(), mini);
             b.set_submenu("quality", &crate::menus::qualities(quality));
@@ -269,14 +251,9 @@ impl Music {
         let mut entries: Vec<Entry> = Vec::new();
         let mut rows: Vec<ListRow> = Vec::new();
         for (i, c) in self.corpora.iter().enumerate() {
-            let icon = if c.plex.is_some() {
-                "network-server"
-            } else {
-                "folder-music"
-            };
             rows.push(
                 ListRow::new(c.name.clone())
-                    .icon(icon)
+                    .icon(c.source.icon())
                     .detail(c.lib.len().to_string()),
             );
             entries.push(Entry::Library(i));
@@ -335,11 +312,15 @@ impl Music {
     pub(super) fn show_page(&mut self, ui: &mut Ui, page: Page) {
         self.page = page;
         ui.set_hidden(self.ids.library_page, page != Page::Library);
+        let art = self.cfg.view.artwork;
+        ui.set_hidden(self.ids.tracks, art);
+        ui.set_hidden(self.ids.artwork, !art);
         ui.set_hidden(self.ids.queue_page, page != Page::Queue);
         ui.set_hidden(self.ids.searchbar, page != Page::Library || self.mini);
         let facets = self.cfg.view.facets_shown && page == Page::Library && !self.mini;
         ui.set_hidden(self.ids.facets_row, !facets);
         let target: rot_ui::WidgetId = match page {
+            Page::Library if self.cfg.view.artwork => self.ids.artwork.into(),
             Page::Library => self.ids.tracks.into(),
             Page::Queue => self.ids.queue.into(),
         };
@@ -458,6 +439,30 @@ impl Music {
         }
     }
 
+    pub(super) fn rebuild_artwork(&mut self, ui: &mut Ui, rows: &[u32]) {
+        let Some(c) = self.corpora.get(self.browse.corpus) else {
+            return;
+        };
+        let machine = c
+            .source
+            .session()
+            .map(|s| s.machine_id().to_owned())
+            .unwrap_or_default();
+        if let Ok(mut held) = self.art_sessions.lock() {
+            *held = self
+                .corpora
+                .iter()
+                .filter_map(|c| c.source.session().cloned())
+                .collect();
+        }
+        let source = &c.source;
+        let model = AlbumModel::build(c.lib.clone(), rows, Some(self.thumbs.clone()), |lib, id| {
+            let path = crate::art::thumb_path(&source.art(lib, id)?, &machine);
+            Some((crate::art::key(&[path.to_string_lossy().as_ref()]), path))
+        });
+        ui.update(self.ids.artwork, |g| g.update(|m| *m = model));
+    }
+
     pub(super) fn on_computed(&mut self, ui: &mut Ui, c: Computed) {
         if c.generation != self.browse.generation {
             return;
@@ -468,6 +473,9 @@ impl Music {
         let lib = corpus.lib.clone();
         let total = c.rows.len();
         let rows = c.rows;
+        if self.cfg.view.artwork {
+            self.rebuild_artwork(ui, &rows);
+        }
         ui.update(self.ids.tracks, |t| {
             t.update(|m| m.set(lib, rows));
             t.set_sort(None)

@@ -1,3 +1,5 @@
+use rot_ui::StatusReport as _;
+use rot_ui::standard::Configured as _;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -12,14 +14,15 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
-    Align, App, Column, Container, Event, Icon, Id, Image, Label, Layout, List, MenuBar, Message,
-    SearchField, Separator, Slider, Space, SplitPane, StatusBar, Table, TextRole, Toolbar, Ui,
-    Waker, WidgetId,
+    Align, App, Column, Container, Event, Icon, IconGrid, Id, Image, Label, Layout, List, MenuBar,
+    Message, SearchField, Separator, Slider, Space, SplitPane, StatusBar, Table, TextRole, Toolbar,
+    Ui, Waker, WidgetId,
 };
 
 mod browse;
 mod dialogs;
 mod events;
+mod palette;
 mod play;
 mod plex;
 
@@ -27,7 +30,7 @@ use crate::config::Config;
 use crate::field::{FIELDS, Field};
 use crate::library::Shared;
 use crate::menus;
-use crate::models::{FacetModel, QueueItem, QueueModel, TrackModel};
+use crate::models::{AlbumModel, FacetModel, QueueItem, QueueModel, TrackModel};
 use crate::playlist::Smart;
 use crate::query::Expr;
 use crate::source::{LocalSource, Source};
@@ -120,6 +123,27 @@ pub struct Corpus {
     pub plex: Option<PlexInfo>,
 }
 
+impl Corpus {
+    pub fn suggestions(&self, f: Field) -> Vec<String> {
+        let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for t in self.lib.tracks() {
+            let text = f.text(&t);
+            seen.extend(
+                text.split("; ")
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned),
+            );
+            if seen.len() >= SUGGESTION_LIMIT {
+                break;
+            }
+        }
+        seen.into_iter().collect()
+    }
+}
+
+const ARTWORK_KEPT: usize = 256;
+const SUGGESTION_LIMIT: usize = 5000;
+
 pub type FacetSlot = (Id<Label>, Id<Table<FacetModel>>, Id<Container>);
 
 pub struct Ids {
@@ -133,6 +157,7 @@ pub struct Ids {
     pub library_page: Id<Container>,
     pub queue_page: Id<Container>,
     pub tracks: Id<Table<TrackModel>>,
+    pub artwork: Id<IconGrid<AlbumModel>>,
     pub queue: Id<Table<QueueModel>>,
     pub cover: Id<Icon>,
     pub title: Id<Label>,
@@ -155,9 +180,8 @@ pub enum Pending {
     ExportCsv,
     ExportJson,
     TagPlan {
-        ids: Vec<u32>,
         corpus: usize,
-        changes: Vec<(Field, String)>,
+        plan: Vec<(u32, Vec<(Field, String)>)>,
     },
     EditTags {
         ids: Vec<u32>,
@@ -169,13 +193,10 @@ pub enum Pending {
         corpus: usize,
     },
     RenamePlan(crate::collect::rename::Plan),
-    PlexCode,
-    PlexBrowser,
-}
-
-pub struct SignIn {
-    pub pin: rot_plex::Pin,
-    pub generation: u64,
+    PlexSignIn,
+    Palette(Vec<crate::cmd::Command>),
+    Jump(Vec<String>),
+    Device(Vec<rot_playback::player::AudioDevice>),
 }
 
 pub struct Music {
@@ -201,6 +222,8 @@ pub struct Music {
     pub shuffle: bool,
     pub dragging: bool,
     pub covers: Rc<RefCell<Lru<u64, Image>>>,
+    pub thumbs: Rc<rot_ui::Thumbs>,
+    pub art_sessions: crate::art::Sessions,
     pub cover_files: HashMap<u64, std::path::PathBuf>,
     pub counted: Option<usize>,
     pub timeline_generation: u64,
@@ -211,7 +234,7 @@ pub struct Music {
     pub preferences: Option<Option<String>>,
     pub client: Option<Client>,
     pub account: Option<Secret>,
-    pub signin: Option<SignIn>,
+    pub signin: rot_plex::signin::SignIn,
     pub cancel: CancelToken,
     pub watch: Option<rot_core::watch::Guard>,
     pub mini: bool,
@@ -288,6 +311,7 @@ impl Music {
                 &columns,
                 quality_index,
                 cfg.view.facets_shown,
+                cfg.view.artwork,
                 cfg.view.sidebar_shown,
                 false,
             ),
@@ -370,6 +394,12 @@ impl Music {
             ),
             Layout::default().grow(1.0),
         );
+        let artwork = ui.add(
+            library_page,
+            IconGrid::new(AlbumModel::default()).icon_size(m.icon_xl3),
+            Layout::default().grow(1.0),
+        );
+        ui.set_hidden(artwork, true);
         let queue_page = ui.add(pages, Container::with_background(), page());
         let queue = ui.add(queue_page, queue_table(), Layout::default().grow(1.0));
         ui.add(root, Separator::horizontal(), Layout::default());
@@ -435,6 +465,7 @@ impl Music {
             library_page,
             queue_page,
             tracks,
+            artwork,
             queue,
             cover,
             title,
@@ -458,6 +489,14 @@ impl Music {
                 chosen: Default::default(),
             })
             .collect();
+        let art_sessions: crate::art::Sessions = Arc::default();
+        let thumbs = {
+            let held = art_sessions.clone();
+            let edge = rot_base::px(m.icon_xl3 * 2.0, 1.0) as u32;
+            Rc::new(rot_ui::Thumbs::bounded(ARTWORK_KEPT, move |p| {
+                crate::art::thumb(&held, edge, p)
+            }))
+        };
         let mut app = Music {
             component,
             ids,
@@ -499,6 +538,8 @@ impl Music {
             shuffle: false,
             dragging: false,
             covers: Rc::new(RefCell::new(Lru::new(COVER_CACHE_BYTES))),
+            thumbs,
+            art_sessions,
             cover_files: HashMap::new(),
             counted: None,
             timeline_generation: 0,
@@ -509,7 +550,7 @@ impl Music {
             preferences,
             client: None,
             account: None,
-            signin: None,
+            signin: rot_plex::signin::SignIn::default(),
             cancel: CancelToken::new(),
             watch: None,
             mini: false,
@@ -532,9 +573,31 @@ impl Music {
     }
 }
 
+impl rot_ui::StatusReport for Music {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.ids.status
+    }
+}
+
+impl rot_ui::standard::Configured for Music {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.ids.bar,
+            about: rot_ui::about!("Music", "multimedia-player"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        self.reload_config(ui, texts);
+    }
+}
+
 impl App for Music {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         self.waker = Some(waker.clone());
+        self.thumbs.set_waker(waker.clone());
         self.start_player(ui, &waker);
         self.start_library(ui, &waker);
         self.start_plex(ui, &waker);
@@ -554,9 +617,7 @@ impl App for Music {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: rot_core::config::LayerTexts) {
-        if self.component.owns(&texts) {
-            self.reload_config(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {

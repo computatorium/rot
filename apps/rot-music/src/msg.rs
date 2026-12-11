@@ -1,4 +1,4 @@
-use rot_plex::{Library as PlexLibrary, Metadata, Pin, PlayQueue, Server, Session};
+use rot_plex::{Library as PlexLibrary, Metadata, PlayQueue, Server, Session};
 use rot_sys::secret::Secret;
 
 use crate::library::Library;
@@ -21,6 +21,7 @@ pub struct LibraryScanned {
     pub save_error: Option<String>,
     pub offline: Vec<std::path::PathBuf>,
     pub truncated: bool,
+    pub stamps: Vec<(String, i64)>,
 }
 
 pub struct ScanProgress(pub Progress);
@@ -40,15 +41,6 @@ pub struct CoverReady {
 pub struct Said(pub Result<String, String>);
 
 pub struct WatchBatch;
-
-pub struct PlexPin(pub Result<Pin, String>);
-
-pub struct PlexPoll {
-    pub generation: u64,
-    pub outcome: Result<Option<Secret>, String>,
-}
-
-pub struct PlexPollDue(pub u64);
 
 pub struct PlexToken(pub Result<Option<Secret>, String>);
 

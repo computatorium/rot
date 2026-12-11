@@ -1,6 +1,5 @@
 mod app;
 mod config;
-mod library;
 mod menus;
 mod models;
 mod open;

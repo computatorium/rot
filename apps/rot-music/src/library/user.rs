@@ -11,6 +11,8 @@ pub struct Stats {
     pub rating: u32,
     pub plays: u32,
     pub last_played: i64,
+    #[serde(default)]
+    pub added: i64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -69,10 +71,29 @@ impl UserData {
             .collect();
         for (rec, p) in lib.recs.iter_mut().zip(&paths) {
             if let Some(s) = self.entries.get(p) {
-                rec.rating = s.rating;
-                rec.plays = s.plays;
-                rec.last_played = s.last_played;
+                rec.rating.set(s.rating);
+                rec.plays.set(s.plays);
+                rec.last_played.set(s.last_played);
+                if s.added != 0 {
+                    rec.added = s.added;
+                }
             }
+        }
+    }
+
+    pub fn unstamped(&self, lib: &Library) -> Vec<(String, i64)> {
+        lib.recs
+            .iter()
+            .filter(|r| r.added != 0)
+            .map(|r| (lib.strings.get(r.location), r.added))
+            .filter(|(p, _)| self.entries.get(*p).is_none_or(|s| s.added == 0))
+            .map(|(p, a)| (p.to_owned(), a))
+            .collect()
+    }
+
+    pub fn stamp(&mut self, stamps: Vec<(String, i64)>) {
+        for (path, added) in stamps {
+            self.entries.entry(path).or_default().added = added;
         }
     }
 

@@ -11,8 +11,8 @@ use rot_ui::{
 };
 
 use super::{
-    AppsLoaded, Cached, EQUALIZER, EqChanged, HideControls, Media, PAGES, Page, Pending, SEEK_MAX,
-    Saved, Sliders, URL_OK, VideoFailed,
+    AppsLoaded, EQUALIZER, EqChanged, HideControls, Media, Page, Pending, SEEK_MAX, Saved, Sliders,
+    URL_OK, VideoFailed,
 };
 use crate::menus;
 use crate::models::file_title;
@@ -158,7 +158,8 @@ impl Media {
                 self.tag(ui, id, Pending::SaveQueue);
             }
             "equalizer" => self.equalizer(ui),
-            "plex" => self.plex_open(ui),
+            "plex_sign_in" => self.plex_sign_in(ui),
+            "plex_sign_out" => self.plex_sign_out(ui),
             _ => return false,
         }
         true
@@ -216,9 +217,6 @@ impl Media {
     }
 
     pub(super) fn dialog_event(&mut self, ui: &mut Ui, id: DialogId, e: Event) {
-        if self.plex_dialog_event(ui, id, &e) {
-            return;
-        }
         let sliders = match self.tags.iter().find(|(d, _)| *d == id) {
             Some((_, Pending::Equalizer(s))) => s.clone(),
             _ => return,
@@ -242,7 +240,7 @@ impl Media {
     }
 
     pub(super) fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, r: DialogResult) {
-        if self.plex_dialog_closed(ui, id, &r) {
+        if self.plex_dialog_closed(id, &r) {
             return;
         }
         if let Some(out) = self.files.dialog_closed(ui, id, &r) {
@@ -298,6 +296,19 @@ impl Media {
                 self.command(ui, "refresh");
                 self.sync_files(ui);
             }
+        }
+    }
+
+    pub(super) fn selection(&self, ui: &Ui) -> Vec<String> {
+        match self.page {
+            Page::Queue => ui.get(self.ids.queue).map_or_else(Vec::new, |t| {
+                t.selected_keys()
+                    .iter()
+                    .filter_map(|k| t.model().entries.get(usize::try_from(*k).ok()?))
+                    .map(|e| e.path.clone())
+                    .collect()
+            }),
+            Page::Now | Page::Plex => Vec::new(),
         }
     }
 
@@ -388,14 +399,6 @@ impl Media {
             }
             Err(m) => m,
         };
-        let msg = match msg.downcast::<Cached>() {
-            Ok(c) => return self.library_cached(ui, *c),
-            Err(m) => m,
-        };
-        let msg = match msg.downcast::<crate::library::Scanned>() {
-            Ok(s) => return self.library_scanned(ui, *s),
-            Err(m) => m,
-        };
         let msg = match msg.downcast::<VideoFailed>() {
             Ok(e) => {
                 self.stop_video();
@@ -482,6 +485,17 @@ impl Media {
         }
     }
 
+    fn select_all(&self, ui: &mut Ui) {
+        if self.page != Page::Queue {
+            return;
+        }
+        let all: Vec<u64> = ui
+            .get(self.ids.queue)
+            .map(|t| (0..t.model().entries.len() as u64).collect())
+            .unwrap_or_default();
+        ui.update(self.ids.queue, |t| t.select_keys(&all));
+    }
+
     fn selected_rows(&self, ui: &Ui) -> Vec<usize> {
         ui.get(self.ids.queue)
             .map(|t| {
@@ -537,18 +551,6 @@ impl Media {
         self.act(ui, Player::ab_loop);
     }
 
-    fn play_selection(&mut self, ui: &mut Ui, replace: bool) {
-        let paths = self.selection(ui);
-        let items: Vec<Item> = paths
-            .into_iter()
-            .map(|t| Item {
-                list: false,
-                target: t,
-            })
-            .collect();
-        self.open_items(ui, items, replace);
-    }
-
     pub(super) fn command(&mut self, ui: &mut Ui, c: &str) {
         let step = f64::from(self.cfg.player.seek_step);
         let large = f64::from(self.cfg.player.seek_step_large);
@@ -563,12 +565,13 @@ impl Media {
             return self.file_outcome(ui, out);
         }
         if let Some(n) = c.strip_prefix("page.") {
-            if let Some(i) = ["now", "queue", "albums", "artists", "tracks", "genres"]
-                .iter()
-                .position(|p| *p == n)
-                && let Some(p) = PAGES.get(i)
-            {
-                self.show_page(ui, *p);
+            let page = match n {
+                "now" => Some(Page::Now),
+                "queue" => Some(Page::Queue),
+                _ => None,
+            };
+            if let Some(p) = page {
+                self.show_page(ui, p);
             }
             return;
         }
@@ -623,7 +626,6 @@ impl Media {
             "quit" | "close" => self.shutdown(ui),
             c if self.handle_standard(ui, c) => {}
             "properties" => self.properties(ui),
-            "find" => ui.set_focus(Some(self.ids.search.id())),
             "select_all" => self.select_all(ui),
             "copy" => {
                 let paths = self.selection(ui);
@@ -704,8 +706,6 @@ impl Media {
                     self.act(ui, |p| p.play_index(r));
                 }
             }
-            "lib.play" => self.play_selection(ui, true),
-            "lib.enqueue" => self.play_selection(ui, false),
             "audio_delay_up" => self.act(ui, |p| p.nudge("audio-delay", FINE)),
             "audio_delay_down" => self.act(ui, |p| p.nudge("audio-delay", -FINE)),
             "sub_delay_up" => self.act(ui, |p| p.nudge("sub-delay", FINE)),
@@ -736,13 +736,6 @@ impl Media {
             }
             "chapter_next" => self.act(ui, |p| p.nudge("chapter", 1.0)),
             "chapter_prev" => self.act(ui, |p| p.nudge("chapter", -1.0)),
-            "refresh" => {
-                let folders = self.cfg.library_folders();
-                if let Some(w) = &self.waker {
-                    let _ = w.spawn_job("library-scan", move || crate::library::scan(&folders));
-                }
-                self.say(ui, "Scanning the library.");
-            }
             _ => {}
         }
     }
@@ -758,18 +751,7 @@ impl Media {
                     self.apply_fullscreen(ui, fullscreen);
                 }
             }
-            Event::SelectionChanged(w, i) if w == self.ids.nav => {
-                if let Some(p) = PAGES.get(i) {
-                    self.show_page(ui, *p);
-                }
-            }
-            Event::Changed(w) if w == self.ids.search => {
-                self.filter = ui
-                    .get(self.ids.search)
-                    .map(|s| s.value().to_string())
-                    .unwrap_or_default();
-                self.rebuild_library(ui);
-            }
+            e if self.plex_event(ui, &e) => {}
             Event::RowSelected(..) => self.sync_files(ui),
             Event::Changed(w) if w == self.ids.seek => self.seek(ui, false),
             Event::Submitted(w) if w == self.ids.seek => self.seek(ui, true),
@@ -778,9 +760,6 @@ impl Media {
                 self.act(ui, |p| p.set_volume(v));
             }
             Event::RowActivated(w, key) => self.activated(ui, w, key),
-            Event::SortRequested(w, column, dir) if w == self.ids.tracks => {
-                self.sort_tracks(ui, column, dir);
-            }
             Event::Pointer(w, _, rot_ui::PointerEvent::Move { .. }) if w == self.ids.video.id() => {
                 self.reveal(ui);
             }
@@ -821,31 +800,10 @@ impl Media {
     }
 
     fn activated(&mut self, ui: &mut Ui, w: rot_ui::WidgetId, key: u64) {
-        if w == self.ids.queue {
-            if let Ok(i) = usize::try_from(key) {
-                self.act(ui, |p| p.play_index(i));
-            }
-            return;
-        }
-        let page = [
-            (self.ids.tracks.id(), Page::Tracks),
-            (self.ids.albums.id(), Page::Albums),
-            (self.ids.artists.id(), Page::Artists),
-            (self.ids.genres.id(), Page::Genres),
-        ]
-        .iter()
-        .find(|(id, _)| *id == w)
-        .map(|(_, p)| *p);
-        if let Some(p) = page {
-            let items: Vec<Item> = self
-                .row_paths(ui, p, key)
-                .into_iter()
-                .map(|t| Item {
-                    list: false,
-                    target: t,
-                })
-                .collect();
-            self.open_items(ui, items, true);
+        if w == self.ids.queue
+            && let Ok(i) = usize::try_from(key)
+        {
+            self.act(ui, |p| p.play_index(i));
         }
     }
 }

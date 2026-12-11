@@ -1,4 +1,46 @@
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+
 use super::strings::StrId;
+
+macro_rules! live {
+    ($name:ident, $atomic:ty, $value:ty) => {
+        #[derive(Debug, Default)]
+        pub struct $name($atomic);
+
+        impl $name {
+            pub fn new(v: $value) -> $name {
+                $name(<$atomic>::new(v))
+            }
+
+            pub fn get(&self) -> $value {
+                self.0.load(Ordering::Relaxed)
+            }
+
+            pub fn set(&self, v: $value) {
+                self.0.store(v, Ordering::Relaxed);
+            }
+
+            pub fn as_mut(&mut self) -> &mut $value {
+                self.0.get_mut()
+            }
+        }
+
+        impl Clone for $name {
+            fn clone(&self) -> $name {
+                $name::new(self.get())
+            }
+        }
+
+        impl PartialEq for $name {
+            fn eq(&self, other: &$name) -> bool {
+                self.get() == other.get()
+            }
+        }
+    };
+}
+
+live!(Tally, AtomicU32, u32);
+live!(Stamp, AtomicI64, i64);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(u32)]
@@ -181,9 +223,9 @@ pub struct Rec {
     pub gain_album: f32,
     pub peak_track: f32,
     pub peak_album: f32,
-    pub rating: u32,
-    pub plays: u32,
-    pub last_played: i64,
+    pub rating: Tally,
+    pub plays: Tally,
+    pub last_played: Stamp,
 }
 
 impl Default for Rec {
@@ -226,9 +268,9 @@ impl Default for Rec {
             gain_album: NO_VALUE,
             peak_track: NO_VALUE,
             peak_album: NO_VALUE,
-            rating: 0,
-            plays: 0,
-            last_played: 0,
+            rating: Tally::default(),
+            plays: Tally::default(),
+            last_played: Stamp::default(),
         }
     }
 }
@@ -249,15 +291,15 @@ impl Rec {
             &mut self.sample_rate,
             &mut self.bit_depth,
             &mut self.channels,
-            &mut self.rating,
-            &mut self.plays,
+            self.rating.as_mut(),
+            self.plays.as_mut(),
         ] {
             w.word(n);
         }
         w.wide(&mut self.size);
         w.wide(&mut self.mtime);
         w.signed(&mut self.added);
-        w.signed(&mut self.last_played);
+        w.signed(self.last_played.as_mut());
         let mut f = self.format as u32;
         w.word(&mut f);
         self.format = Format::from_u32(f);

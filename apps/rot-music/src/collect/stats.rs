@@ -24,12 +24,12 @@ pub fn report(lib: &Library, ids: &[u32]) -> Vec<String> {
         let r = t.rec;
         secs += u64::from(r.duration_ms) / 1000;
         size += r.size;
-        plays += u64::from(r.plays);
+        plays += u64::from(r.plays.get());
         if r.bitrate > 0 {
             kbps += u64::from(r.bitrate);
             with_bitrate += 1;
         }
-        if r.rating > 0 {
+        if r.rating.get() > 0 {
             rated += 1;
         }
         if r.format.lossless() {

@@ -10,7 +10,7 @@ pub const SCHEMA: &str = include_str!("../data/media.schema.toml");
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
     pub player: Player,
-    pub library: Library,
+    pub plex: Plex,
     pub keys: KeyMap,
 }
 
@@ -30,8 +30,9 @@ pub struct Player {
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
-pub struct Library {
-    pub folders: Vec<String>,
+pub struct Plex {
+    pub quality: String,
+    pub allow_plain_http: bool,
 }
 
 impl Config {
@@ -58,14 +59,6 @@ impl Config {
             option_prefix: "player.mpv.",
             ..rot_playback::Options::default()
         })
-    }
-
-    pub fn library_folders(&self) -> Vec<PathBuf> {
-        if self.library.folders.is_empty() {
-            vec![user_dir("MUSIC", "Music")]
-        } else {
-            self.library.folders.iter().map(PathBuf::from).collect()
-        }
     }
 }
 

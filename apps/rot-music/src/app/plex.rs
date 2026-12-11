@@ -1,39 +1,28 @@
+use rot_ui::StatusReport as _;
 use std::sync::Arc;
-use std::time::Duration;
 
 use rot_core::fmt::count;
+use rot_plex::signin::{self, Offered, PollDue, Polled, Step};
 use rot_plex::{
-    DownloadCache, Metadata, PinKind, PlayState, RatingKey, Session, Timeline, auth, discovery,
-    store,
+    DownloadCache, Metadata, PlayState, RatingKey, Session, Timeline, discovery, store,
 };
 use rot_sys::secret::Secret;
-use rot_ui::{ButtonRole, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Ui, Waker};
+use rot_ui::{DeviceCode, DialogId, Ui, Waker};
 
-use super::{Corpus, Music, Pending, Place, PlexInfo, Scope, SignIn};
+use super::{Corpus, Music, Pending, Place, PlexInfo, Scope};
 use crate::library::TrackId;
-use crate::models::QueueItem;
 use crate::msg::{
-    PlexCached, PlexConnected, PlexDownloaded, PlexFetched, PlexPin, PlexPlaylistItems,
-    PlexPlaylists, PlexPoll, PlexPollDue, PlexQueue, PlexServers, PlexSimilar, PlexToken, Said,
+    PlexCached, PlexConnected, PlexDownloaded, PlexFetched, PlexPlaylistItems, PlexPlaylists,
+    PlexQueue, PlexServers, PlexSimilar, PlexToken, Said,
 };
 use crate::plexlib;
 use crate::source::{Origin, PlexSource};
 use crate::view::{Sort, base_ranks};
 
-const POLL_EVERY: Duration = Duration::from_secs(2);
 const PRODUCT: &str = "Rot Music";
 const SIMILAR_LIMIT: u32 = 100;
 const SERVER_LIMIT: usize = 16;
 const DOWNLOAD_MAX: u64 = 4 << 30;
-const CODE: u32 = 1;
-const BROWSER: u32 = 2;
-
-fn rating_of(tenths: u32) -> Option<rot_plex::model::Rating> {
-    u8::try_from(tenths)
-        .ok()
-        .filter(|t| *t > 0)
-        .and_then(rot_plex::model::Rating::new)
-}
 
 impl Music {
     pub(super) fn start_plex(&mut self, ui: &mut Ui, waker: &Waker) {
@@ -49,107 +38,44 @@ impl Music {
     }
 
     pub(super) fn plex_sign_in(&mut self, ui: &mut Ui) {
-        let spec = DialogSpec::new(
-            "Sign in to Plex",
-            DialogBody::Text(format!(
-                "Use a code to sign in at {} from any device, or sign in with your browser.",
-                rot_plex::LINK_PAGE
-            )),
-        )
-        .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel))
-        .button(DialogButton::new(CODE, "Use a code", ButtonRole::Secondary))
-        .button(DialogButton::new(
-            BROWSER,
-            "Sign in with browser",
-            ButtonRole::Primary,
-        ));
-        self.pending(ui, spec, Pending::PlexCode);
-    }
-
-    pub(super) fn plex_choice(&mut self, ui: &mut Ui, button: Option<u32>) {
-        let kind = match button {
-            Some(CODE) => PinKind::Link,
-            Some(BROWSER) => PinKind::Browser,
-            _ => return,
-        };
         let (Some(client), Some(w)) = (self.client.clone(), self.waker.clone()) else {
             return;
         };
+        let generation = self.signin.begin();
         let cancel = self.cancel.clone();
         let r = w.spawn_job("plex-pin", move || {
-            PlexPin(auth::create_pin(&client, kind, &cancel).map_err(|e| e.to_string()))
+            signin::offer(&client, generation, &cancel)
         });
         if r.is_err() {
             self.problem(ui, "Cannot start the sign-in.");
         }
     }
 
-    fn on_pin(&mut self, ui: &mut Ui, p: PlexPin) {
-        let pin = match p.0 {
-            Ok(p) => p,
-            Err(e) => return self.problem(ui, format!("Plex sign-in failed: {e}")),
-        };
-        let text = match pin.kind {
-            PinKind::Link => format!(
-                "Go to {} and enter the code\n\n{}\n\nThis window closes when you are signed in.",
-                rot_plex::LINK_PAGE,
-                pin.code
-            ),
-            PinKind::Browser => {
-                if let Some(client) = &self.client {
-                    let url = auth::auth_url(client, &pin);
-                    if let Err(e) = rot_desktop::launch::open_uri(&url) {
-                        self.problem(ui, format!("Cannot open the browser: {e}"));
-                    }
-                }
-                "Finish signing in in your browser. This window closes when you are signed in."
-                    .to_owned()
+    fn signin_step(&mut self, ui: &mut Ui, step: Step) {
+        match step {
+            Step::Ignore => {}
+            Step::Show(offer) => {
+                let spec = DeviceCode::new("Sign in to Plex", offer.page(), offer.code())
+                    .browser(offer.browser_url())
+                    .spec();
+                self.pending(ui, spec, Pending::PlexSignIn);
+                self.poll_later(self.signin.generation());
             }
-        };
-        let spec = DialogSpec::new("Plex sign-in", DialogBody::Text(text))
-            .button(DialogButton::new(0, "Cancel", ButtonRole::Cancel));
-        self.pending(ui, spec, Pending::PlexBrowser);
-        let generation = self.signin.as_ref().map_or(1, |s| s.generation + 1);
-        self.signin = Some(SignIn { pin, generation });
-        self.poll_later(generation);
-    }
-
-    fn poll_later(&self, generation: u64) {
-        if let Some(w) = &self.waker {
-            w.send_after(POLL_EVERY, PlexPollDue(generation));
-        }
-    }
-
-    fn on_poll_due(&mut self, ui: &mut Ui, d: PlexPollDue) {
-        let Some(s) = self.signin.as_ref().filter(|s| s.generation == d.0) else {
-            return;
-        };
-        let (Some(client), Some(w)) = (self.client.clone(), self.waker.clone()) else {
-            return;
-        };
-        let (pin, generation, cancel) = (s.pin.clone(), s.generation, self.cancel.clone());
-        let r = w.spawn_job("plex-poll", move || PlexPoll {
-            generation,
-            outcome: auth::poll_pin(&client, &pin, &cancel).map_err(|e| e.to_string()),
-        });
-        if r.is_err() {
-            self.problem(ui, "Cannot check the sign-in.");
-        }
-    }
-
-    fn on_poll(&mut self, ui: &mut Ui, p: PlexPoll) {
-        if self
-            .signin
-            .as_ref()
-            .is_none_or(|s| s.generation != p.generation)
-        {
-            return;
-        }
-        match p.outcome {
-            Ok(None) => self.poll_later(p.generation),
-            Ok(Some(token)) => {
-                self.signin = None;
-                self.close_pin_dialog(ui);
+            Step::Poll(offer) => {
+                let (Some(client), Some(w)) = (self.client.clone(), self.waker.clone()) else {
+                    return;
+                };
+                let (generation, cancel) = (self.signin.generation(), self.cancel.clone());
+                let r = w.spawn_job("plex-poll", move || {
+                    signin::poll(&client, &offer, generation, &cancel)
+                });
+                if r.is_err() {
+                    self.problem(ui, "Cannot check the sign-in.");
+                }
+            }
+            Step::Later(generation) => self.poll_later(generation),
+            Step::Signed(token) => {
+                self.close_signin_dialog(ui);
                 let Some(w) = self.waker.clone() else { return };
                 let saved = Secret::new(token.expose().to_owned());
                 let _ = w.spawn_job("plex-save", move || {
@@ -162,36 +88,52 @@ impl Music {
                 self.account = Some(token);
                 self.plex_refresh(ui);
             }
-            Err(e) => {
-                self.signin = None;
-                self.close_pin_dialog(ui);
+            Step::Failed(e) => {
+                self.close_signin_dialog(ui);
                 self.problem(ui, format!("Plex sign-in failed: {e}"));
             }
         }
     }
 
-    fn close_pin_dialog(&mut self, ui: &mut Ui) {
+    fn poll_later(&self, generation: u64) {
+        if let Some(w) = &self.waker {
+            w.send_after(signin::POLL_EVERY, PollDue(generation));
+        }
+    }
+
+    fn on_offered(&mut self, ui: &mut Ui, m: Offered) {
+        let step = self.signin.offered(m);
+        self.signin_step(ui, step);
+    }
+
+    fn on_poll_due(&mut self, ui: &mut Ui, d: PollDue) {
+        let step = self.signin.due(&d);
+        self.signin_step(ui, step);
+    }
+
+    fn on_polled(&mut self, ui: &mut Ui, p: Polled) {
+        let step = self.signin.polled(p);
+        self.signin_step(ui, step);
+    }
+
+    fn close_signin_dialog(&mut self, ui: &mut Ui) {
         let ids: Vec<DialogId> = self
             .tags_dialogs
             .iter()
-            .filter(|(_, p)| matches!(p, Pending::PlexBrowser))
+            .filter(|(_, p)| matches!(p, Pending::PlexSignIn))
             .map(|(d, _)| *d)
             .collect();
         self.tags_dialogs
-            .retain(|(_, p)| !matches!(p, Pending::PlexBrowser));
+            .retain(|(_, p)| !matches!(p, Pending::PlexSignIn));
         for d in ids {
             ui.close_dialog(d);
         }
     }
 
-    pub(super) fn plex_dialog(&mut self, ui: &mut Ui, tag: &Pending, r: &DialogResult) -> bool {
+    pub(super) fn plex_dialog(&mut self, tag: &Pending) -> bool {
         match tag {
-            Pending::PlexCode => {
-                self.plex_choice(ui, r.button);
-                true
-            }
-            Pending::PlexBrowser => {
-                self.signin = None;
+            Pending::PlexSignIn => {
+                self.signin.cancel();
                 true
             }
             _ => false,
@@ -200,7 +142,7 @@ impl Music {
 
     pub(super) fn plex_sign_out(&mut self, ui: &mut Ui) {
         self.account = None;
-        self.signin = None;
+        self.signin.cancel();
         let Some(w) = self.waker.clone() else { return };
         let _ = w.spawn_job("plex-forget", || {
             Said(
@@ -209,7 +151,7 @@ impl Music {
                     .map_err(|e| e.to_string()),
             )
         });
-        self.corpora.retain(|c| c.plex.is_none());
+        self.corpora.retain(|c| c.source.writable());
         self.plex_playlists.clear();
         self.entry = 0;
         self.rebuild_nav(ui);
@@ -297,7 +239,7 @@ impl Music {
         self.corpora
             .retain(|x| x.plex.as_ref().is_none_or(|p| p.machine != machine));
         self.plex_playlists
-            .retain(|(i, _)| self.corpora.get(*i).is_some_and(|c| c.plex.is_none()));
+            .retain(|(i, _)| self.corpora.get(*i).is_some_and(|c| c.source.writable()));
         let first = self.corpora.len();
         for lib in libs {
             let title = format!("{} / {}", session.name(), lib.title);
@@ -424,7 +366,7 @@ impl Music {
     fn plex_selection(&self, ui: &Ui) -> Option<(usize, Vec<RatingKey>)> {
         let (corpus, ids) = self.scoped(ui);
         let c = self.corpora.get(corpus)?;
-        c.plex.as_ref()?;
+        c.source.session()?;
         let keys: Vec<RatingKey> = ids
             .iter()
             .filter_map(|i| c.lib.track(TrackId(*i)))
@@ -434,11 +376,7 @@ impl Music {
     }
 
     fn session_of(&self, corpus: usize) -> Option<Session> {
-        self.corpora
-            .get(corpus)?
-            .plex
-            .as_ref()
-            .map(|p| p.session.clone())
+        self.corpora.get(corpus)?.source.session().cloned()
     }
 
     pub(super) fn plex_radio(&mut self, ui: &mut Ui) {
@@ -681,48 +619,10 @@ impl Music {
         self.say(ui, "Downloading for offline listening.");
     }
 
-    pub(super) fn rate_on_server(
-        &mut self,
-        session: Option<Session>,
-        keys: Vec<String>,
-        tenths: u32,
-    ) {
-        let (Some(session), Some(w)) = (session, self.waker.clone()) else {
-            return;
-        };
-        let _ = w.spawn_job("plex-rate", move || {
-            let rating = rating_of(tenths);
-            let failed = keys
-                .iter()
-                .filter(|k| session.rate(&RatingKey((*k).clone()), rating).is_err())
-                .count();
-            Said(if failed == 0 {
-                Ok(String::new())
-            } else {
-                Err(format!(
-                    "{} could not be rated on the server.",
-                    count(failed, "track", "tracks")
-                ))
-            })
-        });
-    }
-
-    pub(super) fn scrobble_on_server(&mut self, item: &QueueItem) {
-        let Origin::Plex { key, .. } = &item.origin else {
-            return;
-        };
-        let (Some(session), Some(w)) = (self.session_of(item.corpus), self.waker.clone()) else {
-            return;
-        };
-        let key = key.clone();
-        let _ = w.spawn_job("plex-scrobble", move || {
-            Said(
-                session
-                    .scrobble(&key, true)
-                    .map(|()| String::new())
-                    .map_err(|e| e.to_string()),
-            )
-        });
+    pub(super) fn run_remote(&mut self, name: &str, job: crate::source::Remote) {
+        if let Some(w) = self.waker.clone() {
+            let _ = w.spawn_job(name, move || Said(job()));
+        }
     }
 
     pub(super) fn report(&mut self, ui: &mut Ui, force: bool) {
@@ -784,9 +684,9 @@ impl Music {
                 }
             };
         }
-        let msg = take!(msg, PlexPin, on_pin);
-        let msg = take!(msg, PlexPollDue, on_poll_due);
-        let msg = take!(msg, PlexPoll, on_poll);
+        let msg = take!(msg, Offered, on_offered);
+        let msg = take!(msg, PollDue, on_poll_due);
+        let msg = take!(msg, Polled, on_polled);
         let msg = take!(msg, PlexToken, on_token);
         let msg = take!(msg, PlexServers, on_servers);
         let msg = take!(msg, PlexConnected, on_connected);

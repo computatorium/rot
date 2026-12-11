@@ -1,3 +1,5 @@
+use rot_ui::StatusReport as _;
+use rot_ui::standard::Configured as _;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -56,8 +58,10 @@ impl Music {
             let mut s = library::scan::scan(&folders, &previous, rot_core::fmt::now(), &report);
             let saved = library::save("library", &mut s.library);
             user.apply(&mut s.library);
+            let stamps = user.unstamped(&s.library);
             let ranks = base_ranks(&s.library);
             LibraryScanned {
+                stamps,
                 lib: s.library,
                 ranks,
                 dirs: s.dirs,
@@ -94,8 +98,12 @@ impl Music {
         self.rescan(ui);
     }
 
-    fn library_scanned(&mut self, ui: &mut Ui, s: LibraryScanned) {
+    fn library_scanned(&mut self, ui: &mut Ui, mut s: LibraryScanned) {
         self.scanning = false;
+        if !s.stamps.is_empty() {
+            self.user.stamp(std::mem::take(&mut s.stamps));
+            self.touch_user();
+        }
         ui.update(self.ids.status, |st| st.set_progress(None));
         if let Some(e) = s.save_error.clone() {
             self.problem(ui, e);
@@ -157,6 +165,14 @@ impl Music {
     pub(super) fn deliver(&mut self, ui: &mut Ui, msg: Message) {
         let Some(msg) = self.deliver_engine(ui, msg) else {
             return;
+        };
+        let msg = match msg.downcast::<rot_ui::ThumbReady>() {
+            Ok(r) => {
+                self.thumbs.store(*r);
+                ui.update(self.ids.artwork, |_| rot_ui::Change::Paint);
+                return;
+            }
+            Err(m) => m,
         };
         let msg = match msg.downcast::<Computed>() {
             Ok(c) => return self.on_computed(ui, *c),
@@ -234,6 +250,7 @@ impl Music {
                 }
             }
             Event::RowActivated(w, key) if w == self.ids.tracks => self.play_from(ui, key),
+            Event::RowActivated(w, key) if w == self.ids.artwork => self.play_album(ui, key),
             Event::RowActivated(w, key) if w == self.ids.queue => {
                 if let Ok(i) = usize::try_from(key) {
                     self.open_queue_item(ui, i);
@@ -261,12 +278,7 @@ impl Music {
     }
 
     pub(super) fn command_name(&mut self, ui: &mut Ui, name: &str) {
-        if self.component.handle_help(
-            ui,
-            self.ids.bar,
-            &rot_ui::about!("Music", "multimedia-player"),
-            name,
-        ) {
+        if self.handle_standard(ui, name) {
             return;
         }
         if let Some(c) = Command::parse(name) {
@@ -291,6 +303,9 @@ impl Music {
             Command::Quit => self.shutdown(ui),
             Command::Preferences => self.preferences(ui, None),
             Command::Find => ui.set_focus(Some(self.ids.search.id())),
+            Command::Palette => self.open_palette(ui),
+            Command::JumpTo => self.open_jump(ui),
+            Command::OutputDevice => self.open_devices(ui),
             Command::Refresh => self.rescan(ui),
             Command::SelectAll => self.select_all(ui),
             Command::Copy => self.copy_locations(ui),
@@ -298,6 +313,7 @@ impl Music {
             Command::ShowQueue => self.show_page(ui, Page::Queue),
             Command::ToggleSidebar => self.toggle_sidebar(ui),
             Command::ToggleFacets => self.toggle_facets(ui),
+            Command::ToggleArtwork => self.toggle_artwork(ui),
             Command::ToggleMini => self.toggle_mini(ui),
             Command::Column(f) => self.toggle_column(ui, f),
             Command::Duplicates => self.jump(ui, super::Builtin::Duplicates),
@@ -367,6 +383,24 @@ impl Music {
         let _ = self
             .component
             .set_value("view.sidebar_shown", toml::Value::Boolean(on));
+        self.refresh_menus(ui);
+    }
+
+    fn toggle_artwork(&mut self, ui: &mut Ui) {
+        let on = !self.cfg.view.artwork;
+        self.cfg.view.artwork = on;
+        if on {
+            let rows = ui
+                .get(self.ids.tracks)
+                .map(|t| t.model().rows.clone())
+                .unwrap_or_default();
+            self.rebuild_artwork(ui, &rows);
+        }
+        let page = self.page;
+        self.show_page(ui, page);
+        let _ = self
+            .component
+            .set_value("view.artwork", toml::Value::Boolean(on));
         self.refresh_menus(ui);
     }
 
@@ -453,11 +487,11 @@ impl Music {
         let Some(c) = self.corpora.get_mut(corpus) else {
             return;
         };
-        let lib = std::sync::Arc::make_mut(&mut c.lib);
+        let lib = &c.lib;
         let mut paths: Vec<(String, String)> = Vec::new();
         for id in ids {
-            if let Some(r) = lib.recs.get_mut(*id as usize) {
-                r.rating = rating;
+            if let Some(r) = lib.recs.get(*id as usize) {
+                r.rating.set(rating);
                 let (loc, remote) = (r.location, r.remote);
                 paths.push((
                     lib.strings.get(loc).to_owned(),
@@ -466,16 +500,21 @@ impl Music {
             }
         }
         let shared = c.lib.clone();
-        let is_plex = c.plex.is_some();
-        let session = c.plex.as_ref().map(|p| p.session.clone());
+        let remote = c.source.rate(
+            paths
+                .iter()
+                .map(|p| rot_plex::RatingKey(p.1.clone()))
+                .collect(),
+            rating,
+        );
         ui.update(self.ids.tracks, |t| {
             t.update(|m| {
                 let rows = std::mem::take(&mut m.rows);
                 m.set(shared, rows);
             })
         });
-        if is_plex {
-            self.rate_on_server(session, paths.into_iter().map(|p| p.1).collect(), rating);
+        if let Some(job) = remote {
+            self.run_remote("plex-rate", job);
         } else {
             for (loc, _) in &paths {
                 let mut s: Stats = self.user.get(loc);
@@ -518,17 +557,16 @@ impl Music {
         let Some(c) = self.corpora.get_mut(item.corpus) else {
             return;
         };
-        let lib = std::sync::Arc::make_mut(&mut c.lib);
-        let Some(r) = lib.recs.get_mut(id as usize) else {
+        let lib = &c.lib;
+        let Some(r) = lib.recs.get(id as usize) else {
             return;
         };
-        r.plays += 1;
-        r.last_played = now;
-        let (plays, last, loc) = (r.plays, r.last_played, r.location);
+        r.plays.set(r.plays.get() + 1);
+        r.last_played.set(now);
+        let (plays, last, loc) = (r.plays.get(), r.last_played.get(), r.location);
         let location = lib.strings.get(loc).to_owned();
-        let plex = c.plex.is_some();
-        if plex {
-            self.scrobble_on_server(&item);
+        if let Some(job) = c.source.scrobble(&item.origin) {
+            self.run_remote("plex-scrobble", job);
         } else {
             let mut s = self.user.get(&location);
             s.plays = plays;

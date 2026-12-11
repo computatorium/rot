@@ -1,4 +1,3 @@
-pub mod auth;
 pub mod cache;
 pub mod client;
 pub mod discovery;
@@ -6,10 +5,10 @@ pub mod error;
 mod http;
 pub mod model;
 pub mod server;
+pub mod signin;
 pub mod store;
 pub mod stream;
 
-pub use auth::{LINK_PAGE, Pin, PinKind};
 pub use cache::DownloadCache;
 pub use client::Client;
 pub use discovery::{Connection, Route, Server};
@@ -21,4 +20,5 @@ pub use model::{
 pub use server::{PlayQueue, Session, Sort, Timeline};
 pub use stream::{
     AUDIO_QUALITIES, AudioPart, Choice, Delivery, Plan, Quality, VIDEO_QUALITIES, VideoQuality,
+    video_quality,
 };

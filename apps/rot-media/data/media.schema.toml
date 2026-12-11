@@ -13,8 +13,8 @@ id = "video"
 title = "Video"
 
 [[group]]
-id = "library"
-title = "Library"
+id = "plex"
+title = "Plex"
 
 [[group]]
 id = "advanced"
@@ -98,13 +98,21 @@ label = "Screenshot folder"
 help = "Where screenshots are saved."
 
 [[key]]
-path = "library.folders"
-group = "library"
-type = "list"
-item = { type = "path", kind = "dir" }
-default = []
-label = "Music folders"
-help = "Folders scanned for the library. Empty uses the Music folder."
+path = "plex.quality"
+group = "plex"
+type = "choice"
+choices = [["original", "Original (direct play)"], ["2160p", "4K, 40 Mbps"], ["1080p20", "1080p, 20 Mbps"], ["1080p10", "1080p, 10 Mbps"], ["720p", "720p, 4 Mbps"], ["480p", "480p, 1.5 Mbps"], ["320p", "320p, 0.7 Mbps"]]
+default = "original"
+label = "Streaming quality"
+help = "Original plays the file as stored. Lower settings ask the server to transcode."
+
+[[key]]
+path = "plex.allow_plain_http"
+group = "plex"
+type = "bool"
+default = false
+label = "Allow unencrypted connections on the home network"
+help = "Servers are reached over HTTPS. Turn this on only for a server that has no certificate and sits on your own network."
 
 [[key]]
 path = "player.mpv_config"
