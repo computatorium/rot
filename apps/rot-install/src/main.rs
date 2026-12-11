@@ -17,6 +17,7 @@ use clap::Parser;
 use rot_core::{cli, diagnosed, usage};
 use rot_install::config::{InstallConfig, check_passphrase, check_password};
 use rot_install::system::{LOG_PATH, TargetFiles, firstboot_steps};
+use rot_storage::receipt::ReceiptState;
 use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
 
@@ -147,8 +148,9 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool, given: Given) -> Resu
     if !env.is_root() {
         usage!("installing needs root; nothing was changed");
     }
+    eprintln!("{}", env.keyboard(&p.cfg.keymap, false));
     let secrets = secrets(&p, given)?;
-    if !maintain::confirm(p.confirm_word(), yes)? {
+    if !maintain::confirm(&p.confirm_word(), yes)? {
         return Ok(());
     }
     let cancel = CancelToken::new();
@@ -176,11 +178,31 @@ fn unattended(env: Env, path: &std::path::Path, yes: bool, given: Given) -> Resu
 fn print_steps(env: &Env, p: &Prepared) -> Result<()> {
     match (&p.plan, p.install(env)?) {
         (Some(plan), Some(install)) => {
+            maintain::show_phase(
+                "preflight",
+                &install.preflight_steps(&rot_core::pacman::keyrings_in(
+                    &rot_core::pacman::installed()?,
+                )),
+            );
             maintain::show_phase("storage", &rot_storage::steps(plan));
+            let planned = install.planned_firmware()?;
+            maintain::show_phase(
+                "receipt",
+                &[install.receipt_step(ReceiptState::Installing, planned)?],
+            );
             maintain::show_phase("pacstrap", &install.pacstrap_steps());
             maintain::show_phase(
                 "system (files from the target shown as templates)",
                 &install.configure_steps(&TargetFiles::preview())?,
+            );
+            maintain::show_phase("firmware", &install.firmware_steps()?);
+            maintain::show_phase(
+                "fallback (only if the firmware refuses the boot entry)",
+                &install.fallback_steps()?,
+            );
+            maintain::show_phase(
+                "receipt",
+                &[install.receipt_step(ReceiptState::Installed, planned)?],
             );
         }
         _ => maintain::show_phase(

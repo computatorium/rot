@@ -5,7 +5,7 @@ use rot_storage::lsblk::Disk;
 use rot_storage::{EspChoice, Ids, Mode, Snapshot, alongside};
 use rot_sys::hw::system::Platform;
 
-use crate::engine::plan_choice;
+use crate::engine::offer;
 
 const UNREADABLE: &str = "The disks could not be read.";
 
@@ -168,10 +168,19 @@ struct Site<'a> {
 }
 
 impl Site<'_> {
-    fn target(&self, kind: Kind, disk: &Disk, body: String, choice: StorageChoice) -> Target {
-        let plan = plan_choice(&choice, self.ids, self.snap).map(|p| Planned {
+    fn target(&self, kind: Kind, disk: &Disk, body: String, mut choice: StorageChoice) -> Target {
+        let plan = offer(&mut choice, self.ids, self.snap).map(|p| Planned {
             summary: p.summary(),
-            warnings: p.warnings.clone(),
+            warnings: p
+                .warnings
+                .iter()
+                .cloned()
+                .chain(
+                    p.risks
+                        .iter()
+                        .map(|r| format!("{} You confirm this on the review page.", r.describe())),
+                )
+                .collect(),
             detail: p.describe(),
         });
         Target {

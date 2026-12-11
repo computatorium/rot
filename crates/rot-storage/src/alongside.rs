@@ -464,7 +464,9 @@ pub fn spaces(snap: &Snapshot) -> Spaces {
             }
         }
         for p in disk.parts.iter().filter(|p| !system_partition(p)) {
-            if p.size < MIN_TOTAL || ShrinkFs::of(p.fstype.as_deref()).is_none() && !is_hazard(p) {
+            if p.size < MIN_TOTAL
+                || ShrinkFs::of(p.fstype.as_deref()).is_none() && !is_hazard(snap, p)
+            {
                 continue;
             }
             match shrink_candidate(snap, disk, esp, p) {
@@ -480,8 +482,8 @@ pub fn spaces(snap: &Snapshot) -> Spaces {
     out
 }
 
-fn is_hazard(p: &BlockDev) -> bool {
-    p.fstype.as_deref() == Some("BitLocker") || safety::member_kind(p.fstype.as_deref()).is_some()
+fn is_hazard(snap: &Snapshot, p: &BlockDev) -> bool {
+    p.fstype.as_deref() == Some("BitLocker") || safety::member(&snap.storage, p).is_some()
 }
 
 pub fn suggest(spaces: &[Space]) -> Option<(&Space, &'static str)> {

@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use rot_core::locale::{CivilDate, DateStyle, Locale};
+use rot_core::localed::{status, unset};
 use rot_sys::process::run_tool;
 
 pub const FORMAT_KEYS: [(&str, &str); 4] = [
@@ -18,77 +19,6 @@ pub struct Region {
     pub locales: Vec<String>,
     pub layouts: Vec<String>,
     pub formats: Vec<(String, String)>,
-}
-
-#[derive(Default)]
-struct Status {
-    system_locale: Vec<String>,
-    keymap: String,
-    layout: String,
-    model: String,
-    variant: String,
-    options: String,
-}
-
-impl Status {
-    fn language(&self) -> String {
-        self.system_locale
-            .iter()
-            .find_map(|a| a.strip_prefix("LANG="))
-            .unwrap_or_default()
-            .to_string()
-    }
-}
-
-fn is_assignment(text: &str) -> bool {
-    text.split_once('=').is_some_and(|(k, _)| {
-        !k.is_empty() && k.chars().all(|c| c.is_ascii_uppercase() || c == '_')
-    })
-}
-
-fn parse_status(text: &str) -> Status {
-    let mut st = Status::default();
-    let mut in_locale = false;
-    for l in text.lines() {
-        let l = l.trim();
-        if let Some(v) = l.strip_prefix("System Locale:") {
-            in_locale = true;
-            let v = v.trim();
-            if is_assignment(v) {
-                st.system_locale.push(v.to_string());
-            }
-            continue;
-        }
-        if in_locale && is_assignment(l) {
-            st.system_locale.push(l.to_string());
-            continue;
-        }
-        in_locale = false;
-        if let Some(v) = l.strip_prefix("VC Keymap:") {
-            st.keymap = v.trim().to_string();
-        } else if let Some(v) = l.strip_prefix("X11 Layout:") {
-            st.layout = v.trim().to_string();
-        } else if let Some(v) = l.strip_prefix("X11 Model:") {
-            st.model = v.trim().to_string();
-        } else if let Some(v) = l.strip_prefix("X11 Variant:") {
-            st.variant = v.trim().to_string();
-        } else if let Some(v) = l.strip_prefix("X11 Options:") {
-            st.options = v.trim().to_string();
-        }
-    }
-    st
-}
-
-fn status() -> Result<Status, String> {
-    run_tool("localectl", &["status"]).map(|t| parse_status(&t))
-}
-
-fn unset(value: &str) -> &str {
-    if matches!(value, "n/a" | "(unset)") {
-        ""
-    } else {
-        value
-    }
 }
 
 fn lines(text: &str) -> Vec<String> {

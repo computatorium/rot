@@ -6,13 +6,14 @@ use serde::{Deserialize, Serialize};
 use crate::discover::{Firmware, Snapshot};
 use crate::plan::{Plan, Role};
 
-pub const RECEIPT_SCHEMA: u32 = 2;
+pub const RECEIPT_SCHEMA: u32 = 3;
 pub const RECEIPT_PATH: &str = "/var/lib/rot/receipt.toml";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Receipt {
     pub schema: u32,
+    pub state: ReceiptState,
     pub rot_version: String,
 
     pub created: String,
@@ -30,6 +31,13 @@ pub struct Receipt {
     pub boot_entries: Vec<String>,
     #[serde(default)]
     pub packages: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReceiptState {
+    Installing,
+    Installed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +81,8 @@ pub struct ReceiptEsp {
 
 pub const RECOVERY_DIR: &str = "rot";
 
+pub const FALLBACK_LOADERS: [&str; 2] = ["BOOTX64.EFI", "BOOTAA64.EFI"];
+
 pub fn esp_path_ok(path: &str) -> bool {
     if path.is_empty() || path.contains(['\\', '\0']) {
         return false;
@@ -96,14 +106,21 @@ pub fn esp_path_ok(path: &str) -> bool {
         [dir] => *dir == RECOVERY_DIR,
         ["loader", "entries", name] => name.starts_with("rot"),
         ["loader", "loader.conf" | "random-seed"] => true,
+        ["EFI", "BOOT", name] => FALLBACK_LOADERS.contains(name),
         _ => false,
     }
 }
 
 impl Receipt {
-    pub fn from_plan(plan: &Plan, rot_version: &str, created: &str) -> Receipt {
+    pub fn from_plan(
+        plan: &Plan,
+        state: ReceiptState,
+        rot_version: &str,
+        created: &str,
+    ) -> Receipt {
         Receipt {
             schema: RECEIPT_SCHEMA,
+            state,
             rot_version: rot_version.into(),
             created: created.into(),
             platform: plan.platform.clone(),
@@ -149,7 +166,7 @@ impl Receipt {
             && let Some(bad) = esp.paths_written.iter().find(|p| !esp_path_ok(p))
         {
             bail!(
-                "the receipt names {bad:?} as written on the EFI system partition; only relative paths under EFI/rot/, loader/entries/rot*, loader/loader.conf, loader/random-seed or the {RECOVERY_DIR} directory are accepted"
+                "the receipt names {bad:?} as written on the EFI system partition; only relative paths under EFI/rot/, loader/entries/rot*, loader/loader.conf, loader/random-seed, EFI/BOOT/BOOT*.EFI or the {RECOVERY_DIR} directory are accepted"
             );
         }
         Ok(())

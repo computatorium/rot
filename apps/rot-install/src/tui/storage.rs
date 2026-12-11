@@ -6,7 +6,7 @@ use rot_install::config::StorageChoice;
 use rot_storage::Filesystem;
 
 use super::App;
-use super::widgets::{Field, SecretField, block, bold, checkbox, field_line, text};
+use super::widgets::{Field, SecretField, block, bold, checkbox, dim, field_line, text};
 use crate::flow::storage::{self, FILESYSTEMS, Form, SWAPS};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -82,7 +82,7 @@ pub fn enter(app: &mut App) {
 pub fn draw(app: &App, f: &mut Frame, area: Rect) {
     let s = &app.storage;
     let rs = rows(app);
-    let lines: Vec<Line> = rs
+    let mut lines: Vec<Line> = rs
         .iter()
         .enumerate()
         .map(|(i, r)| {
@@ -137,8 +137,14 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
             }
         })
         .collect();
+    if s.form.encrypt && !app.keyboard.is_empty() {
+        lines.push(Line::styled(app.keyboard.clone(), dim()));
+    }
+    let height = u16::try_from(lines.len())
+        .unwrap_or(u16::MAX)
+        .saturating_add(3);
     let [top, bottom] =
-        Layout::vertical([Constraint::Length(rs.len() as u16 + 2), Constraint::Min(3)]).areas(area);
+        Layout::vertical([Constraint::Length(height), Constraint::Min(3)]).areas(area);
     f.render_widget(block("Encryption", true), top);
     text(f, top.inner(Margin::new(1, 1)), lines);
     f.render_widget(block("Summary", false), bottom);

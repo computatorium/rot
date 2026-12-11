@@ -4,6 +4,8 @@ use std::io::Read;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::risk::Risk;
+
 pub const DEFAULT_TARGET: &str = "/mnt";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -225,6 +227,8 @@ pub struct Request {
 
     pub target: String,
     pub ids: Ids,
+
+    pub accept: Vec<Risk>,
 }
 
 impl Request {
@@ -238,6 +242,7 @@ impl Request {
             esp: EspChoice::default(),
             target: DEFAULT_TARGET.to_string(),
             ids,
+            accept: Vec::new(),
         }
     }
 }

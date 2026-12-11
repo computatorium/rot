@@ -6,7 +6,7 @@ use rot_core::boot::{ENTRIES, KernelImage};
 use rot_core::catalog::{Catalog, Repository, Selection, Source};
 use rot_core::greeter::{self, Greeter};
 use rot_storage::plan::{BootLocation, Plan, Role};
-use rot_storage::receipt::{RECEIPT_PATH, RECOVERY_DIR};
+use rot_storage::receipt::{RECEIPT_PATH, RECOVERY_DIR, ReceiptState};
 use rot_storage::remove::EFI_ENTRY_PREFIX;
 use rot_storage::{
     DeviceCheck, Filesystem, Firmware, LUKS_SECRET, Receipt, Step, Swap, write_file_step,
@@ -24,6 +24,20 @@ pub const ROOT_SECRET: &str = "root";
 pub const PACSTRAP_CONF: &str = "/run/rot-install/pacman.conf";
 
 pub const PROVISIONAL_RECEIPT: &str = "/run/rot-install/receipt.toml";
+
+pub const PREFLIGHT_DB: &str = "/run/rot-install/db";
+
+pub const KEYRING_REFRESH_DB: &str = "/run/rot-install/keyring";
+
+pub const PACKAGE_CACHE: &str = "/tmp/rot-install-pkg";
+
+const ESP_LABEL_ROT: &str = "Rot";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FirmwareBoot {
+    pub entry: bool,
+    pub fallback: bool,
+}
 
 pub const LOG_PATH: &str = "/var/log/rot-install.log";
 
@@ -284,7 +298,7 @@ impl Root<'_> {
             )
         } else {
             format!(
-                "The installer unmounts {} when it stops. Fix the cause shown above and run the installer again; partitions Rot created are reused or removed by it.",
+                "The installer unmounts {} when it stops. The receipt in it ({RECEIPT_PATH}) lists what Rot created: `rot-install --uninstall` removes those partitions, files and boot entries. Then fix the cause shown above and install again.",
                 self.dir
             )
         };
@@ -433,13 +447,122 @@ impl<'a> Install<'a> {
         self.repos(None)
     }
 
+    pub fn preflight_steps(&self, keyrings: &[String]) -> Vec<Step> {
+        let untouched = "Nothing on the disks was changed.";
+        let network = format!(
+            "{untouched} Check the network (`ping archlinux.org`; Wi-Fi with `iwctl` or `nmtui`) and the mirrors in /etc/pacman.d/mirrorlist, then start the installation again."
+        );
+        let conf = files::with_cache_dir(
+            &self.repos(self.inputs.cfg.rot_repo.as_deref()),
+            PACKAGE_CACHE,
+        );
+        let mut write = write_file_step(PACSTRAP_CONF, &conf, 0o644);
+        write.label = "Write the pacman configuration for the installation".into();
+        let mut v = vec![
+            Step::new(
+                "Wait until the clock is synchronised with a time server",
+                "timeout",
+                ["90", "/usr/lib/systemd/systemd-time-wait-sync"],
+                format!(
+                    "{untouched} Without the correct time, package signatures and certificates cannot be checked. Connect to the network, check `timedatectl` (NTP must be active and synchronised), then start the installation again."
+                ),
+            ),
+            write,
+            Step::new(
+                "Prepare the package databases for the installation",
+                "install",
+                [
+                    "-d",
+                    "-m",
+                    "0755",
+                    &format!("{PREFLIGHT_DB}/local"),
+                    &format!("{PREFLIGHT_DB}/sync"),
+                    KEYRING_REFRESH_DB,
+                    PACKAGE_CACHE,
+                ],
+                untouched,
+            ),
+            Step::new(
+                "Download the current package databases",
+                "pacman",
+                [
+                    "--config",
+                    PACSTRAP_CONF,
+                    "--dbpath",
+                    PREFLIGHT_DB,
+                    "--logfile",
+                    "/dev/null",
+                    "-Sy",
+                ],
+                network.as_str(),
+            ),
+        ];
+        if !keyrings.is_empty() {
+            for (from, link) in [
+                ("/var/lib/pacman/local".to_string(), "local"),
+                (format!("{PREFLIGHT_DB}/sync"), "sync"),
+            ] {
+                v.push(Step::new(
+                    format!("Link the {link} database for the key refresh"),
+                    "ln",
+                    [
+                        "-sfn",
+                        "--",
+                        from.as_str(),
+                        &format!("{KEYRING_REFRESH_DB}/{link}"),
+                    ],
+                    untouched,
+                ));
+            }
+            let mut a = vec![
+                "--config".to_string(),
+                PACSTRAP_CONF.into(),
+                "--dbpath".into(),
+                KEYRING_REFRESH_DB.into(),
+                "-S".into(),
+                "--needed".into(),
+                "--noconfirm".into(),
+                "--".into(),
+            ];
+            a.extend(keyrings.iter().cloned());
+            v.push(Step::new(
+                "Update the package signing keys of the installation medium",
+                "pacman",
+                a,
+                network.as_str(),
+            ));
+        }
+        let mut a = vec![
+            "--config".to_string(),
+            PACSTRAP_CONF.into(),
+            "--dbpath".into(),
+            PREFLIGHT_DB.into(),
+            "--logfile".into(),
+            "/dev/null".into(),
+            "-Sw".into(),
+            "--noconfirm".into(),
+            "--".into(),
+        ];
+        a.extend(self.packages.iter().cloned());
+        v.push(Step::new(
+            format!(
+                "Download and verify {} packages and their dependencies",
+                self.packages.len()
+            ),
+            "pacman",
+            a,
+            format!(
+                "{network} A signature error usually means the installation medium is old; use a current one. The downloads are kept in memory ({PACKAGE_CACHE}); with little memory, leave out some software."
+            ),
+        ));
+        v
+    }
+
     pub fn pacstrap_steps(&self) -> Vec<Step> {
         let t = &self.plan.request.target;
-        let conf = self.repos(self.inputs.cfg.rot_repo.as_deref());
-        let mut write = write_file_step(PACSTRAP_CONF, &conf, 0o644);
-        write.label = "Write the pacman configuration for pacstrap".into();
         let mut args = vec![
             "-K".to_string(),
+            "-c".into(),
             "-C".into(),
             PACSTRAP_CONF.into(),
             t.clone(),
@@ -458,7 +581,7 @@ impl<'a> Install<'a> {
             "The system at {t} is incomplete and the installer unmounts it when it stops. Check the network (`ping archlinux.org`; Wi-Fi with `iwctl` or `nmtui`) and the mirrors in /etc/pacman.d/mirrorlist, then run the installer again. Every step is logged as a `planned` line in {LOG_PATH} (`rot-install --dry-run --config <file>` prints them too)."
         );
 
-        let mut out = vec![write, pacstrap];
+        let mut out = vec![pacstrap];
         out.extend(stop_gpg_agents(t));
         out
     }
@@ -509,8 +632,24 @@ impl<'a> Install<'a> {
     }
 
     pub fn provisional_receipt(&self) -> Result<Receipt> {
-        let i = &self.inputs;
-        Ok(Receipt::from_plan(self.plan, i.rot_version, i.created))
+        self.receipt(ReceiptState::Installing, self.planned_firmware()?)
+    }
+
+    pub fn receipt_step(&self, state: ReceiptState, fw: FirmwareBoot) -> Result<Step> {
+        let r = self.root();
+        let mut rs = r.write(RECEIPT_PATH, &self.receipt(state, fw)?.to_toml()?, 0o644);
+        rs.label = match state {
+            ReceiptState::Installing => {
+                format!("Record the installation in progress in {RECEIPT_PATH}")
+            }
+            ReceiptState::Installed => format!("Write the installation receipt {RECEIPT_PATH}"),
+        };
+        Ok(r.note(
+            rs,
+            &format!(
+                "the receipt that lets `rot-install --uninstall` and `rot` find Rot's partitions and boot files is missing; `rot-install --uninstall --receipt {PROVISIONAL_RECEIPT}` works until this computer restarts"
+            ),
+        ))
     }
 
     pub fn root_spec(&self) -> RootSpec {
@@ -696,19 +835,6 @@ impl<'a> Install<'a> {
             self.apply(&r, secure::tpm_op(&l.device, false, true), &mut v);
         }
 
-        let receipt = self.receipt()?;
-        let mut rs = r.write(RECEIPT_PATH, &receipt.to_toml()?, 0o644);
-        rs.label = format!("Write the installation receipt {RECEIPT_PATH}");
-        v.push(r.note(
-            rs,
-            "the system works, but `rot` cannot tell which partitions and boot files belong to Rot",
-        ));
-        Ok(v)
-    }
-
-    pub fn steps(&self, tf: &TargetFiles) -> Result<Vec<Step>> {
-        let mut v = self.pacstrap_steps();
-        v.extend(self.configure_steps(tf)?);
         Ok(v)
     }
 
@@ -815,7 +941,7 @@ impl<'a> Install<'a> {
                         r.cmd(
                             "Install systemd-boot on the EFI system partition",
                             "bootctl",
-                            ["install", "--esp-path=/boot"],
+                            ["install", "--esp-path=/boot", "--no-variables"],
                         ),
                         unbootable,
                     ));
@@ -832,13 +958,7 @@ impl<'a> Install<'a> {
                     let file = format!("systemd-boot{}.efi", self.efi_arch());
                     let src = r.path(&format!("/usr/lib/systemd/boot/efi/{file}"));
                     let dst = r.path(&format!("/efi/EFI/rot/{file}"));
-                    let esp = self
-                        .plan
-                        .volume(Role::Esp)
-                        .and_then(|e| e.check.clone())
-                        .ok_or_else(|| {
-                            anyhow::anyhow!("the shared EFI system partition has no identity check")
-                        })?;
+                    let (_, _, esp) = self.esp_location()?;
                     v.push(r.note(
                         Step::new(
                             format!("Copy systemd-boot to EFI/rot/{file} on the shared EFI system partition"),
@@ -846,31 +966,24 @@ impl<'a> Install<'a> {
                             ["-D", "-m", "0644", &src, &dst],
                             "",
                         )
-                        .check(DeviceCheck::Partition(esp.clone())),
+                        .check(esp),
                         unbootable,
                     ));
-                    let loader = format!("\\EFI\\rot\\{file}");
-                    let part = esp.partn.to_string();
-                    v.push(r.note(
-                        Step::new(
-                            "Add the firmware boot entry \"Rot\"",
-                            "efibootmgr",
-                            [
-                                "--create",
-                                "--disk",
-                                &esp.disk.path,
-                                "--part",
-                                &part,
-                                "--label",
-                                "Rot",
-                                "--loader",
-                                &loader,
-                            ],
-                            "",
-                        )
-                        .check(DeviceCheck::Partition(esp)),
-                        "the firmware has no boot entry for Rot yet (choose EFI/rot in the firmware's boot menu meanwhile)",
-                    ));
+                    for l in self
+                        .plan
+                        .chainload
+                        .iter()
+                        .filter(|l| !l.dir.eq_ignore_ascii_case("Microsoft"))
+                    {
+                        v.push(r.note(
+                            r.write(
+                                &format!("/efi/{}", chain_entry_path(l)),
+                                &files::chain_entry(l),
+                                0o644,
+                            ),
+                            "the boot menu lacks an entry for this system; it still starts from the firmware's boot menu",
+                        ));
+                    }
                     if self.plan.esp_loader_conf {
                         let default = self.default_entry()?;
                         v.push(r.note(
@@ -955,8 +1068,9 @@ impl<'a> Install<'a> {
                             format!("--efi-directory={efi_dir}"),
                             "--boot-directory=/boot".into(),
                         ];
+                        a.push("--no-nvram".into());
                         if *removable {
-                            a.extend(["--removable".into(), "--no-nvram".into()]);
+                            a.push("--removable".into());
                         } else {
                             a.push("--bootloader-id=rot".into());
                         }
@@ -981,6 +1095,19 @@ impl<'a> Install<'a> {
                     _ => bail!("{:?} is not a GRUB boot loader", self.boot),
                 };
                 v.push(r.note(install, unbootable));
+                if let (Some(uuid), false) = (
+                    self.plan.volume(Role::Esp).and_then(|e| e.fs_id.as_deref()),
+                    self.plan.chainload.is_empty(),
+                ) {
+                    v.push(r.note(
+                        r.write(
+                            "/boot/grub/custom.cfg",
+                            &files::grub_chainload(&self.plan.chainload, uuid),
+                            0o644,
+                        ),
+                        "the GRUB menu lacks entries for the other systems; they still start from the firmware's boot menu",
+                    ));
+                }
                 v.push(r.note(
                     r.cmd(
                         "Write the GRUB menu",
@@ -992,6 +1119,128 @@ impl<'a> Install<'a> {
             }
         }
         Ok(())
+    }
+
+    fn esp_location(&self) -> Result<(String, u32, DeviceCheck)> {
+        let esp = self
+            .plan
+            .volume(Role::Esp)
+            .context("the plan has no EFI system partition")?;
+        match &esp.check {
+            Some(c) => Ok((
+                c.disk.path.clone(),
+                c.partn,
+                DeviceCheck::Partition(c.clone()),
+            )),
+            None => self
+                .plan
+                .created_check(&esp.device)
+                .map(|c| (c.disk.path.clone(), c.partn, DeviceCheck::Created(c)))
+                .context("the EFI system partition has no identity check"),
+        }
+    }
+
+    fn firmware_loader(&self) -> Option<(String, &'static str)> {
+        let arch = self.efi_arch();
+        match &self.boot {
+            Bootloader::SystemdBoot => {
+                Some((format!("EFI/systemd/systemd-boot{arch}.efi"), "/boot"))
+            }
+            Bootloader::SystemdBootShared => {
+                Some((format!("EFI/rot/systemd-boot{arch}.efi"), "/efi"))
+            }
+            Bootloader::GrubEfi {
+                removable: false,
+                efi_dir,
+                ..
+            } => Some((format!("EFI/rot/grub{arch}.efi"), efi_dir)),
+            _ => None,
+        }
+    }
+
+    fn fallback_path(&self) -> String {
+        format!("EFI/BOOT/BOOT{}.EFI", self.efi_arch().to_ascii_uppercase())
+    }
+
+    fn fallback_possible(&self) -> bool {
+        self.plan.esp_fallback_free && self.boot != Bootloader::SystemdBoot
+    }
+
+    pub fn firmware_steps(&self) -> Result<Vec<Step>> {
+        let Some((file, _)) = self.firmware_loader() else {
+            return Ok(Vec::new());
+        };
+        let (disk, partn, check) = self.esp_location()?;
+        let loader = format!("\\{}", file.replace('/', "\\"));
+        Ok(vec![
+            Step::new(
+                format!("Add the firmware boot entry \"{ESP_LABEL_ROT}\""),
+                "efibootmgr",
+                [
+                    "--create",
+                    "--disk",
+                    disk.as_str(),
+                    "--part",
+                    &partn.to_string(),
+                    "--label",
+                    ESP_LABEL_ROT,
+                    "--loader",
+                    &loader,
+                ],
+                "The system is installed; only the firmware boot entry is missing.",
+            )
+            .check(check),
+        ])
+    }
+
+    pub fn fallback_steps(&self) -> Result<Vec<Step>> {
+        let (Some((file, mount)), true) = (self.firmware_loader(), self.fallback_possible()) else {
+            return Ok(Vec::new());
+        };
+        let (_, _, check) = self.esp_location()?;
+        let r = self.root();
+        let fallback = self.fallback_path();
+        Ok(vec![
+            Step::new(
+                format!("Install Rot's boot loader as the firmware's fallback loader {fallback}"),
+                "install",
+                [
+                    "-D",
+                    "-m",
+                    "0644",
+                    &r.path(&format!("{mount}/{file}")),
+                    &r.path(&format!("{mount}/{fallback}")),
+                ],
+                format!("The system is installed but has no firmware boot entry; choose {file} in the firmware's boot menu to start it."),
+            )
+            .check(check),
+        ])
+    }
+
+    pub fn planned_firmware(&self) -> Result<FirmwareBoot> {
+        Ok(FirmwareBoot {
+            entry: !self.firmware_steps()?.is_empty(),
+            fallback: !self.fallback_steps()?.is_empty(),
+        })
+    }
+
+    pub fn firmware_note(&self, error: &str, fallback_used: bool) -> String {
+        let how = if fallback_used {
+            format!(
+                "Rot's boot loader was installed as the firmware's fallback loader ({}), which the firmware starts from that disk when no entry works; choose the disk in the firmware's boot menu if another system starts instead.",
+                self.fallback_path()
+            )
+        } else if self.boot == Bootloader::SystemdBoot {
+            "Rot's own EFI system partition has the firmware's fallback loader, which starts Rot: choose the disk in the firmware's boot menu.".to_string()
+        } else {
+            let file = self.firmware_loader().map(|(f, _)| f).unwrap_or_default();
+            format!(
+                "The fallback loader path belongs to another system, so it was left alone: choose {file} with the firmware's \"boot from file\" option to start Rot."
+            )
+        };
+        format!(
+            "The firmware did not accept a boot entry for Rot ({error}). {how} Once Rot runs, `sudo efibootmgr` can add the entry."
+        )
     }
 
     fn snapper(&self, r: &Root, tf: &TargetFiles, v: &mut Vec<Step>) -> Result<()> {
@@ -1050,9 +1299,9 @@ impl<'a> Install<'a> {
         Ok(())
     }
 
-    pub fn receipt(&self) -> Result<Receipt> {
+    pub fn receipt(&self, state: ReceiptState, fw: FirmwareBoot) -> Result<Receipt> {
         let i = &self.inputs;
-        let mut rc = Receipt::from_plan(self.plan, i.rot_version, i.created);
+        let mut rc = Receipt::from_plan(self.plan, state, i.rot_version, i.created);
         let mut entries: Vec<String> = self
             .boot_entries()
             .into_iter()
@@ -1085,8 +1334,14 @@ impl<'a> Install<'a> {
                     .iter()
                     .map(|e| format!("systemd-boot:{e}"))
                     .collect();
-                rc.boot_entries.push(format!("{EFI_ENTRY_PREFIX}Rot"));
                 esp_paths.push(format!("EFI/rot/systemd-boot{}.efi", self.efi_arch()));
+                esp_paths.extend(
+                    self.plan
+                        .chainload
+                        .iter()
+                        .filter(|l| !l.dir.eq_ignore_ascii_case("Microsoft"))
+                        .map(chain_entry_path),
+                );
                 if self.plan.esp_loader_conf {
                     esp_paths.push("loader/loader.conf".into());
                 }
@@ -1097,16 +1352,20 @@ impl<'a> Install<'a> {
             Bootloader::GrubEfi {
                 removable: false, ..
             } => {
-                rc.boot_entries = vec![
-                    "grub:/boot/grub/grub.cfg".into(),
-                    format!("{EFI_ENTRY_PREFIX}rot"),
-                ];
+                rc.boot_entries = vec!["grub:/boot/grub/grub.cfg".into()];
                 esp_paths.push(format!("EFI/rot/grub{}.efi", self.efi_arch()));
             }
 
             Bootloader::GrubEfi { .. } | Bootloader::GrubBios { .. } => {
                 rc.boot_entries = vec!["grub:/boot/grub/grub.cfg".into()];
             }
+        }
+        if fw.entry {
+            rc.boot_entries
+                .push(format!("{EFI_ENTRY_PREFIX}{ESP_LABEL_ROT}"));
+        }
+        if fw.fallback {
+            esp_paths.push(self.fallback_path());
         }
         if let Some(esp) = rc.esp.as_mut() {
             esp.paths_written = esp_paths;
@@ -1115,6 +1374,16 @@ impl<'a> Install<'a> {
         rc.validate()?;
         Ok(rc)
     }
+}
+
+fn chain_entry_path(l: &rot_storage::inspect::Loader) -> String {
+    let slug: String = l
+        .dir
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!("loader/entries/rot-chain-{slug}.conf")
 }
 
 pub fn pacman_conf_for(

@@ -18,6 +18,7 @@ pub mod health;
 pub mod helper;
 pub mod ical;
 pub mod locale;
+pub mod localed;
 pub mod login;
 pub mod news;
 pub mod pacman;

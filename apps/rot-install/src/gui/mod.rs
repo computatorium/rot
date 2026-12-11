@@ -845,7 +845,10 @@ impl Installer {
                 );
                 let warnings: Vec<&str> = lines
                     .iter()
-                    .filter_map(|l| l.strip_prefix("Warning: "))
+                    .filter_map(|l| {
+                        l.strip_prefix("CONFIRM: ")
+                            .or_else(|| l.strip_prefix("Warning: "))
+                    })
                     .collect();
                 let wl = self.w.review.warning;
                 ui.set_hidden(wl, warnings.is_empty());
@@ -1059,6 +1062,10 @@ impl Installer {
                     combo_text(ui, l.zone),
                 ) {
                     (Some(a), Some(b), Some(c)) => {
+                        let keyboard = self.env.keyboard(&b, true);
+                        let (s, u) = (self.w.storage.keyboard, self.w.user.keyboard);
+                        self.set_text(ui, s, keyboard.clone());
+                        self.set_text(ui, u, keyboard);
                         self.cfg.locale = a;
                         self.cfg.keymap = b;
                         self.cfg.timezone = c;

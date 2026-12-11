@@ -57,6 +57,7 @@ pub struct Storage {
     pub size_auto: Id<Checkbox>,
     pub pass: Id<TextInput>,
     pub pass2: Id<TextInput>,
+    pub keyboard: Id<Label>,
     pub size_rows: Vec<WidgetId>,
     pub pass_rows: Vec<WidgetId>,
 }
@@ -67,6 +68,7 @@ pub struct User {
     pub host: Id<TextInput>,
     pub pass: Id<TextInput>,
     pub pass2: Id<TextInput>,
+    pub keyboard: Id<Label>,
     pub admin: Id<Checkbox>,
     pub root: Id<TextInput>,
     pub root2: Id<TextInput>,
@@ -444,6 +446,7 @@ pub fn build(
     );
     let (pass, pass_a) = field(ui, g, "Passphrase", TextInput::password());
     let (pass2, pass_b) = field(ui, g, "Repeat passphrase", TextInput::password());
+    let pass_keyboard = muted(ui, g, "");
     let (size_box, size_rows) = field(ui, g, "Space for Rot", Container::new());
     ui.set_layout(size_box, Layout::row().gap(Space::Sm));
     let size = ui.add(
@@ -496,8 +499,9 @@ pub fn build(
         size_auto,
         pass,
         pass2,
+        keyboard: pass_keyboard,
         size_rows: vec![size_rows],
-        pass_rows: vec![pass_a, pass_b],
+        pass_rows: vec![pass_a, pass_b, pass_keyboard.id()],
     };
 
     let p = add(ui, Screen::User);
@@ -527,6 +531,7 @@ pub fn build(
     .0;
     let upass = field(ui, g, "Password", TextInput::password()).0;
     let upass2 = field(ui, g, "Repeat password", TextInput::password()).0;
+    let user_keyboard = muted(ui, g, "");
     let admin = ui.add(
         g,
         Checkbox::new("Make this account an administrator", cfg.user.admin),
@@ -559,6 +564,7 @@ pub fn build(
         host,
         pass: upass,
         pass2: upass2,
+        keyboard: user_keyboard,
         admin,
         root,
         root2,

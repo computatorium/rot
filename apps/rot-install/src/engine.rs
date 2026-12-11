@@ -12,12 +12,14 @@ use rot_core::hardware::{Detected, Rules};
 use rot_core::pacman::SyncDb;
 use rot_install::config::{Facts, InstallConfig, StorageChoice};
 use rot_install::system::{
-    Inputs, Install, LOG_PATH, PROVISIONAL_RECEIPT, ROOT_SECRET, TargetFiles, USER_SECRET,
-    check_user_free, firstboot_packages, firstboot_steps, missing_rot_repo, pacman_conf_for,
+    FirmwareBoot, Inputs, Install, LOG_PATH, PROVISIONAL_RECEIPT, ROOT_SECRET, TargetFiles,
+    USER_SECRET, check_user_free, firstboot_packages, firstboot_steps, missing_rot_repo,
+    pacman_conf_for,
 };
+use rot_storage::receipt::ReceiptState;
 use rot_storage::{
-    DiscoverOptions, Executor, Ids, LUKS_SECRET, Plan, Snapshot, Step, StepInput, SystemRunner,
-    Unwound, discover, execute, run_steps, unwind,
+    DiscoverOptions, Executor, Ids, LUKS_SECRET, Plan, Refusal, Snapshot, Step, StepInput,
+    SystemRunner, Unwound, discover, execute, run_steps, unwind,
 };
 use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
@@ -69,6 +71,22 @@ impl Env {
         rot_sys::tools::is_root()
     }
 
+    pub fn keyboard(&self, keymap: &str, graphical: bool) -> String {
+        let active = if !self.dry_run && self.is_root() {
+            match rot_install::keyboard::apply(keymap, graphical) {
+                Ok(a) => a,
+                Err(e) => {
+                    return format!(
+                        "The keyboard layout could not be switched to {keymap} ({e:#}); check each character you type."
+                    );
+                }
+            }
+        } else {
+            rot_install::keyboard::Active::read()
+        };
+        active.label(keymap, graphical)
+    }
+
     pub fn detected(&self) -> Detected {
         let m = rot_sys::hw::system::machine_info();
         Detected {
@@ -93,9 +111,9 @@ impl Env {
         )
     }
 
-    fn sync_db(&self, cfg: &InstallConfig) -> Option<SyncDb> {
+    fn sync_db(&self, cfg: &InstallConfig) -> Result<SyncDb> {
         if self.firstboot {
-            SyncDb::system().ok()
+            SyncDb::system()
         } else {
             SyncDb::refreshed(&pacman_conf_for(
                 &self.catalog,
@@ -104,8 +122,8 @@ impl Env {
                 cfg.multilib,
                 cfg.rot_repo.as_deref(),
             ))
-            .ok()
         }
+        .context("The package databases could not be refreshed, so the software cannot be checked against the repositories. Check the network and the mirrors in /etc/pacman.d/mirrorlist")
     }
 }
 
@@ -122,6 +140,16 @@ pub fn snapshot() -> Result<Snapshot> {
 
 pub fn plan_choice(choice: &StorageChoice, ids: &Ids, snap: &Snapshot) -> Result<Plan, String> {
     rot_storage::plan(&choice.request(ids.clone()), snap).map_err(|r| r.to_string())
+}
+
+pub fn offer(choice: &mut StorageChoice, ids: &Ids, snap: &Snapshot) -> Result<Plan, String> {
+    match rot_storage::plan(&choice.request(ids.clone()), snap) {
+        Err(Refusal::Unaccepted { risks }) => {
+            choice.accept = risks;
+            plan_choice(choice, ids, snap)
+        }
+        r => r.map_err(|r| r.to_string()),
+    }
 }
 
 #[derive(Clone)]
@@ -153,16 +181,10 @@ impl Prepared {
         }
     }
 
-    pub fn confirm_word(&self) -> &'static str {
-        match &self.plan {
-            Some(p)
-                if !p.erased.is_empty()
-                    || p.table.as_ref().is_some_and(|t| t.new_label.is_some()) =>
-            {
-                "erase"
-            }
-            _ => "install",
-        }
+    pub fn confirm_word(&self) -> String {
+        self.plan
+            .as_ref()
+            .map_or_else(|| "install".into(), Plan::confirm_word)
     }
 
     pub fn review(&self, env: &Env) -> Result<Vec<String>> {
@@ -248,7 +270,7 @@ pub fn prepare(env: &Env, cfg: &InstallConfig, snap: Option<&Snapshot>) -> Resul
         cfg.rot_repo = env.rot_repo.clone();
     }
     let cfg = &cfg;
-    let sel = env.selection(cfg, env.sync_db(cfg).as_ref())?;
+    let sel = env.selection(cfg, Some(&env.sync_db(cfg)?))?;
     if !env.firstboot
         && let Some(why) = missing_rot_repo(&env.catalog, cfg, &sel)
     {
@@ -455,54 +477,98 @@ fn run_inner(
     let plan = p.plan.as_ref().ok_or_else(|| anyhow!("no storage plan"))?;
     let install = p.install(env)?.ok_or_else(|| anyhow!("no storage plan"))?;
     let target = plan.request.target.clone();
+    let preflight = install.preflight_steps(&rot_core::pacman::keyrings_in(
+        &rot_core::pacman::installed()?,
+    ));
+    let planned = install.planned_firmware()?;
+    let firmware = install.firmware_steps()?;
 
+    log_planned(&mut sink, "preflight", &preflight)?;
     log_planned(&mut sink, "storage", &rot_storage::steps(plan))?;
+    log_planned(
+        &mut sink,
+        "receipt",
+        &[install.receipt_step(ReceiptState::Installing, planned)?],
+    )?;
     log_planned(&mut sink, "pacstrap", &install.pacstrap_steps())?;
     log_planned(
         &mut sink,
         "system",
         &install.configure_steps(&TargetFiles::preview())?,
     )?;
-    let mut phases = || -> Result<()> {
+    log_planned(&mut sink, "firmware", &firmware)?;
+    let mut phases = || -> Result<Vec<String>> {
         if !env.dry_run {
             install
                 .provisional_receipt()?
                 .save(Path::new(PROVISIONAL_RECEIPT))?;
         }
+        run_steps("preflight", &preflight, &ex)?;
         execute(plan, confirmed, &ex)?;
+        run_steps(
+            "receipt",
+            &[install.receipt_step(ReceiptState::Installing, planned)?],
+            &ex,
+        )?;
         run_steps("pacstrap", &install.pacstrap_steps(), &ex)?;
         let steps = install.configure_steps(&read_target(&target))?;
         log_planned(&mut sink, "system", &steps)?;
         run_steps("system", &steps, &ex)?;
+        let mut notes = Vec::new();
+        let done = match run_steps("firmware", &firmware, &ex) {
+            Ok(_) => FirmwareBoot {
+                entry: !firmware.is_empty(),
+                fallback: false,
+            },
+            Err(e) => {
+                let fallback = install.fallback_steps()?;
+                log_planned(&mut sink, "fallback", &fallback)?;
+                let used = !fallback.is_empty() && run_steps("fallback", &fallback, &ex).is_ok();
+                notes.push(install.firmware_note(&format!("{e}"), used));
+                FirmwareBoot {
+                    entry: false,
+                    fallback: used,
+                }
+            }
+        };
+        run_steps(
+            "receipt",
+            &[install.receipt_step(ReceiptState::Installed, done)?],
+            &ex,
+        )?;
         if env.dry_run {
-            return Ok(());
+            return Ok(notes);
         }
         let dest = format!("{target}{LOG_PATH}");
         sink.flush()?;
         std::fs::copy(&env.log_path, &dest)
             .with_context(|| format!("copying the log to {dest}"))?;
-        Ok(())
+        Ok(notes)
     };
     let result = phases();
     if env.dry_run {
-        return result.map(|()| rot_core::cli::DRY_RUN_DONE.into());
+        return result.map(|_| rot_core::cli::DRY_RUN_DONE.into());
     }
     let undone = unwind(&install.unwind_steps(), &ex);
     let report = unwound_text(&undone);
     match result {
-        Ok(()) if undone.iter().all(|u| u.error.is_none()) => {
+        Ok(notes) if undone.iter().all(|u| u.error.is_none()) => {
             let _ = std::fs::remove_file(PROVISIONAL_RECEIPT);
             Ok(format!(
-                "Rot is installed. Receipt: {target}/var/lib/rot/receipt.toml. Log: {LOG_PATH} (also in the new system). {report} Remove the installation medium and reboot."
+                "Rot is installed. Receipt: {target}/var/lib/rot/receipt.toml. Log: {LOG_PATH} (also in the new system). {report}{} Remove the installation medium and reboot.",
+                notes
+                    .iter()
+                    .map(|n| format!(" Warning: {n}"))
+                    .collect::<String>()
             ))
         }
-        Ok(()) => Ok(format!(
+        Ok(_) => Ok(format!(
             "Rot is installed, but the installer could not finish cleaning up. {report} Fix that, remove the installation medium and reboot."
         )),
         Err(e) => {
-            let table = if plan.table.is_some() {
+            let table = if plan.table.is_some() || !plan.erased.is_empty() {
                 format!(
-                    " If Rot already created partitions, `rot-install --uninstall --receipt {PROVISIONAL_RECEIPT}` removes them."
+                    " If the disks were already changed, `rot-install --uninstall` finds Rot's partitions through the receipt written into them (in this session also `rot-install --uninstall --receipt {PROVISIONAL_RECEIPT}`) and removes them."
                 )
             } else {
                 String::new()

@@ -8,7 +8,9 @@ use crate::engine::snapshot;
 use rot_install::layer;
 use rot_storage::remove::{self, EfiEntry, Installation, Removal};
 use rot_storage::textlog::TextLog;
-use rot_storage::{Executor, Receipt, Snapshot, Step, StepInput, SystemRunner, run_steps};
+use rot_storage::{
+    Executor, Receipt, Refusal, Risk, Snapshot, Step, StepInput, SystemRunner, run_steps,
+};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_sys::secret::Secret;
@@ -175,12 +177,22 @@ pub fn uninstall(o: &Opts, receipt: Option<&Path>) -> Result<()> {
     }
     let snap = snapshot()?;
     let found = find_installation(&snap, receipt, &o.luks)?;
-    let removal: Removal = remove::plan_removal(
-        &found.receipt,
-        found.homes.as_deref(),
-        &snap,
-        &efi_entries(&snap)?,
-    )
+    let efi = efi_entries(&snap)?;
+    let plan = |accept: &[Risk]| {
+        remove::plan_removal(&found.receipt, found.homes.as_deref(), &snap, &efi, accept)
+    };
+    let removal: Removal = match plan(&[]) {
+        Err(Refusal::Unaccepted { risks }) if o.yes => bail!(
+            "{}\nNothing was removed. Run the uninstaller without -y to confirm this.",
+            risks
+                .iter()
+                .map(Risk::describe)
+                .collect::<Vec<_>>()
+                .join("\n")
+        ),
+        Err(Refusal::Unaccepted { risks }) => plan(&risks),
+        r => r,
+    }
     .map_err(|r| anyhow!("{r}"))?;
     for l in removal.describe() {
         eprintln!("{l}");
@@ -191,7 +203,7 @@ pub fn uninstall(o: &Opts, receipt: Option<&Path>) -> Result<()> {
         if let Some(h) = removal.home_note() {
             eprintln!("\n{h}");
         }
-        if !confirm("remove", o.yes)? {
+        if !confirm(&removal.confirm_word(), o.yes)? {
             return Ok(());
         }
 

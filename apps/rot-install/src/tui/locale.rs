@@ -53,6 +53,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
             match (pick(0), pick(1), pick(2)) {
                 (Some(l), Some(k), Some(z)) => {
                     app.cfg.locale = l;
+                    app.keyboard = app.env.keyboard(&k, false);
                     app.cfg.keymap = k;
                     app.cfg.timezone = z;
                     app.go(1);
