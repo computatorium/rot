@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod browser;
 pub mod autotype;
 pub mod edit;
 mod error;

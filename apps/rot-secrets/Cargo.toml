@@ -13,6 +13,10 @@ publish.workspace = true
 name = "rot-secrets"
 path = "src/main.rs"
 
+[[bin]]
+name = "rot-secrets-browser"
+path = "src/bin/browser.rs"
+
 [features]
 default = ["accessibility"]
 accessibility = ["rot-ui/accessibility"]

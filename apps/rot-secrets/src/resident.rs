@@ -146,6 +146,7 @@ pub struct Resident {
     events: Option<async_channel::Receiver<Change>>,
     worker: Option<Worker>,
     agent: Option<service::agent::Handle>,
+    browser: Option<service::browser::Handle>,
     waker: Option<Waker>,
     window: Option<(SurfaceId, Secrets)>,
     first: Option<Show>,
@@ -171,6 +172,7 @@ impl Resident {
             events: Some(events),
             worker: None,
             agent: None,
+            browser: None,
             waker: None,
             window: None,
             first,
@@ -306,7 +308,12 @@ impl Resident {
                 self.prompting = false;
                 self.activity = Instant::now();
             }
-            Msg::Locked => self.open = false,
+            Msg::Locked => {
+                self.open = false;
+                if let Some(b) = &self.browser {
+                    b.forget_sites();
+                }
+            }
             _ => {}
         }
         self.app(host, |app, ui| app.message(ui, Box::new(msg)));
@@ -343,6 +350,10 @@ impl MultiApp for Resident {
                     unlock_on_search: self.config.service.unlock_on_search,
                 },
             );
+        }
+        match service::browser::start(worker.clone(), waker.clone()) {
+            Ok(handle) => self.browser = Some(handle),
+            Err(e) => eprintln!("rot-secrets: {e}"),
         }
         watch_session(&waker);
         waker.send_after(IDLE_TICK, Call::Tick);

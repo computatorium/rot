@@ -9,7 +9,7 @@ use rot_sys::fsutil;
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
 
-use crate::service::{Event, Fdo, Hub, Reply};
+use crate::service::{Event, Fdo, Hub, Reply, browser};
 use rot_vault::agent::{Agent, SshEntry};
 use rot_vault::edit::{Applied, Edit, EntryDraft, VaultSettings};
 use rot_vault::genhistory;
@@ -175,6 +175,10 @@ pub enum Req {
         call: Fdo,
         reply: async_channel::Sender<Reply>,
     },
+    Browser {
+        call: browser::Call,
+        reply: async_channel::Sender<browser::Answer>,
+    },
 }
 
 impl Req {
@@ -334,6 +338,10 @@ fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub, agent: Agent) {
         let was_open = state.session.is_some();
         let changes = req.changes();
         let msg = match req {
+            Req::Browser { call, reply } => {
+                let _ = reply.send_blocking(browser_answer(&state, call));
+                None
+            }
             Req::Fdo { root, call, reply } => {
                 let answer = fdo(&mut state, &root, call);
                 let _ = reply.send_blocking(answer);
@@ -357,6 +365,19 @@ fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub, agent: Agent) {
     }
     state.unload_agent();
     state.forget_opened();
+}
+
+fn browser_answer(state: &State, call: browser::Call) -> browser::Answer {
+    let Some(s) = state.session.as_ref() else {
+        return browser::Answer::Locked;
+    };
+    match call {
+        browser::Call::Status => browser::Answer::Open,
+        browser::Call::Logins(origin) => browser::Answer::Logins(s.browser_logins(&origin)),
+        browser::Call::Fill(origin, id) => {
+            browser::Answer::Credential(s.browser_credential(&origin, &id))
+        }
+    }
 }
 
 fn fdo(state: &mut State, root: &[String], call: Fdo) -> Reply {
@@ -774,6 +795,7 @@ fn unlocked(s: &mut Session, req: Req, waker: &Waker, agent: &Agent) -> Msg {
         | Req::QuickOpen { .. }
         | Req::OpenAttachment { .. }
         | Req::Resume
+        | Req::Browser { .. }
         | Req::Fdo { .. } => Msg::Unchanged,
     }
 }

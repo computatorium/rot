@@ -1,4 +1,6 @@
 pub mod agent;
+pub mod approve;
+pub mod browser;
 pub mod dbus;
 pub mod fprint;
 

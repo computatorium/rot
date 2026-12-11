@@ -12,8 +12,20 @@ pub struct Peer {
 
 impl Peer {
     pub fn exe(&self) -> Option<std::path::PathBuf> {
-        std::fs::read_link(format!("/proc/{}/exe", self.pid)).ok()
+        exe_of(self.pid)
     }
+
+    pub fn parent_exe(&self) -> Option<std::path::PathBuf> {
+        let path = std::path::PathBuf::from(format!("/proc/{}/stat", self.pid));
+        let stat = crate::fsutil::read_capped(&path, 4096).ok()?;
+        let (_, after) = stat.rsplit_once(')')?;
+        let ppid: u32 = after.split_whitespace().nth(1)?.parse().ok()?;
+        exe_of(ppid)
+    }
+}
+
+fn exe_of(pid: u32) -> Option<std::path::PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok()
 }
 
 pub fn peer_uid(s: &UnixStream) -> io::Result<u32> {

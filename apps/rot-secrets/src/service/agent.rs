@@ -7,14 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use rot_desktop::notify::{self, Notification, Urgency};
 use rot_vault::agent::{self, Agent, Key, Request};
+
+use super::approve;
 
 const SOCKET: &str = "agent.sock";
 const MAX_CLIENTS: usize = 64;
 const IDLE: Duration = Duration::from_secs(300);
-const ASK_FOR: Duration = Duration::from_secs(30);
-const ALLOW: &str = "allow";
 const MAX_REMEMBERED: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +26,6 @@ struct Shared {
     agent: Agent,
     policy: Mutex<Policy>,
     approved: Mutex<HashMap<(PathBuf, Vec<u8>), Instant>>,
-    asking: Mutex<()>,
     clients: AtomicUsize,
 }
 
@@ -53,13 +51,6 @@ impl Handle {
 
 pub fn socket() -> Result<PathBuf, String> {
     Ok(super::runtime_dir()?.join(SOCKET))
-}
-
-fn program_name(exe: Option<&Path>) -> String {
-    exe.and_then(|p| p.file_name()).map_or_else(
-        || "A program".to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
 }
 
 impl Shared {
@@ -98,8 +89,7 @@ impl Shared {
         {
             return true;
         }
-        let _turn = self.asking.lock().unwrap_or_else(PoisonError::into_inner);
-        let program = program_name(exe);
+        let program = approve::program_name(exe);
         let name = if key.comment().is_empty() {
             key.fingerprint()
         } else {
@@ -109,20 +99,7 @@ impl Shared {
         if let Some(path) = exe {
             body.push_str(&format!("\n{}", path.display()));
         }
-        let note = Notification::new("Secrets", "Allow use of an SSH key?")
-            .body(&body)
-            .icon("dialog-password")
-            .action(ALLOW, "Allow")
-            .action("deny", "Deny")
-            .urgency(Urgency::Critical)
-            .resident(false);
-        let allowed = match notify::show_and_wait(&note, ASK_FOR) {
-            Ok((id, answer)) => {
-                let _ = notify::close(id);
-                answer.as_deref() == Some(ALLOW)
-            }
-            Err(_) => false,
-        };
+        let allowed = approve::ask("Allow use of an SSH key?", &body);
         if allowed
             && let Some(exe) = exe
             && !key.confirm()
@@ -232,7 +209,6 @@ pub fn start(agent: Agent, policy: Policy) -> Result<Handle, String> {
         agent,
         policy: Mutex::new(policy),
         approved: Mutex::new(HashMap::new()),
-        asking: Mutex::new(()),
         clients: AtomicUsize::new(0),
     });
     let handle = Handle {

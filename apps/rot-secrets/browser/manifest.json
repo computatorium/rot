@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "Rot Secrets",
+  "version": "1.0.0",
+  "description": "Fill passwords from the Rot Secrets vault.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoJAffIIHgvG5hU4AoPIk115wO3QweIkcH/Ixm6otBD78Yr40cQrUdrnGmyDq7t1Rg4NajjFSMLXQpvYouAS6mkCHnTZFkMWZA7F3Hz4RRnFepgaeeXdALjKwR6L7ZgMo+YYa4H3td2I0vG4yFpGQTsq3Rs82RcEWmkt98sCAmZp73ly/erbr7hubJrRvKe0BeTFRBFb38M6GQMtKdt8tLCK+pjCC8KDst2Z+LH9fNonSMhReBPSuBi5rwdGh+V8pY9n0IAz/00dl4hSP4iuTEliroGCMkgS1ICV8C4UUanZh9+677NBD6Fit4fYs4yx0Kyp1Iu5JzzV+PJ8CO/VO4wIDAQAB",
+  "permissions": ["nativeMessaging", "activeTab", "scripting"],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": ["fill.js", "background.js"]
+  },
+  "action": {
+    "default_title": "Secrets",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "fill-first": {
+      "suggested_key": { "default": "Ctrl+Shift+L" },
+      "description": "Fill the first saved login for this site"
+    }
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "secrets@rot.desktop",
+      "strict_min_version": "121.0"
+    }
+  }
+}
