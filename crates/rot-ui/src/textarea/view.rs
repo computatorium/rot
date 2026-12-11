@@ -510,7 +510,7 @@ impl TextArea {
         let (lh, rows_view) = (self.lh(), self.view_rows());
         let far = line + 4 * rows_view < self.top || line > self.top + 4 * rows_view;
         if (far || center) && (far || line < self.top || line >= self.top + rows_view) {
-            self.top = line.saturating_sub(if center { rows_view / 2 } else { 0 });
+            self.top = line.saturating_sub(rows_view / 2);
             self.top_sub = 0.0;
         }
         self.ensure(ts, line);
