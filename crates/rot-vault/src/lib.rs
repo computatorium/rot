@@ -9,6 +9,7 @@ pub mod health;
 pub mod interchange;
 pub mod kinds;
 pub mod otp;
+pub mod passkey;
 pub mod paths;
 pub mod pwned;
 pub mod refs;

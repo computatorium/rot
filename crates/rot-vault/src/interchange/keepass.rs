@@ -1,5 +1,6 @@
 use rot_kdbx::{Database, Value};
 use rot_kdbx::{read_plain_xml, write_plain_xml};
+use rot_sys::secret::Secret;
 use zeroize::Zeroizing;
 
 use super::csv::push_row;
@@ -29,6 +30,16 @@ pub(crate) fn import(bytes: &[u8]) -> Result<Vec<Record>> {
                 .attachments
                 .iter()
                 .map(|a| (a.name.clone(), Zeroizing::new(a.binary.data.to_vec())))
+                .collect(),
+            created: Some(entry.times.created),
+            modified: Some(entry.times.modified),
+            password_history: entry
+                .history
+                .iter()
+                .filter_map(|h| {
+                    h.field(PASSWORD)
+                        .map(|v| (h.times.modified, Secret::new(v.as_str().to_string())))
+                })
                 .collect(),
         });
     });
