@@ -236,6 +236,7 @@ impl Media {
             root,
             Container::new(),
             Layout::row()
+                .wrap()
                 .gap(Space::Sm)
                 .pad(Space::Sm)
                 .align(Align::Center),
@@ -261,7 +262,7 @@ impl Media {
             Slider::new(0.0, 150.0, f64::from(cfg.player.volume))
                 .step(1.0)
                 .show_value(false),
-            Layout::default().width(m.form_control_w),
+            Layout::default().width(m.search_w),
         );
         let right = ui.add(transport, Toolbar::new(Vec::new()), Layout::default());
         let status = ui.add(root, StatusBar::new(), Layout::default());

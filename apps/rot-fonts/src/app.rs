@@ -207,7 +207,11 @@ impl Fonts {
         ui.set_layout(root, Layout::column().align(Align::Stretch));
         let menu = ui.add(root, menu_bar(), Layout::default());
         ui.add(root, Separator::horizontal(), Layout::default());
-        let split = ui.add(root, SplitPane::side(&m), Layout::default().grow(1.0));
+        let split = ui.add(
+            root,
+            SplitPane::side(&m).position(m.sidebar_w + m.search_w),
+            Layout::default().grow(1.0),
+        );
         let left = ui.add(
             split,
             Container::new(),
@@ -704,8 +708,9 @@ impl Fonts {
             Empty::new("No families match.").hint("Clear the search or the filters.")
         };
         ui.update(self.table, |t| {
-            t.update(|m| m.set(rows));
-            t.set_empty(Some(note))
+            let change = t.update(|m| m.set(rows));
+            t.set_empty(Some(note));
+            change
         });
         ui.update(self.status, |s| {
             s.set_field("count", format!("{shown} of {total} families"))

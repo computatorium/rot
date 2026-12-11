@@ -140,7 +140,7 @@ pub fn bar(
                 ],
             ),
             (
-                "Plex".to_owned(),
+                "Ple&x".to_owned(),
                 vec![
                     item("Sign in…", Command::PlexSignIn),
                     item("Sign out", Command::PlexSignOut),

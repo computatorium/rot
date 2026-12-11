@@ -476,12 +476,9 @@ impl Music {
         if self.cfg.view.artwork {
             self.rebuild_artwork(ui, &rows);
         }
-        ui.update(self.ids.tracks, |t| {
-            t.update(|m| m.set(lib, rows));
-            t.set_sort(None)
-        });
         let sort = self.browse.sort;
         ui.update(self.ids.tracks, |t| {
+            let change = t.update(|m| m.set(lib, rows));
             t.set_sort(Some((
                 sort.field.index(),
                 if sort.descending {
@@ -489,7 +486,8 @@ impl Music {
                 } else {
                     SortDir::Asc
                 },
-            )))
+            )));
+            change
         });
         for (slot, buckets) in c.buckets.into_iter().enumerate() {
             let Some((_, table, _)) = self.ids.facets.get(slot).copied() else {
@@ -509,23 +507,17 @@ impl Music {
                 .collect();
             let none = keys.is_empty();
             ui.update(table, |t| {
-                t.update(|m| {
+                let change = t.update(|m| {
                     m.items = buckets;
                     m.total = total as u32;
                     m.chosen = chosen;
                 });
-                if none {
-                    t.select_keys(&[0])
-                } else {
-                    t.select_keys(&keys)
-                }
+                t.select_keys(if none { &[0] } else { &keys });
+                change
             });
         }
         self.update_selection_status(ui);
-        self.refresh_nav_counts(ui);
     }
-
-    fn refresh_nav_counts(&mut self, _ui: &mut Ui) {}
 
     pub(super) fn facet_selected(&mut self, ui: &mut Ui, slot: usize) {
         let Some((_, table, _)) = self.ids.facets.get(slot).copied() else {

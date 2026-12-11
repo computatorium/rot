@@ -284,7 +284,7 @@ menu = "Edit"
 
 [[command]]
 name = "duplicate_line"
-chord = "Ctrl+D"
+chord = "Ctrl+Shift+D"
 scope = "global"
 label = "Duplicate line"
 menu = "Edit"
@@ -326,7 +326,7 @@ menu = "Edit"
 
 [[command]]
 name = "add_next_match"
-chord = "Ctrl+Alt+D"
+chord = "Ctrl+D"
 scope = "global"
 label = "Add next match to the selection"
 menu = "Edit"

@@ -1647,6 +1647,7 @@ impl Viewer {
         };
         if let (Some(m), Some(base)) = (selected, base) {
             self.markup.show_style(ui, &base.of(&m));
+            self.markup.show_mark(ui, &m);
         }
     }
 

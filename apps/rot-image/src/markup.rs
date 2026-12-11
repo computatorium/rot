@@ -1,5 +1,5 @@
 use crate::cmd::Command;
-use rot_ui::marks::{Redaction, Tool};
+use rot_ui::marks::{Mark, Redaction, Shape, Tool};
 use rot_ui::{
     Align, ColorButton, ComboBox, Container, FontPicker, Id, Label, Layout, MarkStyle, Rgba, Space,
     SpinBox, ToolItem, Toolbar, Ui, WidgetId,
@@ -20,7 +20,9 @@ pub struct Bar {
     stroke: Id<ColorButton>,
     fill: Id<ColorButton>,
     size: Id<SpinBox>,
+    font_label: Id<Label>,
     font: Id<FontPicker>,
+    redaction_label: Id<Label>,
     redaction: Id<ComboBox>,
 }
 
@@ -49,6 +51,19 @@ fn icon(tool: Tool) -> &'static str {
         Tool::Text => "draw-text-symbolic",
         Tool::Highlight => "format-text-highlight-symbolic",
         Tool::Redact => "applications-graphics",
+    }
+}
+
+fn shape_tool(shape: &Shape) -> Tool {
+    match shape {
+        Shape::Arrow(_) => Tool::Arrow,
+        Shape::Line(_) => Tool::Line,
+        Shape::Rect(_) => Tool::Rect,
+        Shape::Ellipse(_) => Tool::Ellipse,
+        Shape::Pen(_) => Tool::Pen,
+        Shape::Text(_) => Tool::Text,
+        Shape::Highlight(_) => Tool::Highlight,
+        Shape::Redact(..) => Tool::Redact,
     }
 }
 
@@ -92,22 +107,28 @@ impl Bar {
             SpinBox::new(1.0, SIZE_MAX, 4.0).step(1.0).suffix(" px"),
             Layout::default(),
         );
+        let font_label = ui.add(row, Label::new("Font"), Layout::default());
         let font = ui.add(row, FontPicker::new(""), Layout::default());
+        let redaction_label = ui.add(row, Label::new("Style"), Layout::default());
         let redaction = ui.add(
             row,
             ComboBox::new(REDACTIONS.map(|r| r.1), Some(0)),
             Layout::default(),
         );
         ui.set_hidden(row, true);
-        Bar {
+        let bar = Bar {
             row,
             tools,
             stroke,
             fill,
             size,
+            font_label,
             font,
+            redaction_label,
             redaction,
-        }
+        };
+        bar.show_options(ui, Tool::Select);
+        bar
     }
 
     pub fn owns(&self, w: WidgetId) -> bool {
@@ -144,6 +165,19 @@ impl Bar {
         }
     }
 
+    fn show_options(&self, ui: &mut Ui, tool: Tool) {
+        let text = tool == Tool::Text;
+        let redact = tool == Tool::Redact;
+        ui.set_hidden(self.font_label, !text);
+        ui.set_hidden(self.font, !text);
+        ui.set_hidden(self.redaction_label, !redact);
+        ui.set_hidden(self.redaction, !redact);
+    }
+
+    pub fn show_mark(&self, ui: &mut Ui, mark: &Mark) {
+        self.show_options(ui, shape_tool(&mark.shape));
+    }
+
     pub fn show_style(&self, ui: &mut Ui, s: &MarkStyle) {
         ui.update(self.stroke, |b| b.set_value(s.stroke));
         let none = Rgba { a: 0, ..s.stroke };
@@ -155,6 +189,7 @@ impl Bar {
     }
 
     pub fn show_tool(&self, ui: &mut Ui, tool: Tool) {
+        self.show_options(ui, tool);
         for t in Tool::ALL {
             ui.update(self.tools, |b| b.set_checked(command(t).name(), t == tool));
         }

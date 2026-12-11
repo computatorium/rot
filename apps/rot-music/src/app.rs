@@ -14,9 +14,9 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
-    Align, App, Column, Container, Event, Icon, IconGrid, Id, Image, Label, Layout, List, MenuBar,
-    Message, SearchField, Separator, Slider, Space, SplitPane, StatusBar, Table, TextRole, Toolbar,
-    Ui, Waker, WidgetId,
+    Align, App, Column, ColumnWidth, Container, Event, Icon, IconGrid, Id, Image, Label, Layout,
+    List, MenuBar, Message, SearchField, Separator, Slider, Space, SplitPane, StatusBar, Table,
+    TextRole, Toolbar, Ui, Waker, WidgetId,
 };
 
 mod browse;
@@ -259,8 +259,13 @@ fn track_table(columns: &[Field], model: TrackModel) -> Table<TrackModel> {
     let cols = FIELDS
         .iter()
         .map(|i| {
+            let width = if i.kind.numeric() {
+                ColumnWidth::Auto
+            } else {
+                ColumnWidth::Chars(i.chars)
+            };
             Column::new(i.title)
-                .chars(i.chars)
+                .width(width)
                 .numeric(i.kind.numeric())
                 .sortable(true)
                 .visible(columns.contains(&i.field))
@@ -369,8 +374,8 @@ impl Music {
                 col,
                 Table::new(
                     vec![
-                        Column::new("Name").chars(18.0),
-                        Column::new("Tracks").chars(7.0).numeric(true),
+                        Column::new("Name").width(ColumnWidth::Fr(1.0)),
+                        Column::new("Tracks").width(ColumnWidth::Auto).numeric(true),
                     ],
                     FacetModel::new(format!("All {all}")),
                 )
@@ -407,6 +412,7 @@ impl Music {
             root,
             Container::new(),
             Layout::row()
+                .wrap()
                 .gap(Space::Sm)
                 .pad(Space::Sm)
                 .align(Align::Center),
@@ -419,7 +425,10 @@ impl Music {
         let info = ui.add(
             transport,
             Container::new(),
-            Layout::column().align(Align::Stretch).width(m.search_w),
+            Layout::column()
+                .align(Align::Stretch)
+                .width(m.search_w)
+                .shrink(0.0),
         );
         let title = ui.add(info, Label::new("Nothing playing"), Layout::default());
         role(ui, title, TextRole::Title);
@@ -449,7 +458,7 @@ impl Music {
             Slider::new(0.0, 150.0, f64::from(cfg.playback.volume))
                 .step(1.0)
                 .show_value(false),
-            Layout::default().width(m.form_control_w),
+            Layout::default().width(m.search_w),
         );
         let right = ui.add(transport, Toolbar::new(Vec::new()), Layout::default());
         let status = ui.add(root, StatusBar::new(), Layout::default());

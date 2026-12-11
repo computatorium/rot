@@ -133,10 +133,13 @@ impl TableMode {
     }
 }
 
+const NAME_MIN_CHARS: f32 = 20.0;
+
 fn columns(mode: TableMode, shown: &[u8]) -> Vec<Column> {
     let name = || {
         Column::new("Name")
             .width(ColumnWidth::Fr(1.0))
+            .min_chars(NAME_MIN_CHARS)
             .sortable(true)
             .editable(mode != TableMode::Trash, true)
     };

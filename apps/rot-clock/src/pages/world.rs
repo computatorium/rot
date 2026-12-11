@@ -5,7 +5,7 @@ use std::rc::Rc;
 use jiff::tz::TimeZone;
 use rot_ui::{
     Align, ButtonRole, Cell, Column, ColumnWidth, Container, DialogBody, DialogButton, DialogSpec,
-    DialogWidth, Id, Label, Layout, Menu, MenuItem, SearchField, SidebarStack, Space, Table,
+    DialogWidth, Empty, Id, Label, Layout, Menu, MenuItem, SearchField, SidebarStack, Space, Table,
     TableModel, TextRole, Tone, Ui,
 };
 
@@ -60,6 +60,8 @@ pub struct WorldPage {
     table: Id<Table<PlaceModel>>,
 }
 
+const PLACE_MIN_CHARS: f32 = 16.0;
+
 impl WorldPage {
     pub fn build(ui: &mut Ui, stack: Id<SidebarStack>) -> WorldPage {
         let p = page(ui, stack);
@@ -77,16 +79,23 @@ impl WorldPage {
             p,
             Table::new(
                 vec![
-                    Column::new("Place").chars(30.0),
-                    Column::new("Time").chars(18.0).numeric(true),
-                    Column::new("Offset").chars(25.0),
-                    Column::new("Day").chars(12.0),
+                    Column::new("Place")
+                        .width(ColumnWidth::Fr(1.0))
+                        .min_chars(PLACE_MIN_CHARS),
+                    Column::new("Time").width(ColumnWidth::Auto).numeric(true),
+                    Column::new("Offset").width(ColumnWidth::Auto),
+                    Column::new("Day").width(ColumnWidth::Auto),
                 ],
                 PlaceModel::default(),
             )
             .with_context_menu(menu),
             Layout::default().grow(1.0),
         );
+        ui.update(table, |t| {
+            t.set_empty(Some(
+                Empty::new("No places yet").hint("Choose Add place to follow another time zone."),
+            ))
+        });
         WorldPage { time, date, table }
     }
 
