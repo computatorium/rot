@@ -6,6 +6,7 @@ mod pixels;
 mod png_io;
 mod raw;
 mod svg;
+mod turn;
 
 use std::path::Path;
 
@@ -15,6 +16,7 @@ pub use photo::{clear_exif_orientation, exif_fields, exif_orientation, to_srgb};
 pub use pixels::{Frame, compose_orient, fit_box, fit_pixels, orient, scale};
 pub use png_io::png_text;
 pub use svg::rasterize_svg;
+pub use turn::rotate_by;
 
 pub const SOURCE_MAX_PIXELS: u64 = 1 << 28;
 pub const FILE_MAX_BYTES: u64 = 1 << 30;

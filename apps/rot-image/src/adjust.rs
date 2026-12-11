@@ -25,7 +25,7 @@ struct Preview {
 pub struct Panel {
     rule: Id<Separator>,
     container: Id<Container>,
-    sliders: [Id<Slider>; 3],
+    sliders: [Id<Slider>; 5],
     reset: Id<Button>,
     apply: Id<Button>,
     cancel: Id<Button>,
@@ -46,18 +46,20 @@ impl Panel {
                 .width(width),
         );
         ui.add(container, Label::new("Adjust colours"), Layout::default());
-        let mut slider = |label: &str| {
+        let mut slider = |label: &str, low: f64| {
             ui.add(container, Label::new(label), Layout::default());
             ui.add(
                 container,
-                Slider::new(-RANGE, RANGE, 0.0).step(1.0).show_value(true),
+                Slider::new(low, RANGE, 0.0).step(1.0).show_value(true),
                 Layout::default(),
             )
         };
         let sliders = [
-            slider("Brightness"),
-            slider("Contrast"),
-            slider("Saturation"),
+            slider("Brightness", -RANGE),
+            slider("Contrast", -RANGE),
+            slider("Saturation", -RANGE),
+            slider("Sharpen", 0.0),
+            slider("Reduce noise", 0.0),
         ];
         let row = ui.add(
             container,
@@ -142,6 +144,8 @@ impl Panel {
             brightness: level(self.sliders[0]),
             contrast: level(self.sliders[1]),
             saturation: level(self.sliders[2]),
+            sharpen: level(self.sliders[3]).max(0) as u8,
+            denoise: level(self.sliders[4]).max(0) as u8,
         }
     }
 

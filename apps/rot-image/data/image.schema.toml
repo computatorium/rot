@@ -401,6 +401,13 @@ scope = "focused"
 label = "Nudge the selected mark down"
 
 [[command]]
+name = "straighten"
+chord = ""
+scope = "focused"
+label = "Straighten"
+menu = "Edit"
+
+[[command]]
 name = "resize"
 chord = "Shift+R"
 scope = "focused"

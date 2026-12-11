@@ -51,6 +51,8 @@ const UNIT_PERCENT: &str = "%";
 const MAX_SIDE: f64 = 100_000.0;
 const KEEP: &str = "keep";
 const TEXT: &str = "text";
+const ANGLE: &str = "angle";
+const ANGLE_MAX: f64 = 45.0;
 const NUDGE: f32 = 1.0;
 
 const RATIOS: [(&str, Option<(u32, u32)>); 8] = [
@@ -113,6 +115,7 @@ enum Msg {
 enum Tag {
     Delete(PathBuf),
     Resize,
+    Straighten,
     Text,
     Print(PathBuf),
     Save(PathBuf),
@@ -1088,6 +1091,7 @@ impl Viewer {
             "flip_v",
             "crop",
             "annotate",
+            "straighten",
             "resize",
             "adjust",
             "grayscale",
@@ -1732,6 +1736,32 @@ impl Viewer {
         }
     }
 
+    fn straighten_dialog(&mut self, ui: &mut Ui) {
+        if !self.can_edit(ui) {
+            return;
+        }
+        let spec = DialogSpec::new(
+            "Straighten picture",
+            DialogBody::Text(
+                "Rotate by a small angle. Positive turns clockwise; the corners become transparent."
+                    .into(),
+            ),
+        )
+        .number_field(ANGLE, "Angle (degrees)", -ANGLE_MAX..=ANGLE_MAX, 0.0)
+        .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+        .button(DialogButton::new(OK, "Straighten", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Tag::Straighten);
+    }
+
+    fn straightened(&mut self, ui: &mut Ui, r: &DialogResult) {
+        let centi = rot_base::round_step(r.number(ANGLE).unwrap_or(0.0) * 100.0, 1.0) as i32;
+        if centi == 0 {
+            self.say(ui, "The angle did not change.");
+        } else {
+            self.edit(ui, Step::Do(Op::Straighten(centi)));
+        }
+    }
+
     fn adjust_open(&mut self, ui: &mut Ui) {
         if self.adjust.is_open() {
             self.adjust_close(ui);
@@ -2218,6 +2248,7 @@ impl Viewer {
         }
         match cmd {
             "annotate" => self.annotate_toggle(ui),
+            "straighten" => self.straighten_dialog(ui),
             "quit" | "close" => {
                 if self.guard(ui, Then::Quit) {
                     ui.quit();
@@ -2410,6 +2441,11 @@ impl Viewer {
                     self.resized(ui, &result);
                 }
             }
+            Tag::Straighten => {
+                if result.is(OK) {
+                    self.straightened(ui, &result);
+                }
+            }
             Tag::Text => self.marks_text(ui, &result),
             Tag::Print(path) => {
                 if result.is(rot_ui::PRINT_OK) {
@@ -2512,6 +2548,7 @@ fn menu_bar(cfg: &Config, recent: &Recent, toolbar: bool) -> MenuBar {
             MenuItem::new("Annotate", "annotate").checkable(false),
             MenuItem::new("Crop", "crop").checkable(false),
             MenuItem::submenu("Crop ratio", Menu::new(ratios)),
+            MenuItem::new("Straighten\u{2026}", "straighten"),
             MenuItem::new("Resize\u{2026}", "resize"),
             MenuItem::separator(),
             MenuItem::new("Adjust colours\u{2026}", "adjust"),

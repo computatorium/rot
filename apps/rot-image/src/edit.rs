@@ -20,6 +20,7 @@ pub enum Op {
     Resize { w: u32, h: u32 },
     Adjust(Adjust),
     Effect(Effect),
+    Straighten(i32),
     Annotate(Arc<[Mark]>),
 }
 
@@ -28,6 +29,8 @@ pub struct Adjust {
     pub brightness: i8,
     pub contrast: i8,
     pub saturation: i8,
+    pub sharpen: u8,
+    pub denoise: u8,
 }
 
 impl Adjust {
@@ -46,7 +49,17 @@ impl Adjust {
         table
     }
 
-    fn apply(self, rgba: &mut [u8]) {
+    fn apply(self, f: &mut Frame) {
+        self.tone(&mut f.rgba);
+        if self.denoise > 0 {
+            blend_blur(f, f32::from(self.denoise) / 100.0, false);
+        }
+        if self.sharpen > 0 {
+            blend_blur(f, f32::from(self.sharpen) / 50.0, true);
+        }
+    }
+
+    fn tone(self, rgba: &mut [u8]) {
         let curve = self.curve();
         let sat = 1.0 + f32::from(self.saturation) / 100.0;
         for [r, g, b, _] in rgba.as_chunks_mut::<4>().0 {
@@ -57,6 +70,35 @@ impl Adjust {
             *r = lookup(mix(fr));
             *g = lookup(mix(fg));
             *b = lookup(mix(fb));
+        }
+    }
+}
+
+fn blend_blur(f: &mut Frame, amount: f32, unsharp: bool) {
+    let (w, h) = (f.w as usize, f.h as usize);
+    let src = f.rgba.clone();
+    let at = |x: isize, y: isize, c: usize| -> f32 {
+        let xi = x.clamp(0, w as isize - 1) as usize;
+        let yi = y.clamp(0, h as isize - 1) as usize;
+        src.get((yi * w + xi) * 4 + c).map_or(0.0, |v| f32::from(*v))
+    };
+    for (i, px) in f.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i % w) as isize, (i / w) as isize);
+        for (c, v) in px.iter_mut().take(3).enumerate() {
+            let mut sum = 0.0;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    sum += at(x + dx, y + dy, c);
+                }
+            }
+            let blur = sum / 9.0;
+            let own = f32::from(*v);
+            let out = if unsharp {
+                own + (own - blur) * amount
+            } else {
+                own + (blur - own) * amount.min(1.0)
+            };
+            *v = (out + 0.5).clamp(0.0, 255.0) as u8;
         }
     }
 }
@@ -116,6 +158,7 @@ impl Op {
             Op::Resize { .. } => "Resize",
             Op::Adjust(_) => "Adjust colours",
             Op::Effect(t) => t.label(),
+            Op::Straighten(_) => "Straighten",
             Op::Annotate(_) => "Annotate",
         }
     }
@@ -136,7 +179,7 @@ pub fn apply(f: &Frame, op: &Op) -> Result<Frame> {
         }
         Op::Adjust(a) => {
             let mut out = f.clone();
-            a.apply(&mut out.rgba);
+            a.apply(&mut out);
             Ok(out)
         }
         Op::Effect(t) => {
@@ -144,6 +187,7 @@ pub fn apply(f: &Frame, op: &Op) -> Result<Frame> {
             t.apply(&mut out.rgba);
             Ok(out)
         }
+        Op::Straighten(centi) => rot_codec::rotate_by(f, centi as f32 / 100.0),
         Op::Annotate(ref marks) => {
             let mut out = f.clone();
             marks::flatten(&mut out, marks);
