@@ -119,6 +119,7 @@ pub struct OffHead {
     pub description: String,
 
     pub physical: (i32, i32),
+    pub identity: crate::edid::Identity,
     pub modes: Vec<crate::outman::ModeInfo>,
     pub preferred: Option<crate::outman::ModeInfo>,
 }
@@ -140,11 +141,19 @@ impl Core {
         s
     }
 
+    pub fn output_key(&self, name: &str) -> String {
+        self.output_keys
+            .get(name)
+            .filter(|k| !k.is_empty())
+            .map_or_else(|| name.to_string(), Clone::clone)
+    }
+
     fn configured_settings(&self, name: &str) -> OutputSettings {
-        if let Some(s) = self.output_runtime.get(name) {
+        let key = self.output_key(name);
+        if let Some(s) = self.output_runtime.get(&key) {
             return *s;
         }
-        let cfg = self.config.output(name);
+        let cfg = self.config.output(&key, name);
         OutputSettings {
             enabled: cfg.and_then(|(o, _)| o.enable).unwrap_or(true),
             mode: cfg.and_then(|(_, m)| *m),

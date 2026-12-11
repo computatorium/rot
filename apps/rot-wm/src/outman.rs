@@ -19,6 +19,7 @@ use tracing::{info, warn};
 
 use crate::backend::OutputSettings;
 use crate::config::{ModeSpec, VrrMode};
+use crate::edid::Identity;
 use crate::state::Rot;
 
 const VERSION: u32 = 4;
@@ -133,6 +134,7 @@ struct HeadState {
     vrr: bool,
     description: String,
     physical: (i32, i32),
+    identity: Identity,
 }
 
 struct Head {
@@ -183,6 +185,11 @@ fn head_state(rot: &Rot, o: &Output) -> HeadState {
             .is_some_and(|e| e.vrr != VrrMode::Off),
         description: o.description(),
         physical: (p.size.w, p.size.h),
+        identity: Identity {
+            make: p.make,
+            model: p.model,
+            serial: p.serial_number,
+        },
     }
 }
 
@@ -198,6 +205,7 @@ fn off_state(h: &crate::backend::OffHead) -> HeadState {
         vrr: false,
         description: h.description.clone(),
         physical: h.physical,
+        identity: h.identity.clone(),
     }
 }
 
@@ -241,6 +249,13 @@ fn send_head(
         h.description(now.description.clone());
         if now.physical.0 > 0 && now.physical.1 > 0 {
             h.physical_size(now.physical.0, now.physical.1);
+        }
+        if h.version() >= 2 {
+            h.make(now.identity.make.clone());
+            h.model(now.identity.model.clone());
+            if !now.identity.serial.is_empty() {
+                h.serial_number(now.identity.serial.clone());
+            }
         }
     }
     if old.is_none_or(|o| o.enabled != now.enabled) {
@@ -480,7 +495,8 @@ fn run_config(rot: &mut Rot, cfg: &ZwlrOutputConfigurationV1, data: &ConfigData,
         heads.iter().map(|(n, _, s)| (n.clone(), *s)).collect();
 
     for (name, s) in &plan {
-        rot.c.output_runtime.insert(name.clone(), *s);
+        let key = rot.c.output_key(name);
+        rot.c.output_runtime.insert(key, *s);
     }
     crate::backend::sync_enabled(rot);
     let mut done: Vec<String> = Vec::new();
@@ -494,12 +510,14 @@ fn run_config(rot: &mut Rot, cfg: &ZwlrOutputConfigurationV1, data: &ConfigData,
         else {
             continue;
         };
-        rot.c.output_runtime.insert(name.clone(), *s);
+        let key = rot.c.output_key(name);
+        rot.c.output_runtime.insert(key, *s);
         if let Err(e) = crate::backend::apply_output_settings(rot, &o, s) {
             warn!(output = %name, "output configuration failed, restoring: {e}");
             for n in done.iter().chain(std::iter::once(name)) {
                 if let Some((_, p)) = previous.iter().find(|(pn, _)| pn == n) {
-                    rot.c.output_runtime.insert(n.clone(), *p);
+                    let key = rot.c.output_key(n);
+                    rot.c.output_runtime.insert(key, *p);
                     if let Some(o) = rot
                         .c
                         .outputs

@@ -348,6 +348,7 @@ pub struct Idle {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
+    pub method: InputMethod,
     pub keyboard: Keyboard,
     pub mouse: Mouse,
     pub touchpad: Touchpad,
@@ -357,6 +358,30 @@ pub struct Input {
 
     #[serde(default)]
     pub keyboard_device: Vec<KeyboardDevice>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InputMethod {
+    #[default]
+    None,
+    Fcitx5,
+}
+
+impl InputMethod {
+    pub fn program(self) -> Option<&'static str> {
+        match self {
+            InputMethod::None => None,
+            InputMethod::Fcitx5 => Some("fcitx5"),
+        }
+    }
+
+    pub fn environment(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            InputMethod::None => &[],
+            InputMethod::Fcitx5 => &[("XMODIFIERS", "@im=fcitx"), ("QT_IM_MODULE", "fcitx")],
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -753,8 +778,11 @@ impl Validated {
         u8::try_from(self.raw.general.tags.len()).unwrap_or(1)
     }
 
-    pub fn output(&self, name: &str) -> Option<&(OutputConfig, Option<ModeSpec>)> {
-        self.outputs.iter().find(|(o, _)| o.name == name)
+    pub fn output(&self, key: &str, name: &str) -> Option<&(OutputConfig, Option<ModeSpec>)> {
+        self.outputs
+            .iter()
+            .find(|(o, _)| o.name == key)
+            .or_else(|| self.outputs.iter().find(|(o, _)| o.name == name))
     }
 
     fn into_greeter(mut self, command: Vec<String>) -> Validated {

@@ -187,7 +187,8 @@ package_rot-wm() {
               'rot-cli: rot theme apply at session start'
               'grim: screenshots (wlr-screencopy)'
               'wvkbd: on-screen keyboard (accessibility.on_screen_keyboard, virtual-keyboard and input-method protocols)'
-              'squeekboard: alternative on-screen keyboard')
+              'squeekboard: alternative on-screen keyboard'
+              'fcitx5: input method for Chinese, Japanese and Korean (input.method)')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-wm -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-wm/data/wm.schema.toml -t "$pkgdir/usr/share/rot/schema"

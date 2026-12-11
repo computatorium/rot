@@ -4,6 +4,8 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use tracing::{info, warn};
 
+use crate::config::InputMethod;
+
 pub const ROT_XDG_DIR: &str = "/usr/share/rot/xdg";
 
 fn lookup(env: &[(String, String)], name: &str) -> Option<String> {
@@ -174,6 +176,7 @@ pub struct EnvInputs<'a> {
     pub cursor_size: u32,
 
     pub x_display: Option<u32>,
+    pub input_method: InputMethod,
 }
 
 pub fn session_env(i: &EnvInputs<'_>) -> Vec<(String, String)> {
@@ -196,5 +199,11 @@ pub fn session_env(i: &EnvInputs<'_>) -> Vec<(String, String)> {
     if let Some(d) = i.x_display {
         env.push(("DISPLAY".into(), format!(":{d}")));
     }
+    env.extend(
+        i.input_method
+            .environment()
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string())),
+    );
     env
 }

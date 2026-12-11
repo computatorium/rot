@@ -5,6 +5,16 @@ pub struct Identity {
     pub serial: String,
 }
 
+impl Identity {
+    pub fn label(&self) -> String {
+        rot_desktop::outputs::identity_key(&self.make, &self.model, "")
+    }
+
+    pub fn key(&self) -> String {
+        rot_desktop::outputs::identity_key(&self.make, &self.model, &self.serial)
+    }
+}
+
 const HEADER: [u8; 8] = [0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00];
 
 pub fn parse(edid: &[u8]) -> Option<Identity> {

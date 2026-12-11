@@ -313,6 +313,16 @@ keywords = ["suspend", "sleep", "lid"]
 help = "Lock the screen when the machine suspends."
 
 [[key]]
+path = "input.method"
+group = "keyboard"
+type = "choice"
+choices = [["none", "None"], ["fcitx5", "Fcitx 5"]]
+default = "none"
+label = "Input method"
+keywords = ["ime", "cjk", "chinese", "japanese", "korean", "fcitx", "compose", "text input"]
+help = "Start an input method for Chinese, Japanese, Korean and other scripts with the session, and tell Qt and X11 programs to use it. Needs the input-method group (fcitx5)."
+
+[[key]]
 path = "input.keyboard.rules"
 group = "keyboard"
 type = "string"
@@ -625,9 +635,9 @@ type = "records"
 default = []
 label = "Outputs"
 keywords = ["display", "monitor", "resolution", "scaling", "refresh rate", "rotation", "arrangement"]
-help = "Settings for one display, by connector name such as DP-1."
+help = "Settings for one display. A display is named by its make, model and serial as `rot display list` shows them, so the settings follow the monitor between ports and docks, or by connector name such as DP-1."
 fields = [
-  { path = "name", type = "pick", source = "output", label = "Connector" },
+  { path = "name", type = "pick", source = "output", label = "Monitor (make model serial, or connector)" },
   { path = "enable", type = "choice", choices = [["inherit", "Automatic"], ["yes", "On"], ["no", "Off"]], default = "inherit", label = "Enabled" },
   { path = "mode", type = "string", default = "", label = "Mode (WIDTHxHEIGHT, WIDTHxHEIGHT@HZ or preferred)" },
   { path = "scale", type = "float", min = 0.0, max = 8.0, default = 0.0, label = "Scale (0 is automatic)" },

@@ -36,6 +36,7 @@ pub struct Startup {
     reader_pid: Option<u32>,
     agent_pid: Option<u32>,
     osk_pid: Option<u32>,
+    method_pid: Option<u32>,
     osk_choice: OnScreenKeyboard,
     clean_timer: Option<RegistrationToken>,
 }
@@ -51,6 +52,7 @@ impl Rot {
             cursor_theme: &cur.theme,
             cursor_size: cur.size,
             x_display: self.c.x_display,
+            input_method: self.c.config.raw.input.method,
         });
         if env != self.c.child_env {
             self.c.child_env = env;
@@ -103,8 +105,10 @@ impl Rot {
         }
         let want_reader = self.c.config.raw.accessibility.screen_reader;
         let want_agent = self.c.config.raw.privacy.location;
+        let method = self.c.config.raw.input.method.program();
         let env = self.c.child_env.clone();
         let s = &mut self.c.startup;
+        toggle(&mut s.method_pid, method.is_some(), method.unwrap_or_default(), &env);
         toggle(&mut s.reader_pid, want_reader, "orca", &env);
         toggle(&mut s.agent_pid, want_agent, LOCATION_AGENT, &env);
         let choice = self.c.config.raw.accessibility.on_screen_keyboard;
@@ -173,6 +177,7 @@ impl Rot {
             &mut self.c.startup.reader_pid,
             &mut self.c.startup.agent_pid,
             &mut self.c.startup.osk_pid,
+            &mut self.c.startup.method_pid,
         ] {
             if *slot == Some(pid) {
                 *slot = None;

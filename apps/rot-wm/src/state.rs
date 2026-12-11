@@ -238,6 +238,7 @@ pub struct Core {
     pub border_ids: HashMap<WindowId, BorderIds>,
 
     pub output_runtime: HashMap<String, crate::backend::OutputSettings>,
+    pub output_keys: HashMap<String, String>,
     pub lid: crate::lid::Lid,
     pub outman: crate::outman::OutputManagement,
 
@@ -478,6 +479,7 @@ impl Core {
                     let mode = o.current_mode();
                     json!({
                         "name": o.name(),
+                        "key": self.output_key(&o.name()),
                         "description": o.description(),
                         "x": g.loc.x, "y": g.loc.y, "width": g.size.w, "height": g.size.h,
                         "scale": o.current_scale().fractional_scale(),
@@ -771,6 +773,7 @@ impl Rot {
                 outputs: Vec::new(),
                 border_ids: HashMap::new(),
                 output_runtime: HashMap::new(),
+                output_keys: HashMap::new(),
                 lid: crate::lid::Lid::default(),
                 outman,
                 heads_off: Vec::new(),
@@ -1474,7 +1477,6 @@ impl Rot {
                 let cur = &self.c.config.raw.input.cursor;
                 if !self.c.cursors.is(&cur.theme, cur.size) {
                     self.c.cursors = Cursors::load(&cur.theme, cur.size);
-                    self.update_child_env();
                     if let Some((px, size, hot)) = self.c.cursors.default_image()
                         && let Some(wm) = self.c.xwm.as_mut()
                         && let Err(e) = wm.set_cursor(&px, size.into(), hot.into())
@@ -1484,6 +1486,7 @@ impl Rot {
                 }
                 self.c.kb_device = None;
                 self.c.output_runtime.clear();
+                self.update_child_env();
 
                 self.apply_input_config();
                 self.reset_idle_timer();

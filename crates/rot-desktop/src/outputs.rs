@@ -92,9 +92,19 @@ impl Transform {
     }
 }
 
+pub fn identity_key(make: &str, model: &str, serial: &str) -> String {
+    [make, model, serial]
+        .iter()
+        .map(|p| p.trim())
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct HeadCfg {
     pub name: String,
+    pub key: String,
     pub enabled: bool,
     pub mode: Option<Mode>,
     pub scale: f64,
@@ -123,8 +133,14 @@ fn head_from_ipc(o: &Json) -> Option<HeadCfg> {
             preferred: false,
         })
     });
+    let name = o.get("name")?.as_str()?.to_string();
     Some(HeadCfg {
-        name: o.get("name")?.as_str()?.to_string(),
+        key: o
+            .get("key")
+            .and_then(Json::as_str)
+            .filter(|k| !k.is_empty())
+            .map_or_else(|| name.clone(), str::to_string),
+        name,
         enabled: true,
         mode,
         scale: o.get("scale").and_then(Json::as_f64).unwrap_or(1.0),
@@ -140,7 +156,8 @@ fn head_from_ipc(o: &Json) -> Option<HeadCfg> {
 
 fn entry(c: &HeadCfg) -> Table {
     let mut t = Table::new();
-    t.insert("name".into(), Value::String(c.name.clone()));
+    let name = if c.key.is_empty() { &c.name } else { &c.key };
+    t.insert("name".into(), Value::String(name.clone()));
     t.insert(
         "enable".into(),
         Value::String(if c.enabled { "yes" } else { "no" }.into()),
@@ -157,15 +174,16 @@ fn entry(c: &HeadCfg) -> Table {
     t
 }
 
-pub fn upsert(existing: &[Value], fresh: Table) -> Vec<Value> {
+pub fn upsert(existing: &[Value], fresh: Table, connector: &str) -> Vec<Value> {
     let mut out: Vec<Value> = existing.to_vec();
-    let name = fresh
+    let key = fresh
         .get("name")
         .and_then(Value::as_str)
         .map(str::to_string);
-    let slot = out
-        .iter_mut()
-        .find(|v| v.get("name").and_then(Value::as_str) == name.as_deref());
+    let slot = out.iter_mut().find(|v| {
+        let n = v.get("name").and_then(Value::as_str);
+        n == key.as_deref() || n == Some(connector)
+    });
     match slot {
         Some(Value::Table(t)) => t.extend(fresh),
         _ => out.push(Value::Table(fresh)),
@@ -175,5 +193,5 @@ pub fn upsert(existing: &[Value], fresh: Table) -> Vec<Value> {
 
 pub fn merge(existing: &[Value], cfgs: &[HeadCfg]) -> Vec<Value> {
     cfgs.iter()
-        .fold(existing.to_vec(), |all, c| upsert(&all, entry(c)))
+        .fold(existing.to_vec(), |all, c| upsert(&all, entry(c), &c.name))
 }
