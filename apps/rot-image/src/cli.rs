@@ -12,6 +12,7 @@ pub const USAGE: &str = "\
 Usage: rot-image [OPTIONS] [FILE | FOLDER]...
        rot-image info FILE... [--json]
        rot-image convert IN OUT [--resize WxH|N%] [--rotate 90|180|270] [--flip h|v] [--quality N]
+       rot-image convert IN... --to FORMAT [--out-dir DIR] [--name PATTERN] [same options]
        rot-image thumbnail FILE...
 
 View pictures. A file opens with its folder as the browsing set; several files
@@ -26,7 +27,8 @@ Options:
 
 Subcommands run without a window:
   info        Print size, format and EXIF of each file (--json for machines).
-  convert     Re-encode IN as OUT (the format follows OUT's extension).
+  convert     Re-encode IN as OUT (the format follows OUT's extension), or
+              every IN as FORMAT; PATTERN may use {name} and {n}.
   thumbnail   Fill the shared thumbnail cache for the files.";
 
 #[derive(Serialize)]
@@ -106,33 +108,14 @@ fn parse_resize(spec: &str, w: u32, h: u32) -> Result<(u32, u32)> {
     }
 }
 
-fn convert(args: Vec<String>) -> Result<()> {
-    let mut files: Vec<PathBuf> = Vec::new();
-    let (mut resize, mut rotate, mut flip, mut quality) = (None, None, None, 90u8);
-    let mut it = args.into_iter();
-    while let Some(a) = it.next() {
-        let mut value = |name: &str| match it.next() {
-            Some(v) => Ok(v),
-            None => {
-                usage!("{name} needs a value");
-            }
-        };
-        match a.as_str() {
-            "--resize" => resize = Some(value("--resize")?),
-            "--rotate" => rotate = Some(value("--rotate")?),
-            "--flip" => flip = Some(value("--flip")?),
-            "--quality" => {
-                quality = value("--quality")?
-                    .parse()
-                    .context("--quality takes a number from 1 to 100")?;
-            }
-            other if other.starts_with("--") => usage!("unknown option {other}"),
-            _ => files.push(PathBuf::from(a)),
-        }
-    }
-    let [input, output] = files.as_slice() else {
-        usage!("convert takes exactly an input and an output file");
-    };
+struct Plan {
+    resize: Option<String>,
+    rotate: Option<String>,
+    flip: Option<String>,
+    quality: u8,
+}
+
+fn convert_one(input: &Path, output: &Path, plan: &Plan) -> Result<()> {
     let bytes = rot_sys::fsutil::read_bytes_capped(input, rot_codec::FILE_MAX_BYTES)
         .with_context(|| format!("reading {}", input.display()))?;
     let ext = input.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -145,14 +128,14 @@ fn convert(args: Vec<String>) -> Result<()> {
         .next()
         .context("the file has no frames")?;
     let mut ops = Vec::new();
-    match rotate.as_deref() {
+    match plan.rotate.as_deref() {
         None => {}
         Some("90") => ops.push(Op::Orient(edit::ROTATE_RIGHT)),
         Some("180") => ops.push(Op::Orient(edit::ROTATE_HALF)),
         Some("270") => ops.push(Op::Orient(edit::ROTATE_LEFT)),
         Some(_) => usage!("--rotate takes 90, 180 or 270"),
     }
-    match flip.as_deref() {
+    match plan.flip.as_deref() {
         None => {}
         Some("h") => ops.push(Op::Orient(edit::FLIP_H)),
         Some("v") => ops.push(Op::Orient(edit::FLIP_V)),
@@ -161,15 +144,89 @@ fn convert(args: Vec<String>) -> Result<()> {
     for op in ops {
         f = edit::apply(&f, &op)?;
     }
-    if let Some(spec) = resize {
-        let (w, h) = parse_resize(&spec, f.w, f.h)?;
+    if let Some(spec) = &plan.resize {
+        let (w, h) = parse_resize(spec, f.w, f.h)?;
         f = edit::apply(&f, &Op::Resize { w, h })?;
     }
-    let data = edit::encode(output, &f, quality.clamp(1, 100))?;
+    let data = edit::encode(output, &f, plan.quality.clamp(1, 100))?;
     rot_sys::fsutil::atomic_write(output, &data, 0o644)
         .with_context(|| format!("writing {}", output.display()))?;
     println!("{}", output.display());
     Ok(())
+}
+
+fn batch_target(input: &Path, dir: Option<&Path>, pattern: &str, to: &str, n: usize) -> PathBuf {
+    let stem = input
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    let name = pattern
+        .replace("{name}", &stem)
+        .replace("{n}", &n.to_string());
+    let folder = dir
+        .map(Path::to_path_buf)
+        .or_else(|| input.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    folder.join(format!("{name}.{to}"))
+}
+
+fn convert(args: Vec<String>) -> Result<()> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    let mut plan = Plan {
+        resize: None,
+        rotate: None,
+        flip: None,
+        quality: 90,
+    };
+    let (mut to, mut dir, mut pattern) = (None, None, "{name}".to_string());
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        let mut value = |name: &str| match it.next() {
+            Some(v) => Ok(v),
+            None => {
+                usage!("{name} needs a value");
+            }
+        };
+        match a.as_str() {
+            "--resize" => plan.resize = Some(value("--resize")?),
+            "--rotate" => plan.rotate = Some(value("--rotate")?),
+            "--flip" => plan.flip = Some(value("--flip")?),
+            "--to" => to = Some(value("--to")?),
+            "--out-dir" => dir = Some(PathBuf::from(value("--out-dir")?)),
+            "--name" => pattern = value("--name")?,
+            "--quality" => {
+                plan.quality = value("--quality")?
+                    .parse()
+                    .context("--quality takes a number from 1 to 100")?;
+            }
+            other if other.starts_with("--") => usage!("unknown option {other}"),
+            _ => files.push(PathBuf::from(a)),
+        }
+    }
+    match to {
+        Some(to) => {
+            if files.is_empty() {
+                usage!("convert --to needs at least one input file");
+            }
+            let mut failed = 0usize;
+            for (i, input) in files.iter().enumerate() {
+                let out = batch_target(input, dir.as_deref(), &pattern, &to, i + 1);
+                if let Err(e) = convert_one(input, &out, &plan) {
+                    failed += 1;
+                    eprintln!("rot-image: {}: {e:#}", input.display());
+                }
+            }
+            if failed > 0 {
+                anyhow::bail!("{failed} file(s) could not be converted");
+            }
+            Ok(())
+        }
+        None => {
+            let [input, output] = files.as_slice() else {
+                usage!("convert takes an input and an output file, or inputs with --to FORMAT");
+            };
+            convert_one(input, output, &plan)
+        }
+    }
 }
 
 fn thumbnail(args: Vec<String>) -> Result<()> {
