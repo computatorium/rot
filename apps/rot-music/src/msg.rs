@@ -21,6 +21,7 @@ pub struct LibraryScanned {
     pub save_error: Option<String>,
     pub offline: Vec<std::path::PathBuf>,
     pub truncated: bool,
+    pub stamps: Vec<(String, i64)>,
 }
 
 pub struct ScanProgress(pub Progress);

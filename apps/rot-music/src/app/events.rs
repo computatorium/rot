@@ -58,8 +58,10 @@ impl Music {
             let mut s = library::scan::scan(&folders, &previous, rot_core::fmt::now(), &report);
             let saved = library::save("library", &mut s.library);
             user.apply(&mut s.library);
+            let stamps = user.unstamped(&s.library);
             let ranks = base_ranks(&s.library);
             LibraryScanned {
+                stamps,
                 lib: s.library,
                 ranks,
                 dirs: s.dirs,
@@ -96,8 +98,12 @@ impl Music {
         self.rescan(ui);
     }
 
-    fn library_scanned(&mut self, ui: &mut Ui, s: LibraryScanned) {
+    fn library_scanned(&mut self, ui: &mut Ui, mut s: LibraryScanned) {
         self.scanning = false;
+        if !s.stamps.is_empty() {
+            self.user.stamp(std::mem::take(&mut s.stamps));
+            self.touch_user();
+        }
         ui.update(self.ids.status, |st| st.set_progress(None));
         if let Some(e) = s.save_error.clone() {
             self.problem(ui, e);
@@ -452,11 +458,11 @@ impl Music {
         let Some(c) = self.corpora.get_mut(corpus) else {
             return;
         };
-        let lib = std::sync::Arc::make_mut(&mut c.lib);
+        let lib = &c.lib;
         let mut paths: Vec<(String, String)> = Vec::new();
         for id in ids {
-            if let Some(r) = lib.recs.get_mut(*id as usize) {
-                r.rating = rating;
+            if let Some(r) = lib.recs.get(*id as usize) {
+                r.rating.set(rating);
                 let (loc, remote) = (r.location, r.remote);
                 paths.push((
                     lib.strings.get(loc).to_owned(),
@@ -522,13 +528,13 @@ impl Music {
         let Some(c) = self.corpora.get_mut(item.corpus) else {
             return;
         };
-        let lib = std::sync::Arc::make_mut(&mut c.lib);
-        let Some(r) = lib.recs.get_mut(id as usize) else {
+        let lib = &c.lib;
+        let Some(r) = lib.recs.get(id as usize) else {
             return;
         };
-        r.plays += 1;
-        r.last_played = now;
-        let (plays, last, loc) = (r.plays, r.last_played, r.location);
+        r.plays.set(r.plays.get() + 1);
+        r.last_played.set(now);
+        let (plays, last, loc) = (r.plays.get(), r.last_played.get(), r.location);
         let location = lib.strings.get(loc).to_owned();
         if let Some(job) = c.source.scrobble(&item.origin) {
             self.run_remote("plex-scrobble", job);

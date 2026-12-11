@@ -4,7 +4,7 @@ use rot_plex::stream::track_gain;
 use rot_plex::{Library as PlexLibrary, MediaKind, Metadata, PlexError, Session, Sort, StreamKind};
 
 use crate::library::scan::Progress;
-use crate::library::{Format, Interner, Library, MULTI, Rec};
+use crate::library::{Format, Interner, Library, MULTI, Rec, Stamp, Tally};
 
 pub fn name(machine: &str, library_key: &str) -> String {
     format!("plex-{machine}-{library_key}")
@@ -91,9 +91,9 @@ fn rec_of(
         added: t.added_at,
         format: Format::from_name(codec).unwrap_or_default(),
         gain_track: gain,
-        rating: t.user_rating.map_or(0, |r| (r + 0.5) as u32),
-        plays: t.view_count,
-        last_played: t.last_viewed_at,
+        rating: Tally::new(t.user_rating.map_or(0, |r| (r + 0.5) as u32)),
+        plays: Tally::new(t.view_count),
+        last_played: Stamp::new(t.last_viewed_at),
         ..Rec::default()
     })
 }

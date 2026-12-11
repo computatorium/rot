@@ -6,7 +6,7 @@ pub mod user;
 
 use std::sync::Arc;
 
-pub use rec::{AUDIO_EXTENSIONS, Art, Format, Rec};
+pub use rec::{AUDIO_EXTENSIONS, Art, Format, Rec, Stamp, Tally};
 pub use store::{load, save};
 pub use strings::{Interner, StrId, Strings};
 

@@ -361,9 +361,9 @@ impl Field {
                     Cow::Owned(bytes(r.size))
                 }
             }
-            Field::Rating => Cow::Borrowed(stars(r.rating)),
-            Field::Plays => nonzero(r.plays),
-            Field::LastPlayed => date(r.last_played),
+            Field::Rating => Cow::Borrowed(stars(r.rating.get())),
+            Field::Plays => nonzero(r.plays.get()),
+            Field::LastPlayed => date(r.last_played.get()),
             Field::Added => date(r.added),
             Field::Modified => date(i64::try_from(r.mtime).unwrap_or(0)),
             Field::Gain => match r.gain(false) {
@@ -386,9 +386,9 @@ impl Field {
             Field::BitDepth => n(r.bit_depth),
             Field::Channels => n(r.channels),
             Field::Size => (r.size != 0).then_some(r.size as f64),
-            Field::Rating => Some(f64::from(r.rating) / 2.0),
-            Field::Plays => Some(f64::from(r.plays)),
-            Field::LastPlayed => (r.last_played != 0).then_some(r.last_played as f64),
+            Field::Rating => Some(f64::from(r.rating.get()) / 2.0),
+            Field::Plays => Some(f64::from(r.plays.get())),
+            Field::LastPlayed => (r.last_played.get() != 0).then_some(r.last_played.get() as f64),
             Field::Added => (r.added != 0).then_some(r.added as f64),
             Field::Modified => (r.mtime != 0).then_some(r.mtime as f64),
             Field::Gain => r.gain(false).map(f64::from),
