@@ -84,7 +84,7 @@ impl Button {
     fn look(&self, cx: &crate::PaintCx<'_, '_>) -> crate::Look {
         let mut look = cx.look(self.family(cx.theme));
         if self.style == ButtonStyle::Primary && !cx.disabled {
-            let (on, accent) = (look.selection_text, look.selection);
+            let (on, accent) = (look.inverse_text, look.inverse);
             look.bg = Some(accent);
             look.bg_hover = Some(accent.mix(&on, crate::theme::HOVER_MIX));
             look.bg_pressed = Some(accent.mix(&look.fg, crate::theme::HOVER_MIX));

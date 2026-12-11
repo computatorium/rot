@@ -485,8 +485,9 @@ impl Widget for TextInput {
                         return;
                     }
                     cx.painter.set_clip(rp);
-                    cx.painter.fill(rp, look.selection);
-                    cx.painter.text(cx.text, l, pxo, pyo, look.selection_text);
+                    cx.painter
+                        .fill(rp, look.text_selection(cx.focused && cx.window_focused));
+                    cx.painter.text(cx.text, l, pxo, pyo, look.fg);
                 });
                 cx.painter.set_clip(text_clip);
             }

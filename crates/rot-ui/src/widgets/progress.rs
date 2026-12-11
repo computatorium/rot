@@ -115,9 +115,9 @@ pub(crate) fn paint_bar(
     let fill = if cx.disabled {
         look.muted
     } else {
-        look.selection
+        look.inverse
     };
-    let (fg, on) = (look.fg, look.selection_text);
+    let (fg, on) = (look.fg, look.inverse_text);
     match value {
         Some(v) => {
             let w = fill_px(v, inner.w());

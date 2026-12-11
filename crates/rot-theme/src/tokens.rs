@@ -196,6 +196,10 @@ pub(crate) const TEXT_CONTRAST: f64 = 4.5;
 
 pub(crate) const INDICATOR_CONTRAST: f64 = 3.0;
 
+const QUIET_MIX: f64 = 0.16;
+
+const SOFT_MIX: f64 = 0.32;
+
 pub const WEIGHT_REGULAR: f32 = 400.0;
 
 pub const WEIGHT_STRONG: f32 = 600.0;
@@ -368,6 +372,10 @@ pub struct Tokens {
 
     pub accent_fg: Rgba,
 
+    pub selection_quiet: Rgba,
+
+    pub selection_soft: Rgba,
+
     pub console: [Rgba; 16],
     pub typography: Typography,
     pub density: Density,
@@ -398,6 +406,10 @@ impl Tokens {
             colors.accent_text =
                 Rgba::text_on(&ring, &[colors.background, colors.text], TEXT_CONTRAST);
         }
+        colors.selection = colors.accent;
+        colors.selection_text = colors.accent_text;
+        let selection_quiet = colors.surface.mix(&colors.text, QUIET_MIX);
+        let selection_soft = colors.sunken.mix(&colors.selection, SOFT_MIX);
         let accent_fg = colors
             .accent
             .ensure_contrast(&colors.background, TEXT_CONTRAST);
@@ -477,6 +489,8 @@ impl Tokens {
             console: palette.console.unwrap_or(colors.ansi),
             colors,
             accent_fg,
+            selection_quiet,
+            selection_soft,
             typography,
             density,
             spacing: density.spacing(),

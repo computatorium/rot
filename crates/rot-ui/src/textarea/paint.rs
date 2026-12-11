@@ -254,8 +254,9 @@ impl TextArea {
                     continue;
                 }
                 cx.painter.set_clip(r);
-                cx.painter.fill(r, look.selection);
-                cx.painter.text(cx.text, src, oxp, oyp, look.selection_text);
+                cx.painter
+                    .fill(r, look.text_selection(cx.focused && cx.window_focused));
+                cx.painter.text(cx.text, src, oxp, oyp, look.fg);
             }
             cx.painter.set_clip(clip);
         }

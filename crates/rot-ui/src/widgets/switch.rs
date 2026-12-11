@@ -96,7 +96,7 @@ impl Widget for Switch {
         let bw = cx.line(m.border);
         let sw = (bw as f32).max(1.0);
         let (fill, edge, knob) = if self.on {
-            (look.selection, look.selection, look.selection_text)
+            (look.inverse, look.inverse, look.inverse_text)
         } else {
             let base = if cx.hovered { look.bg_hover } else { look.bg };
             (
