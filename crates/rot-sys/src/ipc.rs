@@ -220,12 +220,13 @@ impl Listener {
                     }
                     let slot = Slot(clients.clone());
                     let handle = handle.clone();
-                    let spawned = std::thread::Builder::new()
-                        .name(client_name.clone())
-                        .spawn(move || {
-                            let _slot = slot;
-                            handle(stream, peer);
-                        });
+                    let spawned =
+                        std::thread::Builder::new()
+                            .name(client_name.clone())
+                            .spawn(move || {
+                                let _slot = slot;
+                                handle(stream, peer);
+                            });
                     drop(spawned);
                 }
             })

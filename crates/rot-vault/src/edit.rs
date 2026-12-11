@@ -169,7 +169,12 @@ pub fn subdomains_of(entry: &Entry) -> bool {
 
 fn store_options(entry: &mut Entry, preset: Option<String>, subdomains: bool, now: i64) {
     store_custom(entry, PRESET_KEY, preset, now);
-    store_custom(entry, SUBDOMAINS_KEY, subdomains.then(|| ON.to_string()), now);
+    store_custom(
+        entry,
+        SUBDOMAINS_KEY,
+        subdomains.then(|| ON.to_string()),
+        now,
+    );
 }
 
 fn stored(protect: bool, text: String) -> Value {

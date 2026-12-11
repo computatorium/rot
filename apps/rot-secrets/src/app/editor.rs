@@ -894,7 +894,9 @@ impl Secrets {
             text_of(ui, e.password),
             ui.get(e.notes).map(TextArea::text).unwrap_or_default(),
             ui.get(e.favourite).is_some_and(Checkbox::value).to_string(),
-            ui.get(e.subdomains).is_some_and(Checkbox::value).to_string(),
+            ui.get(e.subdomains)
+                .is_some_and(Checkbox::value)
+                .to_string(),
             pick(e.folder).to_string(),
             ui.get(e.expires).is_some_and(Checkbox::value).to_string(),
             ui.get(e.date)

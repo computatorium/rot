@@ -337,7 +337,8 @@ impl PortalIface {
         #[zbus(connection)] conn: &Connection,
     ) -> (u32, HashMap<String, OwnedValue>) {
         let done = |code| (code, HashMap::new());
-        if app_id.is_empty() || app_id.len() > MAX_APP_ID || !Self::from_frontend(conn, &hdr).await {
+        if app_id.is_empty() || app_id.len() > MAX_APP_ID || !Self::from_frontend(conn, &hdr).await
+        {
             return done(PORTAL_FAILED);
         }
         if !self.shared.state().open {

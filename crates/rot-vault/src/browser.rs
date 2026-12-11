@@ -94,7 +94,8 @@ impl Association {
 
     fn of(id: &str, stored: Stored) -> Option<Self> {
         let key = Zeroizing::new(BASE64.decode(stored.key.as_bytes()).ok()?);
-        let mut found = Association::new(id, &key, &stored.browser, &stored.caller, stored.created)?;
+        let mut found =
+            Association::new(id, &key, &stored.browser, &stored.caller, stored.created)?;
         found.sites = stored.sites;
         Some(found)
     }
@@ -194,7 +195,10 @@ impl Session {
         );
         let at = rot_core::fmt::now();
         let meta = self.meta_mut();
-        let known = meta.custom_data.iter().filter(|(k, _)| k.starts_with(PREFIX));
+        let known = meta
+            .custom_data
+            .iter()
+            .filter(|(k, _)| k.starts_with(PREFIX));
         if known.count() >= MAX_ASSOCIATIONS && !meta.custom_data.iter().any(|(k, _)| *k == name) {
             return Err(VaultError::Invalid(
                 "too many browsers are connected; remove one first".into(),
@@ -232,7 +236,13 @@ impl Session {
 
     pub fn browser_disconnect(&mut self, id: &str) -> bool {
         let name = format!("{PREFIX}{}", id.to_ascii_lowercase());
-        if !self.database().meta.custom_data.iter().any(|(k, _)| *k == name) {
+        if !self
+            .database()
+            .meta
+            .custom_data
+            .iter()
+            .any(|(k, _)| *k == name)
+        {
             return false;
         }
         let at = rot_core::fmt::now();

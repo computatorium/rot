@@ -173,11 +173,8 @@ async fn signals(conn: &Connection) -> Result<Signals> {
             .build())
     };
     let expected = owner.to_string();
-    let from_server = move |m: &zbus::Message| {
-        m.header()
-            .sender()
-            .is_some_and(|s| s.as_str() == expected)
-    };
+    let from_server =
+        move |m: &zbus::Message| m.header().sender().is_some_and(|s| s.as_str() == expected);
     let from_server_too = from_server.clone();
     let stream = |r| async move {
         MessageStream::for_match_rule(r, conn, None)
@@ -189,11 +186,13 @@ async fn signals(conn: &Connection) -> Result<Signals> {
         let (id, key): (u32, String) = m.body().deserialize().ok()?;
         Some(Signal::Action(id, key))
     });
-    let closed = stream(rule("NotificationClosed")?).await?.filter_map(move |m| {
-        let m = m.ok().filter(|m| from_server_too(m))?;
-        let (id, _reason): (u32, u32) = m.body().deserialize().ok()?;
-        Some(Signal::Closed(id))
-    });
+    let closed = stream(rule("NotificationClosed")?)
+        .await?
+        .filter_map(move |m| {
+            let m = m.ok().filter(|m| from_server_too(m))?;
+            let (id, _reason): (u32, u32) = m.body().deserialize().ok()?;
+            Some(Signal::Closed(id))
+        });
     Ok(Box::pin(actions.race(closed)))
 }
 

@@ -6,8 +6,8 @@ use rot_kdbx::{Value, keeagent};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_sys::secret::Secret;
-use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
+use serde::de::{Deserializer, MapAccess, SeqAccess, Visitor};
 use zeroize::Zeroizing;
 
 use super::{ARCHIVE_OUTPUT, Record, run, tool_error};

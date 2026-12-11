@@ -50,7 +50,13 @@ pub fn run(ctx: &Ctx, a: &Browser) -> Result<()> {
                 .collect();
             emit(ctx.json(), &rows, |rows| {
                 for r in rows {
-                    println!("{}  {}  {}  {}", r.id, r.browser, r.fingerprint, r.sites.join(", "));
+                    println!(
+                        "{}  {}  {}  {}",
+                        r.id,
+                        r.browser,
+                        r.fingerprint,
+                        r.sites.join(", ")
+                    );
                 }
             })
         }

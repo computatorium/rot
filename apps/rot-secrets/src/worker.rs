@@ -325,9 +325,8 @@ struct State {
 
 impl State {
     fn hold(&mut self, quick: Option<Held>) {
-        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = quick
-            .as_ref()
-            .map(|h| (h.vault().to_path_buf(), h.until()));
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner) =
+            quick.as_ref().map(|h| (h.vault().to_path_buf(), h.until()));
         self.quick = quick;
     }
 

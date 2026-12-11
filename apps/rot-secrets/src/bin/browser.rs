@@ -39,7 +39,9 @@ fn main() -> ExitCode {
         }
         let reply = vault.as_mut().and_then(|v| {
             ipc::write_frame(v, &request, Order::Native).ok()?;
-            ipc::read_frame(v, MAX_MESSAGE, Order::Native).ok().flatten()
+            ipc::read_frame(v, MAX_MESSAGE, Order::Native)
+                .ok()
+                .flatten()
         });
         let sent = match &reply {
             Some(body) => ipc::write_frame(&mut output, body, Order::Native),

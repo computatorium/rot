@@ -276,7 +276,8 @@ impl Resident {
                     self.lock(host, "Locked with the screen.", false);
                 }
             }
-            SessionEvent::Sleep(false) | SessionEvent::Unlock | SessionEvent::LockedHint(false) => {}
+            SessionEvent::Sleep(false) | SessionEvent::Unlock | SessionEvent::LockedHint(false) => {
+            }
         }
     }
 

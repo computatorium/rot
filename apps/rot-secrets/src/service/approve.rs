@@ -112,13 +112,19 @@ fn build(ui: &mut Ui, request: &Request) -> (Id<Button>, Id<Button>) {
             Label::new(name.clone()).tone(Tone::Muted),
             Layout::default(),
         );
-        ui.add(row.value, Label::new(value.clone()).wrap(true), Layout::default());
+        ui.add(
+            row.value,
+            Label::new(value.clone()).wrap(true),
+            Layout::default(),
+        );
     }
     ui.add(
         root,
-        Label::new("Nothing is shared unless you allow it. The request is denied after 30 seconds.")
-            .tone(Tone::Muted)
-            .wrap(true),
+        Label::new(
+            "Nothing is shared unless you allow it. The request is denied after 30 seconds.",
+        )
+        .tone(Tone::Muted)
+        .wrap(true),
         Layout::default(),
     );
     let foot = ui.add(root, Container::new(), Layout::row().gap(Space::Sm));
@@ -178,7 +184,11 @@ impl Dialogs {
             }
             let mut ui = Ui::new(tokens);
             let (allow, deny) = build(&mut ui, &request);
-            match host.open(WindowSpec::layer("Secrets approval", layer(tokens)), None, ui) {
+            match host.open(
+                WindowSpec::layer("Secrets approval", layer(tokens)),
+                None,
+                ui,
+            ) {
                 Ok(surface) => {
                     self.serial += 1;
                     waker.send_after(left, Timeout(self.serial));
@@ -206,13 +216,7 @@ impl Dialogs {
         self.next(host, tokens, waker);
     }
 
-    pub fn event(
-        &mut self,
-        host: &mut Host<'_>,
-        tokens: &Tokens,
-        waker: &Waker,
-        e: &Event,
-    ) {
+    pub fn event(&mut self, host: &mut Host<'_>, tokens: &Tokens, waker: &Waker, e: &Event) {
         let Some(active) = &self.active else { return };
         match e {
             Event::Clicked(w) if *w == active.allow.id() => self.finish(host, tokens, waker, true),
@@ -222,7 +226,13 @@ impl Dialogs {
         }
     }
 
-    pub fn closed(&mut self, host: &mut Host<'_>, tokens: &Tokens, waker: &Waker, surface: SurfaceId) {
+    pub fn closed(
+        &mut self,
+        host: &mut Host<'_>,
+        tokens: &Tokens,
+        waker: &Waker,
+        surface: SurfaceId,
+    ) {
         if self.owns(surface) {
             if let Some(active) = self.active.take() {
                 let _ = active.reply.try_send(false);

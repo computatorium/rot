@@ -124,11 +124,9 @@ impl Shared {
             (
                 "Program".to_string(),
                 match &client.exe {
-                    Some(exe) => format!(
-                        "{} ({})",
-                        approve::program_name(Some(exe)),
-                        exe.display()
-                    ),
+                    Some(exe) => {
+                        format!("{} ({})", approve::program_name(Some(exe)), exe.display())
+                    }
                     None => approve::program_name(None),
                 },
             ),

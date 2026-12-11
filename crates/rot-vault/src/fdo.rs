@@ -370,13 +370,7 @@ impl Session {
         Ok(())
     }
 
-    pub fn fdo_set_label(
-        &mut self,
-        root: &Root,
-        id: Uuid,
-        label: String,
-        at: i64,
-    ) -> Result<()> {
+    pub fn fdo_set_label(&mut self, root: &Root, id: Uuid, label: String, at: i64) -> Result<()> {
         check_text(&label, "label")?;
         let db = self.database_mut();
         exposed_entry(db, root, id)?;
