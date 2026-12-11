@@ -269,6 +269,11 @@ pub struct Input {
     pub crop: Crop,
 }
 
+pub fn media_url(p: &Path) -> String {
+    let abs = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    format!("file:{}", abs.display())
+}
+
 fn s(v: &[&str]) -> Vec<String> {
     v.iter().map(|a| (*a).to_string()).collect()
 }
@@ -385,7 +390,7 @@ pub fn segment_args(plan: &Plan, hw: Hw, input: &Input, out: &Path) -> Vec<Strin
         }
     }
     a.extend(s(&["-y"]));
-    a.push(out.display().to_string());
+    a.push(media_url(out));
     a
 }
 
@@ -430,14 +435,14 @@ pub fn join_args(plan: &Plan, out: &Path) -> Vec<String> {
         Container::Mkv | Container::Webm => a.extend(s(&["-c", "copy"])),
     }
     a.extend(s(&["-y"]));
-    a.push(out.display().to_string());
+    a.push(media_url(out));
     a
 }
 
 pub fn concat_list(parts: &[PathBuf]) -> Vec<u8> {
     let mut list = String::new();
     for p in parts {
-        let quoted = p.display().to_string().replace('\'', "'\\''");
+        let quoted = media_url(p).replace('\'', "'\\''");
         list.push_str(&format!("file '{quoted}'\n"));
     }
     list.into_bytes()

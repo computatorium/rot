@@ -15,7 +15,7 @@ use crate::desk::{self, Rect};
 use crate::encode::{self, Crop, Hw, Input, PixelFormat, Plan, Volume};
 use crate::grab::{Grabber, Next, Raw, Source, upright};
 use crate::overlay::{Mode, Picked, Purpose};
-use crate::shot::{self, config, grab_all, select};
+use crate::shot::{config, grab_all, select};
 use crate::{RecordOpts, countdown, flag, tray};
 
 const PROBATION: Duration = Duration::from_secs(3);
@@ -194,15 +194,25 @@ pub fn run(o: &RecordOpts) -> Result<()> {
     let Some(target) = choose(o)? else {
         return Ok(());
     };
-    let out = match &o.output {
-        Some(p) => p.clone(),
-        None => shot::default_path(cfg.dir(), &cfg.filename, plan.container.ext())?,
+    let (out, reserved) = match &o.output {
+        Some(p) => (std::path::absolute(p).unwrap_or_else(|_| p.clone()), false),
+        None => (
+            deliver::reserve(&cfg.dir(), &deliver::stamp(&cfg.filename), plan.container.ext())?,
+            true,
+        ),
+    };
+    let release = |out: &Path| {
+        if reserved && std::fs::metadata(out).is_ok_and(|m| m.len() == 0) {
+            let _ = std::fs::remove_file(out);
+        }
     };
     let count = o.countdown.unwrap_or(cfg.countdown);
-    if count > 0 && !countdown::run(count, target.screen.clone())? {
+    let go = count == 0 || countdown::run(count, target.screen.clone()).inspect_err(|_| release(&out))?;
+    if !go {
+        release(&out);
         return Ok(());
     }
-    let done = record(plan.clone(), target, cursor, &out)?;
+    let done = record(plan.clone(), target, cursor, &out).inspect_err(|_| release(&out))?;
     let size_bytes = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
     let report = Report {
         path: out.clone(),

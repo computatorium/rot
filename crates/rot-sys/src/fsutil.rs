@@ -230,6 +230,15 @@ fn xdg_dir(var: &str, fallback: &str) -> Result<PathBuf> {
     Ok(home()?.join(fallback))
 }
 
+pub fn create_new(path: &Path, mode: u32) -> io::Result<File> {
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .mode(mode)
+        .open(path)
+}
+
 pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
     let (cf, ct) = (c(from)?, c(to)?);

@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -268,7 +267,3 @@ pub fn pick(json: bool) -> Result<()> {
     })
 }
 
-pub fn default_path(dir: PathBuf, pattern: &str, ext: &str) -> Result<PathBuf> {
-    std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
-    deliver::free_name(&dir, &deliver::stamp(pattern), ext)
-}

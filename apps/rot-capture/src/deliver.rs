@@ -57,15 +57,18 @@ pub fn stamp(pattern: &str) -> String {
     }
 }
 
-pub fn free_name(dir: &Path, stem: &str, ext: &str) -> Result<PathBuf> {
-    let first = dir.join(format!("{stem}.{ext}"));
-    if !first.exists() {
-        return Ok(first);
-    }
-    for n in 2..MAX_NAME_TRIES {
-        let p = dir.join(format!("{stem} {n}.{ext}"));
-        if !p.exists() {
-            return Ok(p);
+pub fn reserve(dir: &Path, stem: &str, ext: &str) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    for n in 1..MAX_NAME_TRIES {
+        let p = if n == 1 {
+            dir.join(format!("{stem}.{ext}"))
+        } else {
+            dir.join(format!("{stem} {n}.{ext}"))
+        };
+        match rot_sys::fsutil::create_new(&p, FILE_MODE) {
+            Ok(_) => return Ok(p),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e).with_context(|| format!("cannot create {}", p.display())),
         }
     }
     bail!("no free file name for {stem}.{ext} in {}", dir.display())
@@ -97,10 +100,11 @@ pub fn deliver(px: &Pixels, out: &Out) -> Result<Delivered> {
     let bytes = encode(px, out.format, out.quality)?;
     let path = match &out.target {
         Target::Folder { dir, pattern } => {
-            std::fs::create_dir_all(dir)
-                .with_context(|| format!("cannot create {}", dir.display()))?;
-            let p = free_name(dir, &stamp(pattern), codec.extension())?;
-            rot_sys::fsutil::atomic_write(&p, &bytes, FILE_MODE)?;
+            let p = reserve(dir, &stamp(pattern), codec.extension())?;
+            if let Err(e) = rot_sys::fsutil::atomic_write(&p, &bytes, FILE_MODE) {
+                let _ = std::fs::remove_file(&p);
+                return Err(e);
+            }
             Some(p)
         }
         Target::File(p) => {
