@@ -3,6 +3,8 @@ pub mod approve;
 pub mod browser;
 pub mod dbus;
 pub mod fprint;
+pub mod nm_agent;
+pub mod nm_prompt;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
