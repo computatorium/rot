@@ -30,7 +30,6 @@ exceptions = [
   { allow = ["AGPL-3.0"], crate = "mupdf-sys" },
   { allow = ["LGPL-2.1"], crate = "libmpv2" },
   { allow = ["LGPL-2.1"], crate = "libmpv2-sys" },
-  { allow = ["WTFPL"], crate = "terminfo" },
 ]
 
 [licenses.private]
