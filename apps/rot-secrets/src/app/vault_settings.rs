@@ -1,5 +1,6 @@
 use rot_core::schema::{PathKind, Ty};
 use rot_kdbx::yubikey::Slot;
+use rot_ui::StatusReport;
 use rot_ui::fields::Field;
 use rot_ui::{
     Align, Button, ButtonRole, Checkbox, ComboBox, Container, DialogButton, DialogLogic,

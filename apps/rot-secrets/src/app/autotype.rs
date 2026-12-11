@@ -1,3 +1,4 @@
+use rot_ui::StatusReport;
 use std::time::Duration;
 
 use rot_kdbx::{Association, AutoType};

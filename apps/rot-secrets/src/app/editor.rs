@@ -1,3 +1,4 @@
+use rot_ui::StatusReport;
 use std::path::PathBuf;
 
 use rot_core::locale::{self, CivilDate, DateStyle};

@@ -159,11 +159,7 @@ impl CanvasDelegate for Grid {
                 let gx = x + (self.cell - l.width()).max(0.0) / 2.0;
                 let gy = y + (self.cell - l.height()).max(0.0) / 2.0;
                 let p = to_px(Bounds::new(gx, gy, gx + l.width(), gy + l.height()));
-                let ink = if selected {
-                    on_tint
-                } else {
-                    colors.text
-                };
+                let ink = if selected { on_tint } else { colors.text };
                 cx.painter.text(cx.text, &l, p.x0 as f32, p.y0 as f32, ink);
             }
         }

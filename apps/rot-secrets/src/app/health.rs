@@ -1,3 +1,4 @@
+use rot_ui::StatusReport;
 use std::collections::HashMap;
 
 use rot_sys::cancel::CancelToken;

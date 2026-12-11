@@ -1,3 +1,4 @@
+use rot_ui::StatusReport;
 use rot_ui::{
     ButtonRole, ClipData, ComboBox, DialogBody, DialogButton, DialogResult, DialogSpec,
     DialogWidth, DragActions, DragIcon, Layout, MESSAGE_CONFIRM, MessageDialog, Point, Ui,
