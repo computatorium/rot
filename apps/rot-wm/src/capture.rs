@@ -14,8 +14,8 @@ use smithay::reexports::calloop::{Interest, Mode, PostAction};
 use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::zwlr_screencopy_frame_v1::{
     self, ZwlrScreencopyFrameV1,
 };
-use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_shm};
 use smithay::reexports::wayland_server::backend::ClientId;
+use smithay::reexports::wayland_server::protocol::{wl_buffer::WlBuffer, wl_shm};
 use smithay::reexports::wayland_server::{Client, DisplayHandle, Resource};
 use smithay::utils::{Buffer as BufferCoord, Physical, Rectangle, Size, Transform};
 use smithay::wayland::foreign_toplevel_list::ForeignToplevelHandle;
@@ -381,7 +381,12 @@ where
     let Reply::Ext { session, .. } = &p.reply else {
         return Ok(None);
     };
-    let Some(tracked) = c.capture.sessions.iter_mut().find(|t| t.session == *session) else {
+    let Some(tracked) = c
+        .capture
+        .sessions
+        .iter_mut()
+        .find(|t| t.session == *session)
+    else {
         return Ok(None);
     };
     let fresh = tracked.damage.is_none() || tracked.canvas.is_none();
@@ -418,7 +423,12 @@ fn session_damage<E: smithay::backend::renderer::element::Element>(
     let Reply::Ext { session, .. } = &p.reply else {
         return Some(Damage::Full);
     };
-    let Some(tracked) = c.capture.sessions.iter_mut().find(|t| t.session == *session) else {
+    let Some(tracked) = c
+        .capture
+        .sessions
+        .iter_mut()
+        .find(|t| t.session == *session)
+    else {
         return Some(Damage::Full);
     };
     let fresh = tracked.damage.is_none();
@@ -618,9 +628,13 @@ fn read_back(
         let pool = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
         for rect in rects {
             let x0 = usize::try_from(rect.loc.x).unwrap_or(0).min(w);
-            let x1 = usize::try_from(rect.loc.x + rect.size.w).unwrap_or(0).min(w);
+            let x1 = usize::try_from(rect.loc.x + rect.size.w)
+                .unwrap_or(0)
+                .min(w);
             let y0 = usize::try_from(rect.loc.y).unwrap_or(0).min(h);
-            let y1 = usize::try_from(rect.loc.y + rect.size.h).unwrap_or(0).min(h);
+            let y1 = usize::try_from(rect.loc.y + rect.size.h)
+                .unwrap_or(0)
+                .min(h);
             let (a, b) = (x0 * 4, x1 * 4);
             for y in y0..y1 {
                 let src = y

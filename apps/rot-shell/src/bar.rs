@@ -737,9 +737,8 @@ impl Bar {
         }
         if let Some(t) = &mut self.capture {
             let others = m.capturing.others();
-            let content = (!others.is_empty()).then(|| {
-                Content::icon("media-record-symbolic", "rec", others.join(", "))
-            });
+            let content = (!others.is_empty())
+                .then(|| Content::icon("media-record-symbolic", "rec", others.join(", ")));
             t.set(ui, &colors, content, Tone::Normal, Level::Critical);
         }
         if let Some(t) = &mut self.bell {

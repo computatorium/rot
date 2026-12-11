@@ -780,7 +780,10 @@ impl Feed {
 
     pub fn finish(mut self, grace: Duration) -> Result<Finished> {
         drop(self.stdin.take());
-        let mut child = self.child.take().context("the program was already reaped")?;
+        let mut child = self
+            .child
+            .take()
+            .context("the program was already reaped")?;
         let start = Instant::now();
         let mut interrupt = Some(start + grace);
         let deadline = start + grace * 2;
