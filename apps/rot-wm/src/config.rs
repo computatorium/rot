@@ -18,9 +18,30 @@ pub const MIGRATIONS: Migrations<'static> = &[
     migrate_rule_tags,
     migrate_swipe_fingers,
     migrate_pointer,
+    migrate_capture,
 ];
 
 const DEFAULT_TAGS: usize = 9;
+
+fn migrate_capture(t: &mut toml::Table) {
+    use toml::Value;
+    t.remove("screenshot");
+    let Some(Value::Table(bindings)) = t.get_mut("bindings") else {
+        return;
+    };
+    for (_, v) in bindings.iter_mut() {
+        let Value::String(action) = v else {
+            continue;
+        };
+        let renamed = match action.split_whitespace().collect::<Vec<_>>().as_slice() {
+            ["screenshot", "area"] => "capture region",
+            ["screenshot", "window"] => "capture window",
+            ["screenshot", "output"] => "capture output",
+            _ => continue,
+        };
+        *v = Value::String(renamed.to_string());
+    }
+}
 
 fn migrate_pointer(t: &mut toml::Table) {
     use toml::Value;
@@ -185,15 +206,6 @@ pub struct Config {
     pub accessibility: Accessibility,
     pub privacy: Privacy,
     pub background: Background,
-    pub screenshot: Screenshot,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Screenshot {
-    pub folder: String,
-
-    pub copy: bool,
 }
 
 pub fn parse_clock(text: &str) -> Option<u32> {

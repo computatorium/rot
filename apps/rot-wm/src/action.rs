@@ -8,10 +8,37 @@ use xkbcommon::xkb::{self, Keysym};
 pub const MAX_TAGS: u8 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Shot {
-    Output,
-    Area,
+pub enum Capture {
+    Region,
     Window,
+    Output,
+    All,
+    Record,
+}
+
+impl Capture {
+    pub const NAMES: &'static [&'static str] = &["region", "window", "output", "all", "record"];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Capture::Region => "region",
+            Capture::Window => "window",
+            Capture::Output => "output",
+            Capture::All => "all",
+            Capture::Record => "record",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Capture> {
+        Some(match s {
+            "region" => Capture::Region,
+            "window" => Capture::Window,
+            "output" => Capture::Output,
+            "all" => Capture::All,
+            "record" => Capture::Record,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -148,7 +175,7 @@ pub enum Action {
 
     Lock,
 
-    Screenshot(Shot),
+    Capture(Capture),
 
     Magnify(Magnify),
 
@@ -237,7 +264,7 @@ impl Action {
             "switcher" => ArgKind::Choice(&["next", "prev"]),
             "grab" => ArgKind::Choice(&["move", "resize"]),
             "pip" | "osk" | "dpms" => ArgKind::Choice(ON_OFF),
-            "screenshot" => ArgKind::Choice(&["output", "area", "window"]),
+            "capture" => ArgKind::Choice(Capture::NAMES),
             "keyboard_layout" => ArgKind::Choice(&["next", "prev"]),
             "magnify" => ArgKind::Choice(&["in", "out", "reset"]),
             "focus" => ArgKind::Choice(&["next", "prev", "left", "right", "up", "down"]),
@@ -271,7 +298,7 @@ impl Action {
         "view_relative",
         "dpms",
         "lock",
-        "screenshot",
+        "capture",
         "magnify",
         "move_to_tag",
         "toggle_tag",
@@ -515,11 +542,9 @@ impl FromStr for Action {
                 _ => Err(format!("{verb}: expected on, off or toggle")),
             }),
             "lock" => no_args(Action::Lock),
-            "screenshot" => one_arg(match arg {
-                Some("output") => Ok(Action::Screenshot(Shot::Output)),
-                Some("area") => Ok(Action::Screenshot(Shot::Area)),
-                Some("window") => Ok(Action::Screenshot(Shot::Window)),
-                _ => Err(format!("{verb}: expected output, area or window")),
+            "capture" => one_arg(match arg.and_then(Capture::parse) {
+                Some(c) => Ok(Action::Capture(c)),
+                None => Err(format!("{verb}: expected region, window, output, all or record")),
             }),
             "magnify" => one_arg(match arg {
                 Some("in") => Ok(Action::Magnify(Magnify::In)),

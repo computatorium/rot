@@ -52,7 +52,10 @@ pub enum Reply {
         frame: ZwlrScreencopyFrameV1,
         with_damage: bool,
     },
-    Ext(Frame),
+    Ext {
+        frame: Frame,
+        session: SessionRef,
+    },
 }
 
 pub struct Pending {
@@ -63,9 +66,15 @@ pub struct Pending {
     pub wait_damage: bool,
 }
 
+struct Tracked {
+    session: Session,
+    size: Size<i32, BufferCoord>,
+    damage: Option<OutputDamageTracker>,
+}
+
 pub struct Capture {
     pending: Vec<Pending>,
-    sessions: Vec<(Session, Size<i32, BufferCoord>)>,
+    sessions: Vec<Tracked>,
     ext: ImageCopyCaptureState,
     output_sources: OutputCaptureSourceState,
     toplevel_sources: ToplevelCaptureSourceState,
@@ -88,7 +97,11 @@ impl Capture {
         }
     }
 
-    pub fn push(&mut self, p: Pending) {
+    pub fn push(&mut self, p: Pending, locked: bool) {
+        if locked {
+            fail(p.reply, CaptureFailureReason::Stopped);
+            return;
+        }
         let owner = p.buffer.client().map(|c| c.id());
         let held = self
             .pending
@@ -96,7 +109,7 @@ impl Capture {
             .filter(|q| q.buffer.client().map(|c| c.id()) == owner)
             .count();
         if held >= PENDING_PER_CLIENT {
-            fail(p.reply);
+            fail(p.reply, CaptureFailureReason::Unknown);
             return;
         }
         self.pending.push(p);
@@ -113,8 +126,15 @@ impl Capture {
             .partition(|p| p.target.what == What::Output(output.clone()));
         self.pending = keep;
         for p in gone {
-            fail(p.reply);
+            fail(p.reply, CaptureFailureReason::Stopped);
         }
+    }
+
+    pub fn lock_engaged(&mut self) {
+        for p in std::mem::take(&mut self.pending) {
+            fail(p.reply, CaptureFailureReason::Stopped);
+        }
+        self.sessions.clear();
     }
 }
 
@@ -135,14 +155,14 @@ pub fn dma_constraints(
     DmabufConstraints { node, formats: out }
 }
 
-fn fail(reply: Reply) {
+fn fail(reply: Reply, reason: CaptureFailureReason) {
     match reply {
         Reply::Wlr { frame, .. } => frame.failed(),
-        Reply::Ext(f) => f.fail(CaptureFailureReason::Unknown),
+        Reply::Ext { frame, .. } => frame.fail(reason),
     }
 }
 
-fn succeed(reply: Reply, target: &Target, now: Duration) {
+fn succeed(reply: Reply, target: &Target, damage: Damage, now: Duration) {
     match reply {
         Reply::Wlr { frame, with_damage } => {
             frame.flags(zwlr_screencopy_frame_v1::Flags::empty());
@@ -157,12 +177,16 @@ fn succeed(reply: Reply, target: &Target, now: Duration) {
                 now.subsec_nanos(),
             );
         }
-        Reply::Ext(f) => {
+        Reply::Ext { frame, .. } => {
             let t = match &target.what {
                 What::Output(o) => o.current_transform(),
                 What::Window(_) => Transform::Normal,
             };
-            f.success(t, None, now);
+            let rects = match damage {
+                Damage::Rects(r) => r,
+                Damage::Full => vec![Rectangle::from_size(target.full)],
+            };
+            frame.success(t, rects, now);
         }
     }
 }
@@ -204,13 +228,15 @@ pub fn serve(c: &mut Core, r: &mut GlesRenderer, output: &Output, damaged: bool)
     if c.capture.pending.is_empty() {
         return;
     }
-    let locked = c.lock.is_locked();
+    if c.lock.is_locked() {
+        c.capture.lock_engaged();
+        return;
+    }
     let mut todo = Vec::new();
     let mut keep = Vec::new();
     for p in std::mem::take(&mut c.capture.pending) {
         let mine = serving_output(c, &p.target).as_ref() == Some(output);
-        let window_locked = locked && matches!(p.target.what, What::Window(_));
-        if mine && (damaged || !p.wait_damage) && !window_locked {
+        if mine && (damaged || !p.wait_damage) {
             todo.push(p);
         } else {
             keep.push(p);
@@ -218,11 +244,12 @@ pub fn serve(c: &mut Core, r: &mut GlesRenderer, output: &Output, damaged: bool)
     }
     c.capture.pending = keep;
     for p in todo {
-        match render(c, r, &p.target, &p.buffer) {
-            Ok(rb) => finish_later(c, p, rb),
+        match render(c, r, &p) {
+            Ok(Some((rendered, damage))) => finish_later(c, p, rendered, damage),
+            Ok(None) => c.capture.pending.push(p),
             Err(e) => {
                 debug!(error = %e, "capture failed");
-                fail(p.reply);
+                fail(p.reply, CaptureFailureReason::Unknown);
             }
         }
     }
@@ -234,12 +261,57 @@ enum Rendered {
     Shm(GlesRenderbuffer, SyncPoint),
 }
 
+enum Damage {
+    Full,
+    Rects(Vec<Rectangle<i32, BufferCoord>>),
+}
+
+fn session_damage<E: smithay::backend::renderer::element::Element>(
+    c: &mut Core,
+    p: &Pending,
+    size: Size<i32, Physical>,
+    scale: f64,
+    transform: Transform,
+    elements: &[E],
+) -> Option<Damage> {
+    let Reply::Ext { session, .. } = &p.reply else {
+        return Some(Damage::Full);
+    };
+    let Some(tracked) = c.capture.sessions.iter_mut().find(|t| t.session == *session) else {
+        return Some(Damage::Full);
+    };
+    let fresh = tracked.damage.is_none();
+    let dt = tracked
+        .damage
+        .get_or_insert_with(|| OutputDamageTracker::new(size, scale, transform));
+    let found = match dt.damage_output(1, elements) {
+        Ok((Some(rects), _)) => rects.clone(),
+        Ok((None, _)) => Vec::new(),
+        Err(_) => return Some(Damage::Full),
+    };
+    if fresh || !p.wait_damage {
+        return Some(Damage::Full);
+    }
+    if found.is_empty() {
+        return None;
+    }
+    if transform != Transform::Normal {
+        return Some(Damage::Full);
+    }
+    Some(Damage::Rects(
+        found
+            .iter()
+            .map(|d| Rectangle::new((d.loc.x, d.loc.y).into(), (d.size.w, d.size.h).into()))
+            .collect(),
+    ))
+}
+
 fn render(
     c: &mut Core,
     r: &mut GlesRenderer,
-    t: &Target,
-    buffer: &WlBuffer,
-) -> Result<Rendered, String> {
+    p: &Pending,
+) -> Result<Option<(Rendered, Damage)>, String> {
+    let (t, buffer) = (&p.target, &p.buffer);
     let mut elements = std::mem::take(&mut c.elements);
     let (clear, scale, transform) = match &t.what {
         What::Output(o) => (
@@ -254,6 +326,11 @@ fn render(
         }
     };
     let size: Size<i32, Physical> = (t.full.w, t.full.h).into();
+    let Some(damage) = session_damage(c, p, size, scale, transform, &elements) else {
+        elements.clear();
+        c.elements = elements;
+        return Ok(None);
+    };
     let mut dt = OutputDamageTracker::new(size, scale, transform);
     let res = (|| {
         if let Ok(d) = smithay::wayland::dmabuf::get_dmabuf(buffer) {
@@ -278,19 +355,19 @@ fn render(
     })();
     elements.clear();
     c.elements = elements;
-    res
+    res.map(|rendered| Some((rendered, damage)))
 }
 
 const FENCE_POLL: Duration = Duration::from_millis(2);
 
-fn finish_later(c: &mut Core, p: Pending, rendered: Rendered) {
+fn finish_later(c: &mut Core, p: Pending, rendered: Rendered, damage: Damage) {
     let sync = match &rendered {
         Rendered::Dma(s) | Rendered::Shm(_, s) => s.clone(),
     };
-    let mut job = Some((p, rendered));
+    let mut job = Some((p, rendered, damage));
     if sync.is_reached() {
-        if let Some((p, rendered)) = job.take() {
-            c.handle.insert_idle(move |rot| complete(rot, p, rendered));
+        if let Some((p, rendered, damage)) = job.take() {
+            c.handle.insert_idle(move |rot| complete(rot, p, rendered, damage));
         }
         return;
     }
@@ -300,8 +377,8 @@ fn finish_later(c: &mut Core, p: Pending, rendered: Rendered) {
             .insert_source(
                 Generic::new(fd, Interest::READ, Mode::OneShot),
                 move |_, _, rot| {
-                    if let Some((p, rendered)) = job.take() {
-                        complete(rot, p, rendered);
+                    if let Some((p, rendered, damage)) = job.take() {
+                        complete(rot, p, rendered, damage);
                     }
                     Ok(PostAction::Remove)
                 },
@@ -314,8 +391,8 @@ fn finish_later(c: &mut Core, p: Pending, rendered: Rendered) {
                 if !sync.is_reached() {
                     return TimeoutAction::ToDuration(FENCE_POLL);
                 }
-                if let Some((p, rendered)) = job.take() {
-                    complete(rot, p, rendered);
+                if let Some((p, rendered, damage)) = job.take() {
+                    complete(rot, p, rendered, damage);
                 }
                 TimeoutAction::Drop
             })
@@ -327,7 +404,11 @@ fn finish_later(c: &mut Core, p: Pending, rendered: Rendered) {
     }
 }
 
-fn complete(rot: &mut Rot, p: Pending, rendered: Rendered) {
+fn complete(rot: &mut Rot, p: Pending, rendered: Rendered, damage: Damage) {
+    if rot.c.lock.is_locked() {
+        fail(p.reply, CaptureFailureReason::Stopped);
+        return;
+    }
     let res = match rendered {
         Rendered::Dma(_) => Ok(()),
         Rendered::Shm(mut rb, _) => rot
@@ -338,11 +419,11 @@ fn complete(rot: &mut Rot, p: Pending, rendered: Rendered) {
     match res {
         Ok(()) => {
             let now: Duration = rot.c.clock.now().into();
-            succeed(p.reply, &p.target, now);
+            succeed(p.reply, &p.target, damage, now);
         }
         Err(e) => {
             debug!(error = %e, "capture readback failed");
-            fail(p.reply);
+            fail(p.reply, CaptureFailureReason::Unknown);
         }
     }
 }
@@ -440,20 +521,21 @@ pub fn refresh(rot: &mut Rot) {
             );
         c.capture.pending = keep;
         for p in gone {
-            fail(p.reply);
+            fail(p.reply, CaptureFailureReason::Stopped);
         }
     }
     if c.capture.sessions.is_empty() {
         return;
     }
     let mut sessions = std::mem::take(&mut c.capture.sessions);
-    sessions.retain_mut(|(s, size)| {
-        let Some(t) = source_target(c, &s.source(), false) else {
+    sessions.retain_mut(|s| {
+        let Some(t) = source_target(c, &s.session.source(), false) else {
             return false;
         };
-        if t.full != *size {
-            *size = t.full;
-            s.update_constraints(constraints(c, t.full));
+        if t.full != s.size {
+            s.size = t.full;
+            s.damage = None;
+            s.session.update_constraints(constraints(c, t.full));
         }
         true
     });
@@ -499,16 +581,35 @@ impl ImageCopyCaptureHandler for Rot {
     }
 
     fn new_session(&mut self, session: Session) {
+        if self.c.lock.is_locked() {
+            return;
+        }
         let Some(t) = source_target(&self.c, &session.source(), false) else {
             return;
         };
         session
             .user_data()
             .insert_if_missing(|| Served(AtomicBool::new(false)));
-        self.c.capture.sessions.push((session, t.full));
+        self.c.capture.sessions.push(Tracked {
+            session,
+            size: t.full,
+            damage: None,
+        });
+    }
+
+    fn session_destroyed(&mut self, session: SessionRef) {
+        self.c.capture.sessions.retain(|t| t.session != session);
+        self.c
+            .capture
+            .pending
+            .retain(|p| !matches!(&p.reply, Reply::Ext { session: s, .. } if *s == session));
     }
 
     fn frame(&mut self, session: &SessionRef, frame: Frame) {
+        if self.c.lock.is_locked() {
+            frame.fail(CaptureFailureReason::Stopped);
+            return;
+        }
         let Some(target) = source_target(&self.c, &session.source(), session.draw_cursor()) else {
             frame.fail(CaptureFailureReason::Stopped);
             return;
@@ -522,12 +623,18 @@ impl ImageCopyCaptureHandler for Rot {
             return;
         };
         let buffer = frame.buffer();
-        self.c.capture.push(Pending {
-            reply: Reply::Ext(frame),
-            buffer,
-            target,
-            wait_damage: !first,
-        });
+        self.c.capture.push(
+            Pending {
+                reply: Reply::Ext {
+                    frame,
+                    session: session.clone(),
+                },
+                buffer,
+                target,
+                wait_damage: !first,
+            },
+            false,
+        );
         if first && let Some(e) = self.c.outputs.iter_mut().find(|e| e.output == output) {
             e.redraw.needed = true;
         }
@@ -538,6 +645,6 @@ impl ImageCopyCaptureHandler for Rot {
         self.c
             .capture
             .pending
-            .retain(|p| !matches!(&p.reply, Reply::Ext(f) if *f == frame));
+            .retain(|p| !matches!(&p.reply, Reply::Ext { frame: f, .. } if *f == frame));
     }
 }

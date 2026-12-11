@@ -19,7 +19,6 @@ mod places;
 mod protocols;
 mod render;
 mod screencopy;
-mod screenshot;
 mod server;
 mod session;
 mod shellui;
