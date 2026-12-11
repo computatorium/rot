@@ -115,9 +115,34 @@ def cmd_packages(args: argparse.Namespace) -> None:
     with exclusive("packages"):
         build_packages(args)
 
+BUILD_INFO = "rot-build.json"
+
+def source_ref(release: bool, ver: str, allow_dirty: bool) -> dict[str, str]:
+    commit = run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture=True).strip()
+    dirty = bool(run(["git", "-C", ROOT, "status", "--porcelain"], capture=True).strip())
+    if not release:
+        if dirty and not allow_dirty:
+            warn("uncommitted changes are not included (packages build from HEAD)")
+        note("development build from HEAD: `repo` marks it as such and `publish` refuses it")
+        return {"kind": "dev", "ref": "HEAD", "commit": commit}
+    tag = f"v{ver}"
+    if dirty:
+        die("a release build needs a clean working tree")
+    if subprocess.run(["git", "-C", ROOT, "verify-tag", tag], capture_output=True).returncode != 0:
+        die(f"git verify-tag {tag} failed: a release builds only from a tag signed by a key in your GnuPG keyring")
+    tagged = run(["git", "-C", ROOT, "rev-parse", f"{tag}^{{commit}}"], capture=True).strip()
+    if tagged != commit:
+        die(f"HEAD is not {tag}: check out the tag to build the release")
+    return {"kind": "release", "ref": tag, "commit": commit}
+
+def build_kind(paths: Sequence[Path]) -> str:
+    kinds = set()
+    for p in paths:
+        info = p.parent / BUILD_INFO
+        kinds.add(json.loads(info.read_text()).get("kind", "dev") if info.is_file() else "dev")
+    return "release" if kinds == {"release"} else "dev"
+
 def build_packages(args: argparse.Namespace) -> None:
-    if run(["git", "-C", ROOT, "status", "--porcelain"], capture=True).strip() and not args.allow_dirty:
-        warn("uncommitted changes are not included (packages build from HEAD)")
     arch = getattr(args, "arch", "x86_64")
     out_root = pkg_root(arch)
     env, conf = cross_package_env(arch) if arch == "aarch64" else ({}, [])
@@ -129,12 +154,14 @@ def build_packages(args: argparse.Namespace) -> None:
         work = out_root / pkgdir.name
         remove_tree(work)
         work.mkdir(parents=True)
+        source = source_ref(getattr(args, "release", False), ver, getattr(args, "allow_dirty", False))
         tarball = work / f"{base}-{ver}.tar.gz"
-        run(["git", "-C", ROOT, "archive", "--format=tar.gz", f"--prefix={base}-{ver}/", "-o", tarball, "HEAD"])
+        run(["git", "-C", ROOT, "archive", "--format=tar.gz", f"--prefix={base}-{ver}/", "-o", tarball, source["ref"]])
+        (work / BUILD_INFO).write_text(json.dumps(source) + "\n")
         (work / "PKGBUILD").write_text(with_checksum(pkgbuild, hashlib.sha256(tarball.read_bytes()).hexdigest()))
 
         for extra in pkgdir.iterdir():
-            if extra.is_file() and extra.name != "PKGBUILD":
+            if extra.is_file() and extra.name not in ("PKGBUILD", BUILD_INFO):
                 shutil.copy2(extra, work / extra.name)
         flags = ["--cleanbuild", "--force", "--clean", *conf] + (["--noconfirm"] if args.noconfirm else []) + \
             (["--nocheck"] if getattr(args, "nocheck", False) else [])
@@ -374,6 +401,10 @@ def cmd_repo(args: argparse.Namespace) -> None:
                 link = out / f"{db}.sig"
                 link.unlink(missing_ok=True)
                 link.symlink_to(f"{db}.tar.gz.sig")
+        kind = build_kind(pkgs)
+        (repo_root / BUILD_INFO).write_text(json.dumps({"kind": kind}) + "\n")
+        if kind != "release":
+            note("development packages: this repository is for VMs and cannot be published")
         pub = gpg("--armor", "--export", key)
         (repo_root / "rot.asc").write_text(pub)
         print(f"signed repository in {repo_root} for {', '.join(arches)}; public key {repo_root / 'rot.asc'}")
@@ -385,6 +416,9 @@ def cmd_publish(args: argparse.Namespace) -> None:
     arches = sorted(d.name for d in repo_root.iterdir() if d.is_dir()) if repo_root.is_dir() else []
     if not arches:
         die("no signed repository: run `ci/rot-dev.py repo` first")
+    info = repo_root / BUILD_INFO
+    if not info.is_file() or json.loads(info.read_text()).get("kind") != "release":
+        die("target/repo holds development packages: build them with `packages --release` from a signed tag")
     for arch in arches:
         d = repo_root / arch
         if not (d / "rot.db.tar.gz.sig").is_file():
@@ -396,7 +430,8 @@ def cmd_publish(args: argparse.Namespace) -> None:
         for f in sorted(d.iterdir()):
             if ":" in f.name:
                 die(f"{f.name}: GitHub release assets cannot contain ':' (package epoch)")
-            shutil.copyfile(f.resolve(), staging / f.name)
+            if f.name != BUILD_INFO:
+                shutil.copyfile(f.resolve(), staging / f.name)
         exists = subprocess.run(["gh", "release", "view", tag], cwd=ROOT, capture_output=True).returncode == 0
         if not exists:
             run(["gh", "release", "create", tag, "--title", f"Rot repository ({arch})",
@@ -1158,7 +1193,7 @@ def packaging_problems(pkgbuild: str, catalog: dict[str, Any], ui_apps: set[str]
     problems += codec_link_problems(pkgbuild)
     return problems
 
-CODEC_LIBS = {"libheif", "lcms2"}
+CODEC_LIBS = {"libheif.so", "liblcms2.so"}
 
 def codec_users() -> set[str]:
     meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"],
@@ -1189,6 +1224,52 @@ def codec_link_problems(pkgbuild: str) -> list[str]:
         problems += [f"package_{pkg}() depends on {lib} but its binary does not link it" for lib in sorted(CODEC_LIBS & have - wanted)]
     return problems
 
+def cmd_vendor(args: argparse.Namespace) -> None:
+    require_unprivileged()
+    out = Path(args.dir).resolve() if args.dir else TARGET / "vendor"
+    with exclusive("vendor"):
+        remove_tree(out)
+        config = run(["cargo", "vendor", "--locked", "--versioned-dirs", out], cwd=ROOT, capture=True)
+        config = re.sub(r'^directory = ".*"$', f'directory = "{out}"', config, flags=re.M)
+        (out / "config.toml").write_text(config)
+    print(f"vendored crate sources in {out}")
+    note(f"offline build: cargo build --locked --offline --config {out / 'config.toml'} --release --workspace --bins")
+
+def sync_provides(sync_dir: Path) -> set[str]:
+    dbs = sorted(sync_dir.glob("*.db"))
+    if not dbs:
+        die(f"no package databases in {sync_dir}")
+    provided: set[str] = set()
+    for db in dbs:
+        for fields in read_db(db, db.stem).values():
+            provided |= set(fields.get("PROVIDES", []))
+    return provided
+
+def soname_depends(package: Path) -> list[str]:
+    info = run(["bsdtar", "-xOqf", package, ".PKGINFO"], capture=True)
+    return [line.split(" = ", 1)[1] for line in info.splitlines()
+            if line.startswith("depend = ") and re.search(r"\.so=", line)]
+
+def cmd_rebuild_check(args: argparse.Namespace) -> None:
+    pkgs = sorted(pkg_root(args.arch).glob("*/*.pkg.tar.zst"))
+    if not pkgs:
+        die(f"no packages in {pkg_root(args.arch)}: run `ci/rot-dev.py packages` first")
+    provided = sync_provides(Path(args.sync_dir))
+    by_name: dict[str, list[str]] = {}
+    for spec in provided:
+        by_name.setdefault(dep_name(spec), []).append(spec)
+    stale = 0
+    for p in pkgs:
+        gone = [d for d in soname_depends(p) if d not in provided]
+        if not gone:
+            continue
+        stale += 1
+        now = [f"{d} (now {', '.join(sorted(by_name.get(dep_name(d), []))) or 'none'})" for d in gone]
+        print(f"{p.name}: rebuild, links {'; '.join(now)}")
+    if stale:
+        die(f"{stale} package(s) link libraries the repositories no longer provide")
+    print(f"{len(pkgs)} packages: every linked library is provided by {args.sync_dir}")
+
 def schema_files() -> list[Path]:
     return sorted([*ROOT.glob("apps/*/data/*.schema.toml"), *ROOT.glob("crates/*/data/*.schema.toml")])
 
@@ -1218,7 +1299,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--nocheck", action="store_true", help="skip the PKGBUILD's check() (tests)")
     p.add_argument("--arch", choices=ARCHES, default="x86_64",
                    help="target architecture; aarch64 packages the cross-built binaries (see sysroot)")
+    p.add_argument("--release", action="store_true",
+                   help="build the signed tag v<pkgver> (git verify-tag); without it the packages are marked as development builds")
     p.set_defaults(fn=cmd_packages)
+    p = sub.add_parser("vendor", help="vendor the locked crate sources for an offline build (target/vendor)")
+    p.add_argument("--dir", help="destination (default target/vendor)")
+    p.set_defaults(fn=cmd_vendor)
+    p = sub.add_parser("rebuild-check", help="list built packages whose linked libraries the sync databases no longer provide")
+    p.add_argument("--arch", choices=ARCHES, default="x86_64")
+    p.add_argument("--sync-dir", default="/var/lib/pacman/sync", help="pacman sync databases to compare with (read only)")
+    p.set_defaults(fn=cmd_rebuild_check)
     p = sub.add_parser("sysroot", help="fetch the Arch Linux ARM build dependencies into target/sysroot-<arch>")
     p.add_argument("--arch", choices=["aarch64"], default="aarch64")
     p.set_defaults(fn=cmd_sysroot)

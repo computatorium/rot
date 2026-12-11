@@ -169,6 +169,9 @@ impl Removal {
                 d.path
             ));
         }
+        if self.partitions.iter().any(|p| p.role == Role::Root) {
+            v.push("Everything stored inside Rot's root partition goes with it, including /home: copy the files you want to keep first. Partitions and files of other systems are not touched.".into());
+        }
         for u in &self.unconfirmed {
             v.push(format!("Left alone (not confirmed on this machine): {u}."));
         }
@@ -441,6 +444,16 @@ pub fn plan_removal(
                 paths: paths.clone(),
             });
         }
+    }
+    if let Some(rp) = receipt.partitions.iter().find(|rp| {
+        !confirmed.contains(&rp.partuuid.to_ascii_lowercase())
+            && !snap.storage.partuuid_devices(&rp.partuuid).is_empty()
+    }) {
+        return Err(Refusal::InvalidRequest(format!(
+            "The {} partition with PARTUUID {} exists, but its disk, partition table, position, size or file system differ from the receipt, so the receipt no longer describes this machine. Nothing is removed.",
+            rp.role.id(),
+            rp.partuuid
+        )));
     }
     if partitions.is_empty() && esp_files.is_none() {
         return Err(Refusal::InvalidRequest(

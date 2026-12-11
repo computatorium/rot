@@ -271,7 +271,7 @@ impl ScratchDb {
         &self.0
     }
 
-    fn synced() -> Result<ScratchDb> {
+    pub fn synced() -> Result<ScratchDb> {
         use std::os::unix::fs::DirBuilderExt;
         use std::sync::atomic::{AtomicU32, Ordering};
         static N: AtomicU32 = AtomicU32::new(0);
@@ -316,7 +316,59 @@ impl Drop for ScratchDb {
     }
 }
 
+pub struct SyncDb {
+    names: BTreeSet<String>,
+    dbpath: Option<ScratchDb>,
+}
+
+impl SyncDb {
+    pub fn system() -> Result<SyncDb> {
+        SyncDb::load(None)
+    }
+
+    pub fn refreshed() -> Result<SyncDb> {
+        SyncDb::load(Some(ScratchDb::synced()?))
+    }
+
+    fn pacman(&self, args: &[&str]) -> Result<rot_sys::process::Finished> {
+        let mut c = Cmd::tool("pacman")?;
+        if let Some(db) = &self.dbpath {
+            c = c.arg("--dbpath").arg(db.path());
+        }
+        c.args(args).env("LC_ALL", "C").capture(&CancelToken::new())
+    }
+
+    fn load(dbpath: Option<ScratchDb>) -> Result<SyncDb> {
+        let mut db = SyncDb {
+            names: BTreeSet::new(),
+            dbpath,
+        };
+        for args in [["-Slq"], ["-Sgq"]] {
+            let f = db.pacman(&args)?;
+            db.names
+                .extend(f.stdout_str().lines().map(str::trim).map(String::from));
+        }
+        db.names.retain(|n| !n.is_empty());
+        if db.names.is_empty() {
+            bail!("no package database is synchronized (run `sudo pacman -Sy`)");
+        }
+        Ok(db)
+    }
+
+    pub fn resolves(&self, name: &str) -> bool {
+        self.names.contains(name)
+            || (crate::catalog::valid_package_name(name)
+                && self
+                    .pacman(&["-Sp", "--print-format", "%n", "--", name])
+                    .is_ok_and(|f| f.success()))
+    }
+}
+
 const KEYRINGS: [&str; 2] = ["archlinux-keyring", "rot-keyring"];
+
+pub const SNAPPER_ROOT_CONFIG: &str = "/etc/snapper/configs/root";
+
+const SNAP_PAC: &str = "snap-pac";
 
 pub const PRINT_FORMAT: &str = "%n %v %r %s";
 
@@ -401,6 +453,11 @@ impl Transaction {
         let mut all = Vec::new();
         if matches!(self, Transaction::Upgrade { .. }) {
             let have = installed()?;
+            if std::path::Path::new(SNAPPER_ROOT_CONFIG).exists() && !have.contains(SNAP_PAC) {
+                all.push(crate::snapshot::pre_update_argv(
+                    crate::snapshot::DEFAULT_CONFIG,
+                )?);
+            }
             let keyrings: Vec<&str> = KEYRINGS
                 .iter()
                 .copied()
@@ -469,12 +526,23 @@ impl Transaction {
         Ok(f.stdout_str())
     }
 
-    pub fn step(&self, what: &str) -> Result<crate::step::Step> {
+    pub fn steps(&self, what: &str) -> Result<Vec<crate::step::Step>> {
+        use crate::step::Step;
         self.validate()?;
-        Ok(match self {
-            Transaction::CleanCache { .. } => crate::step::Step::new(what, self.argv(false)).root(),
-            _ => crate::step::Step::pacman(what, self.argv(false)),
-        })
+        if matches!(self, Transaction::CleanCache { .. }) {
+            return Ok(vec![Step::new(what, self.argv(false)).root()]);
+        }
+        let commands = self.commands(false, &[])?;
+        let last = commands.len().saturating_sub(1);
+        Ok(commands
+            .into_iter()
+            .enumerate()
+            .map(|(i, argv)| match argv.first().map(String::as_str) {
+                Some("pacman") if i == last => Step::pacman(what, argv),
+                Some("pacman") => Step::pacman("Refresh the package signing keys first", argv),
+                _ => Step::new("Snapshot the system before the update", argv).root(),
+            })
+            .collect())
     }
 
     pub fn run(&self, no_confirm: bool) -> Result<()> {

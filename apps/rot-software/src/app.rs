@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
-use rot_core::catalog::{Catalog, Source};
+use rot_core::catalog::{Catalog, Selection, Source};
 use rot_core::news;
 use rot_core::pacman::{self, Package, Recorded, Transaction};
 use rot_sys::cancel::CancelToken;
@@ -264,6 +264,7 @@ pub struct Software {
     txn_page: TxnPage,
 
     catalog: Option<Catalog>,
+    sync: Option<pacman::SyncDb>,
     platform: &'static str,
     installed: BTreeSet<String>,
     foreign: BTreeSet<String>,
@@ -361,6 +362,7 @@ impl Software {
             updates,
             txn_page,
             catalog: None,
+            sync: None,
             platform: "pc",
             installed: BTreeSet::new(),
             foreign: BTreeSet::new(),
@@ -1373,10 +1375,12 @@ impl Software {
         match m {
             Msg::Startup {
                 catalog,
+                sync,
                 pending,
                 platform,
             } => {
                 self.platform = platform;
+                self.sync = sync.ok();
                 let note = match catalog {
                     Ok(c) => {
                         self.catalog = Some(c);
@@ -1517,8 +1521,20 @@ impl Software {
             };
             set_rows(ui, self.groups.pkgs, self.group_pkg_rows());
         } else if w == g.install {
-            let (repo, aur): (Vec<_>, Vec<_>) = self.group_checked();
-            self.install(ui, repo, aur);
+            match self.group_checked() {
+                Ok(sel) => {
+                    let note = sel.unavailable_note();
+                    self.install(
+                        ui,
+                        sel.repo.into_iter().collect(),
+                        sel.aur.into_iter().collect(),
+                    );
+                    if let Some(n) = note {
+                        self.say(ui, n);
+                    }
+                }
+                Err(e) => self.problem(ui, e),
+            }
         } else if w == g.remove {
             let group = self
                 .open_group
@@ -1626,28 +1642,34 @@ impl Software {
             .unwrap_or_default()
     }
 
-    fn group_checked<C: FromIterator<String>>(&self) -> (C, C) {
-        let Some(g) = self
-            .open_group
-            .as_deref()
-            .and_then(|id| self.catalog.as_ref()?.group(id))
+    fn group_checked(&self) -> Result<Selection, String> {
+        let Some((c, g)) = self
+            .catalog
+            .as_ref()
+            .zip(self.open_group.as_deref())
+            .and_then(|(c, id)| Some((c, c.group(id)?)))
         else {
-            return (C::from_iter([]), C::from_iter([]));
+            return Ok(Selection::default());
         };
-        let pk: Vec<_> = group_packages(g, self.platform)
-            .into_iter()
-            .filter(|p| self.checks.contains(&p.name) && !self.installed.contains(&p.name))
+        let excluded: BTreeSet<String> = g
+            .all_packages()
+            .map(|(p, _)| p.to_string())
+            .filter(|p| !self.checks.contains(p) || self.installed.contains(p))
             .collect();
-        (
-            pk.iter()
-                .filter(|p| p.source != Source::Aur)
-                .map(|p| p.name.clone())
-                .collect(),
-            pk.iter()
-                .filter(|p| p.source == Source::Aur)
-                .map(|p| p.name.clone())
-                .collect(),
-        )
+        let sel = c
+            .resolve(
+                std::slice::from_ref(&g.id),
+                None,
+                &excluded,
+                self.platform,
+                pacman::multilib_enabled(),
+                self.sync.as_ref(),
+            )
+            .map_err(|e| format!("{e:#}"))?;
+        match sel.skipped.get(&g.id) {
+            Some(why) => Err(format!("{}: {why}", g.name)),
+            None => Ok(sel),
+        }
     }
 
     fn run_search(&mut self, ui: &mut Ui) {

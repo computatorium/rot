@@ -223,7 +223,7 @@ impl Model {
     pub fn count(&self, env: &Env, cfg: &InstallConfig) -> usize {
         let mut cfg = cfg.clone();
         self.apply(env, &mut cfg);
-        env.selection(&cfg).map(|x| x.repo.len()).unwrap_or(0)
+        env.selection(&cfg, None).map(|x| x.repo.len()).unwrap_or(0)
     }
 
     pub fn group_size(&self, env: &Env, g: &Group) -> usize {
@@ -243,7 +243,7 @@ impl Model {
     pub fn validate(&self, env: &Env, cfg: &InstallConfig) -> Result<InstallConfig, String> {
         let mut cfg = cfg.clone();
         self.apply(env, &mut cfg);
-        env.selection(&cfg).map_err(|e| format!("{e:#}"))?;
+        env.selection(&cfg, None).map_err(|e| format!("{e:#}"))?;
         Ok(cfg)
     }
 }

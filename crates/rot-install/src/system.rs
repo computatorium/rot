@@ -765,6 +765,11 @@ impl<'a> Install<'a> {
         if self.shares_esp() && !self.plan.esp_loader_dir {
             v.push("systemd-boot itself writes loader/random-seed on the shared EFI system partition at every boot (no loader.conf option prevents it); the file is harmless to other systems and stays after Rot is removed, because the loader directory was already there.".into());
         }
+        v.push(if self.rescue() {
+            "Rescue mode: the boot menu offers a root shell for repairs; it is reached only after the disk passphrase.".into()
+        } else {
+            "Rescue mode is not offered, because nothing but the boot menu would stand between anyone at the keyboard and a root shell (root is locked and the disk is not protected by a passphrase at boot). To repair the system, start the Rot installation medium.".into()
+        });
         v.extend(grub_luks_keymap_warning(self.plan, keymap));
         v.extend(grub_pbkdf2_warning(self.plan));
         v.extend(self.secure_notes());

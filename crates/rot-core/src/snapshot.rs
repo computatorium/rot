@@ -58,6 +58,15 @@ pub fn create_step(config: &str, description: &str) -> Result<Step> {
     .root())
 }
 
+pub fn pre_update_argv(config: &str) -> Result<Vec<String>> {
+    create(
+        config,
+        "before the system update (rot)",
+        Some("number"),
+        Some("important=yes"),
+    )
+}
+
 pub fn known_good_step(config: &str, userdata: &str) -> Result<Step> {
     Ok(Step::new(
         "Snapshot this boot as the last known-good state",

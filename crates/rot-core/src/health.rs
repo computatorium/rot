@@ -508,9 +508,9 @@ fn check_disk_space(_: &Facts) -> Finding {
     let fix = || {
         let mut steps = Vec::new();
         if let Ok(s) = (Transaction::CleanCache { keep: 2 })
-            .step("Keep the two newest cached versions of each package")
+            .steps("Keep the two newest cached versions of each package")
         {
-            steps.push(s);
+            steps.extend(s);
         }
         steps.push(
             Step::new(
@@ -776,8 +776,9 @@ fn check_microcode(f: &Facts) -> Finding {
     match want {
         Some(p) if !f.has(p) => {
             let mut steps = Vec::new();
-            if let Ok(s) = Transaction::install(vec![p.to_string()]).step("Install the microcode") {
-                steps.push(s);
+            if let Ok(s) = Transaction::install(vec![p.to_string()]).steps("Install the microcode")
+            {
+                steps.extend(s);
             }
 
             steps.push(mkinitcpio_step());
@@ -816,7 +817,7 @@ fn check_firmware(f: &Facts) -> Finding {
     if any {
         return ok(id, "linux-firmware installed");
     }
-    let step = Transaction::install(vec!["linux-firmware".into()]).step("Install linux-firmware");
+    let steps = Transaction::install(vec!["linux-firmware".into()]).steps("Install linux-firmware");
     let finding = bad(
         id,
         Severity::Warning,
@@ -824,8 +825,11 @@ fn check_firmware(f: &Facts) -> Finding {
         "Wi-Fi, GPUs, Bluetooth and other devices that need firmware do not work",
         "rot add linux-firmware",
     );
-    match step {
-        Ok(s) => finding.with_fix("Install linux-firmware", vec![s, mkinitcpio_step()]),
+    match steps {
+        Ok(mut s) => {
+            s.push(mkinitcpio_step());
+            finding.with_fix("Install linux-firmware", s)
+        }
         Err(_) => finding,
     }
 }
@@ -894,8 +898,8 @@ fn check_graphics(f: &Facts) -> Finding {
         let mut steps = Vec::new();
 
         let modules = missing.iter().any(|p| p.starts_with("nvidia"));
-        if let Ok(s) = Transaction::install(missing).step("Install the graphics packages") {
-            steps.push(s);
+        if let Ok(s) = Transaction::install(missing).steps("Install the graphics packages") {
+            steps.extend(s);
             if modules {
                 steps.push(mkinitcpio_step());
             }
@@ -1048,8 +1052,8 @@ fn check_audio(f: &Facts) -> Finding {
             "no audio devices are set up; sound does not work",
             "rot add wireplumber",
         );
-        return match Transaction::install(vec!["wireplumber".into()]).step("Install WirePlumber") {
-            Ok(s) => finding.with_fix("Install WirePlumber", vec![s]),
+        return match Transaction::install(vec!["wireplumber".into()]).steps("Install WirePlumber") {
+            Ok(s) => finding.with_fix("Install WirePlumber", s),
             Err(_) => finding,
         };
     }
@@ -1096,15 +1100,16 @@ fn check_bluetooth(f: &Facts) -> Finding {
             "rot group add bluetooth",
         );
         return match Transaction::install(vec!["bluez".into(), "bluez-utils".into()])
-            .step("Install BlueZ")
+            .steps("Install BlueZ")
         {
-            Ok(s) => finding.with_fix(
-                "Install and enable BlueZ",
-                vec![
-                    s,
-                    enable_step("Enable Bluetooth", &["bluetooth.service"], false),
-                ],
-            ),
+            Ok(mut s) => {
+                s.push(enable_step(
+                    "Enable Bluetooth",
+                    &["bluetooth.service"],
+                    false,
+                ));
+                finding.with_fix("Install and enable BlueZ", s)
+            }
             Err(_) => finding,
         };
     }

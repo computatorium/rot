@@ -118,8 +118,8 @@ pub fn news(json: bool, all: bool) -> Result<()> {
 }
 
 pub fn clean(keep: u32, yes: bool) -> Result<()> {
-    let step = (Transaction::CleanCache { keep }).step("Remove old cached package versions")?;
-    crate::ui::run_steps("Clean the package cache?", &[step], yes, false)?;
+    let steps = (Transaction::CleanCache { keep }).steps("Remove old cached package versions")?;
+    crate::ui::run_steps("Clean the package cache?", &steps, yes, false)?;
     Ok(())
 }
 
@@ -283,15 +283,20 @@ pub fn group(json: bool, yes: bool, cmd: GroupCmd) -> Result<()> {
         GroupCmd::Add { id, without } => {
             let excluded: BTreeSet<String> = without.into_iter().collect();
             let multilib = pacman::multilib_enabled();
+            let sync = pacman::SyncDb::system().ok();
             let sel = c.resolve(
                 std::slice::from_ref(&id),
                 None,
                 &excluded,
                 platform(),
                 multilib,
+                sync.as_ref(),
             )?;
             if let Some(why) = sel.skipped.get(&id) {
                 usage!("{id} {why}");
+            }
+            if let Some(note) = sel.unavailable_note() {
+                eprintln!("{note}");
             }
             if !sel.aur.is_empty() {
                 let list: Vec<&str> = sel.aur.iter().map(String::as_str).collect();
@@ -566,9 +571,22 @@ pub fn catalog(json: bool, cmd: CatalogCmd) -> Result<()> {
             let excluded: BTreeSet<String> = without.into_iter().collect();
             let plat = plat.unwrap_or_else(|| platform().to_string());
             let desktop = desktop.or_else(|| p.desktop.clone());
-            let sel = c.resolve(&groups, desktop.as_deref(), &excluded, &plat, multilib)?;
+            let sync = (plat == platform())
+                .then(|| pacman::SyncDb::system().ok())
+                .flatten();
+            let sel = c.resolve(
+                &groups,
+                desktop.as_deref(),
+                &excluded,
+                &plat,
+                multilib,
+                sync.as_ref(),
+            )?;
             for (g, why) in &sel.skipped {
                 eprintln!("skipped {g}: {why}");
+            }
+            if let Some(note) = sel.unavailable_note() {
+                eprintln!("{note}");
             }
             emit(json, &sel, |s| s.repo.iter().for_each(|p| println!("{p}")))
         }
