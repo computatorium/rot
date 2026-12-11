@@ -59,6 +59,34 @@ pub struct Configure {
 pub struct SettingsView {
     pub settings: VaultSettings,
     pub security: Security,
+    pub browsers: Vec<ConnectedBrowser>,
+}
+
+#[derive(Clone)]
+pub struct ConnectedBrowser {
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+}
+
+fn connected_browsers(s: &Session) -> Vec<ConnectedBrowser> {
+    s.browser_associations()
+        .into_iter()
+        .map(|a| {
+            let name = std::path::Path::new(&a.browser)
+                .file_name()
+                .map_or_else(|| a.browser.clone(), |n| n.to_string_lossy().into_owned());
+            let sites = match a.sites.len() {
+                1 => "1 site".to_string(),
+                n => format!("{n} sites"),
+            };
+            ConnectedBrowser {
+                detail: format!("{} \u{b7} key {} \u{b7} {sites}", a.caller, a.fingerprint()),
+                id: a.id,
+                name,
+            }
+        })
+        .collect()
 }
 
 pub struct SshView {
@@ -142,6 +170,7 @@ pub enum Req {
         name: String,
     },
     Settings,
+    DisconnectBrowsers(Vec<String>),
     Configure(Box<Configure>),
     GeneratorPush {
         item: genhistory::Item,
@@ -194,7 +223,8 @@ impl Req {
             | Req::Import { .. }
             | Req::MergeConflicts
             | Req::GeneratorPush { .. }
-            | Req::GeneratorClear => true,
+            | Req::GeneratorClear
+            | Req::DisconnectBrowsers(_) => true,
             _ => false,
         }
     }
@@ -854,7 +884,16 @@ fn unlocked(s: &mut Session, req: Req, waker: &Waker, agent: &Agent) -> Msg {
         Req::Settings => Msg::Settings(Box::new(SettingsView {
             settings: s.settings(),
             security: s.security(),
+            browsers: connected_browsers(s),
         })),
+        Req::DisconnectBrowsers(ids) => {
+            let gone = ids.iter().filter(|id| s.browser_disconnect(id)).count();
+            match s.save() {
+                Ok(_) if gone == 1 => Msg::Note("Disconnected the browser.".to_string()),
+                Ok(_) => Msg::Note(format!("Disconnected {gone} browsers.")),
+                Err(e) => save_failed(&e),
+            }
+        }
         Req::Configure(c) => configure(s, *c),
         Req::GeneratorPush { item, cap } => {
             s.generator_push(&item, cap);

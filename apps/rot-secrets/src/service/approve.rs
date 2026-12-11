@@ -193,7 +193,7 @@ fn build(ui: &mut Ui, ask: &Ask) -> (Id<Button>, Id<Button>) {
     ui.add(
         root,
         Label::new(
-            "Nothing is shared unless you click to allow it. Any key denies; the request is denied after 30 seconds.",
+            "Nothing is shared unless you click to allow it. Escape denies, and so does waiting 30 seconds.",
         )
         .tone(Tone::Muted)
         .wrap(true),
