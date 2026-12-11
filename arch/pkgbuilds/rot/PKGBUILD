@@ -10,6 +10,7 @@ license=(GPL-3.0-or-later)
 makedepends=(cargo python librsvg libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif lcms2 clang pkgconf mpv libglvnd pam)
 options=(!lto !debug !strip)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+_profile=${ROT_CARGO_PROFILE:-dist}
 
 prepare() {
   cd "$pkgbase-$pkgver"
@@ -27,13 +28,14 @@ prepare() {
 build() {
   cd "$pkgbase-$pkgver"
   export CARGO_TARGET_DIR=target
-  local rot=target/release/rot
+  export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,pack-relative-relocs"
+  local rot=target/$_profile/rot
   if [[ -n ${ROT_PREBUILT_DIR:-} ]]; then
     mkdir -p target
-    ln -sfn "$ROT_PREBUILT_DIR/release" target/release
+    ln -sfn "$ROT_PREBUILT_DIR/$_profile" "target/$_profile"
     rot=$ROT_NATIVE_ROT
   else
-    cargo build --locked --offline --release --workspace --bins
+    cargo build --locked --offline --profile "$_profile" --workspace --bins
   fi
   mkdir -p completions
   for sh in bash zsh fish; do
@@ -50,12 +52,12 @@ build() {
 check() {
   cd "$pkgbase-$pkgver"
   export CARGO_TARGET_DIR=target
-  ROT_DATA_DIR="$PWD/target/checkdata" "${ROT_NATIVE_ROT:-target/release/rot}" catalog check arch/catalog.toml
+  ROT_DATA_DIR="$PWD/target/checkdata" "${ROT_NATIVE_ROT:-target/$_profile/rot}" catalog check arch/catalog.toml
 }
 
 _rot_ui_app() {
   local bin=$1 name=$2 lower=${2,,}
-  install -Dm755 "target/release/$bin" -t "$pkgdir/usr/bin"
+  install -Dm755 "target/$_profile/$bin" -t "$pkgdir/usr/bin"
   install -Dm644 "apps/$bin/data/$lower.schema.toml" -t "$pkgdir/usr/share/rot/schema"
   if [[ -f apps/$bin/data/org.rot.$name.desktop ]]; then
     install -Dm644 "apps/$bin/data/org.rot.$name.desktop" -t "$pkgdir/usr/share/applications"
@@ -74,8 +76,8 @@ package_rot-cli() {
               'smartmontools: disk health in rot doctor (as root)'
               'fwupd: firmware updates in rot doctor')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot -t "$pkgdir/usr/bin"
-  install -Dm755 target/release/rot-helper -t "$pkgdir/usr/lib/rot"
+  install -Dm755 target/$_profile/rot -t "$pkgdir/usr/bin"
+  install -Dm755 target/$_profile/rot-helper -t "$pkgdir/usr/lib/rot"
   install -Dm644 arch/polkit/org.rot.helper.policy -t "$pkgdir/usr/share/polkit-1/actions"
   install -Dm644 man/*.1 -t "$pkgdir/usr/share/man/man1"
   install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
@@ -186,7 +188,7 @@ package_rot-shell-defaults() {
 package_rot-wm() {
   pkgdesc='Rot tiling Wayland compositor'
   depends=(gcc-libs glibc libfontconfig.so liblcms2.so libheif.so libseat.so libudev.so libinput.so
-           libxkbcommon.so mesa libdrm wayland rot-data adwaita-cursors systemd rot-lock)
+           libxkbcommon.so libEGL.so mesa libdrm wayland rot-data adwaita-cursors systemd rot-lock)
   optdepends=('foot: terminal of the default Super+Return binding'
               'rot-launch: launcher of the default Super+d binding'
               'rot-shell: bar and notifications of the Rot session (user service of rot-session.target)'
@@ -199,7 +201,7 @@ package_rot-wm() {
               'squeekboard: alternative on-screen keyboard'
               'fcitx5: input method for Chinese, Japanese and Korean (input.method)')
   cd "$pkgbase-$pkgver"
-  install -Dm755 target/release/rot-wm -t "$pkgdir/usr/bin"
+  install -Dm755 target/$_profile/rot-wm -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-wm/data/wm.schema.toml -t "$pkgdir/usr/share/rot/schema"
   install -Dm644 apps/rot-wm/data/rot.desktop -t "$pkgdir/usr/share/wayland-sessions"
   install -Dm644 arch/systemd/rot-session.target -t "$pkgdir/usr/lib/systemd/user"
@@ -495,7 +497,7 @@ package_rot-secrets() {
   install -Dm644 apps/rot-secrets/data/org.rot.Secrets.service -t "$pkgdir/usr/share/dbus-1/services"
   install -Dm644 apps/rot-secrets/data/rot-secrets.portal -t "$pkgdir/usr/share/xdg-desktop-portal/portals"
   install -Dm644 apps/rot-secrets/data/50-rot-secrets-ssh-agent.conf -t "$pkgdir/usr/lib/environment.d"
-  install -Dm755 target/release/rot-secrets-browser -t "$pkgdir/usr/bin"
+  install -Dm755 target/$_profile/rot-secrets-browser -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-secrets/data/org.rot.secrets.firefox.json "$pkgdir/usr/lib/mozilla/native-messaging-hosts/org.rot.secrets.json"
   install -Dm644 apps/rot-secrets/data/org.rot.secrets.chromium.json "$pkgdir/etc/chromium/native-messaging-hosts/org.rot.secrets.json"
   install -Dm644 apps/rot-secrets/data/org.rot.secrets.chromium.json "$pkgdir/etc/opt/chrome/native-messaging-hosts/org.rot.secrets.json"
