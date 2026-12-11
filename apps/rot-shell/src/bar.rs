@@ -426,6 +426,7 @@ pub struct Bar {
     brightness: Option<Text>,
     media: Option<Text>,
     keyboard: Option<Text>,
+    capture: Option<Text>,
     bell: Option<Text>,
     tray: Option<Tray>,
     frame: Id<PointerArea>,
@@ -471,6 +472,7 @@ impl Bar {
             brightness: None,
             media: None,
             keyboard: None,
+            capture: None,
             bell: None,
             tray: None,
             frame,
@@ -481,6 +483,9 @@ impl Bar {
             (&cfg.right, Justify::End),
         ] {
             let group = ui.add(row, Container::new(), stretched().justify(justify));
+            if justify == Justify::End {
+                bar.capture = Some(Text::build(ui, group.id(), Some(Target::Capture), false));
+            }
             for m in list {
                 bar.add_module(ui, group.id(), *m);
             }
@@ -730,6 +735,13 @@ impl Bar {
                 Level::Normal,
             );
         }
+        if let Some(t) = &mut self.capture {
+            let others = m.capturing.others();
+            let content = (!others.is_empty()).then(|| {
+                Content::icon("media-record-symbolic", "rec", others.join(", "))
+            });
+            t.set(ui, &colors, content, Tone::Normal, Level::Critical);
+        }
         if let Some(t) = &mut self.bell {
             let held = m.queue.history().len();
             let (content, tone) = if m.queue.dnd() {
@@ -812,6 +824,7 @@ impl Bar {
             Target::Media => self.media.as_ref()?.area.map(|a| a.id()),
             Target::Keyboard => self.keyboard.as_ref()?.area.map(|a| a.id()),
             Target::Bell => self.bell.as_ref()?.area.map(|a| a.id()),
+            Target::Capture => self.capture.as_ref()?.area.map(|a| a.id()),
             Target::Bluetooth => self.bluetooth.as_ref()?.area.map(|a| a.id()),
             Target::Bar => Some(self.frame.id()),
             Target::Card(_) => None,

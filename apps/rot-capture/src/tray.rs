@@ -97,7 +97,7 @@ impl Item {
 
     #[zbus(property)]
     fn status(&self) -> &str {
-        if self.paused { "Active" } else { "NeedsAttention" }
+        "Active"
     }
 
     #[zbus(property)]
@@ -107,11 +107,6 @@ impl Item {
         } else {
             "media-record"
         }
-    }
-
-    #[zbus(property)]
-    fn attention_icon_name(&self) -> &str {
-        "media-record"
     }
 
     #[zbus(property)]
@@ -139,9 +134,6 @@ impl Item {
 
     #[zbus(signal)]
     async fn new_icon(em: &SignalEmitter<'_>) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn new_status(em: &SignalEmitter<'_>, status: &str) -> zbus::Result<()>;
 
     #[zbus(signal)]
     async fn new_tool_tip(em: &SignalEmitter<'_>) -> zbus::Result<()>;
@@ -317,7 +309,6 @@ async fn show(conn: &zbus::Connection, paused: bool) -> zbus::Result<()> {
     Item::new_icon(em).await?;
     Item::new_title(em).await?;
     Item::new_tool_tip(em).await?;
-    Item::new_status(em, if paused { "Active" } else { "NeedsAttention" }).await?;
     let menu = server.interface::<_, Menu>(MENU_PATH).await?;
     let revision = {
         let mut m = menu.get_mut().await;
@@ -339,7 +330,7 @@ async fn announce(conn: &zbus::Connection) {
         )
         .await;
     if let Err(e) = r {
-        eprintln!("rot-capture: no panel shows the recording indicator: {e}");
+        eprintln!("rot-capture: no panel offers pause and stop controls: {e}");
     }
 }
 

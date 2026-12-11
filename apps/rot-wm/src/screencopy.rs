@@ -181,6 +181,9 @@ impl Dispatch<ZwlrScreencopyFrameV1, FrameData> for Rot {
             return;
         };
         let locked = rot.c.lock.is_locked();
+        if !locked {
+            crate::capture::saw_wlr(&mut rot.c, frame.client());
+        }
         rot.c.capture.push(
             Pending {
                 reply: Reply::Wlr {

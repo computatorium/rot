@@ -122,6 +122,7 @@ fn handle(rot: &mut Rot, id: u64, line: &str) -> String {
         Request::Windows {} => ipc::reply_ok(rot.c.windows_json()),
         Request::Tags {} => ipc::reply_ok(rot.c.tags_json()),
         Request::Keyboard {} => ipc::reply_ok(rot.keyboard_json()),
+        Request::Capturing {} => ipc::reply_ok(rot.capture_json()),
         Request::Action { action } => match action.parse::<Action>() {
             Ok(a) => match rot.run(a) {
                 Ok(()) => ipc::reply_ok(Value::Null),

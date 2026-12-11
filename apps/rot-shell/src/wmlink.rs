@@ -48,11 +48,28 @@ pub struct Layouts {
     pub active: usize,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Capturing {
+    pub programs: Vec<String>,
+}
+
+impl Capturing {
+    pub fn others(&self) -> Vec<&str> {
+        self.programs
+            .iter()
+            .map(String::as_str)
+            .filter(|p| *p != PROGRAM)
+            .collect()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum WmEvent {
     Menu(Option<MenuOpen>),
     Switcher(Option<Switch>),
     Keyboard(Option<Layouts>),
+    Capture(Capturing),
 }
 
 fn open_of(data: &Value) -> bool {
@@ -73,6 +90,9 @@ pub fn parse(v: &Value) -> Option<WmEvent> {
                 .flatten(),
         )),
         "keyboard" => Some(WmEvent::Keyboard(serde_json::from_value(data).ok())),
+        "capture" => Some(WmEvent::Capture(
+            serde_json::from_value(data).unwrap_or_default(),
+        )),
         _ => None,
     }
 }
@@ -85,14 +105,17 @@ pub fn start(waker: Waker) {
         .spawn(move || {
             let cancel = CancelToken::new();
             loop {
-                if let Ok(data) = wm::request(json!({"request": "keyboard"})) {
-                    let ev = json!({"event": "keyboard", "data": data});
-                    if let Some(e) = parse(&ev) {
-                        waker.send(Msg::Wm(Box::new(e)));
+                for kind in ["keyboard", "capture"] {
+                    let request = if kind == "capture" { "capturing" } else { kind };
+                    if let Ok(data) = wm::request(json!({"request": request})) {
+                        let ev = json!({"event": kind, "data": data});
+                        if let Some(e) = parse(&ev) {
+                            waker.send(Msg::Wm(Box::new(e)));
+                        }
                     }
                 }
                 let mut open = true;
-                let _ = wm::subscribe(&["menu", "switcher", "keyboard"], |v| {
+                let _ = wm::subscribe(&["menu", "switcher", "keyboard", "capture"], |v| {
                     if let Some(e) = parse(&v) {
                         open = waker.send(Msg::Wm(Box::new(e)));
                     }

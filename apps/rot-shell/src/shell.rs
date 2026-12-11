@@ -2,7 +2,7 @@ use crate::config::{Config, Module};
 use crate::notify::{Queue, QueueConfig};
 use crate::sys::{Backlight, Battery, Bt, Net, Track, Vol};
 use crate::tray::Item;
-use crate::wmlink::Layouts;
+use crate::wmlink::{Capturing, Layouts};
 
 pub struct Model {
     pub cfg: Config,
@@ -16,6 +16,7 @@ pub struct Model {
     pub brightness: Option<Backlight>,
     pub media: Option<Track>,
     pub keyboard: Option<Layouts>,
+    pub capturing: Capturing,
 }
 
 pub fn queue_config(cfg: &Config) -> QueueConfig {
@@ -48,6 +49,7 @@ impl Model {
             brightness: None,
             media: None,
             keyboard: None,
+            capturing: Capturing::default(),
         }
     }
 

@@ -52,6 +52,8 @@ pub struct ClientState {
     pub locker: bool,
 
     pub protected: bool,
+
+    pub program: String,
 }
 
 impl ClientData for ClientState {
@@ -1263,6 +1265,20 @@ impl Rot {
         crate::capture::refresh(self);
     }
 
+    pub fn capture_json(&self) -> Value {
+        let programs = self.c.capture.programs();
+        json!({"active": !programs.is_empty(), "programs": programs})
+    }
+
+    fn announce_capture(&mut self) {
+        let programs = self.c.capture.programs();
+        if programs != self.c.capture.announced {
+            self.c.capture.announced = programs;
+            let v = self.capture_json();
+            self.c.broadcast(EventKind::Capture, v);
+        }
+    }
+
     pub fn queue_redraw_all(&mut self) {
         for i in 0..self.c.outputs.len() {
             let Some(o) = self.c.outputs.get(i).map(|e| e.output.clone()) else {
@@ -1831,6 +1847,7 @@ impl Rot {
     }
 
     pub fn refresh(&mut self) {
+        self.announce_capture();
         self.c.space.refresh();
         self.c.popups.cleanup();
         for e in &self.c.outputs {

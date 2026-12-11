@@ -112,14 +112,21 @@ pub fn peer_pid(stream: &UnixStream) -> Option<u32> {
     rot_sys::ipc::peer(stream).ok().map(|p| p.pid)
 }
 
-pub fn is_trusted_peer(stream: &UnixStream, allowed: &[String]) -> bool {
-    let Ok(peer) = rot_sys::ipc::peer(stream) else {
-        return false;
-    };
-    let Ok(exe) = std::fs::read_link(format!("/proc/{}/exe", peer.pid)) else {
-        return false;
-    };
-    allowed.iter().any(|a| exe == Path::new(a))
+pub fn peer_exe(stream: &UnixStream) -> Option<std::path::PathBuf> {
+    let peer = rot_sys::ipc::peer(stream).ok()?;
+    std::fs::read_link(format!("/proc/{}/exe", peer.pid)).ok()
+}
+
+pub fn is_trusted_exe(exe: Option<&Path>, allowed: &[String]) -> bool {
+    exe.is_some_and(|exe| allowed.iter().any(|a| exe == Path::new(a)))
+}
+
+pub fn program(client: &Client) -> String {
+    client
+        .get_data::<ClientState>()
+        .map(|s| s.program.clone())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| "an unknown program".to_string())
 }
 
 pub fn is_modal(t: &ToplevelSurface) -> bool {
