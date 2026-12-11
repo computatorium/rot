@@ -19,7 +19,9 @@ use crate::shot::{self, config, grab_all, select};
 use crate::{RecordOpts, countdown, flag, tray};
 
 const PROBATION: Duration = Duration::from_secs(3);
-const FINISH_GRACE: Duration = Duration::from_secs(20);
+const FINISH_GRACE: Duration = Duration::from_secs(5);
+const WRITE_DEADLINE: Duration = Duration::from_secs(2);
+const SEGMENT_EXT: &str = "mkv";
 const POLL: Duration = Duration::from_millis(100);
 const DEFAULT_FPS: u32 = 30;
 
@@ -424,7 +426,7 @@ impl Writer {
             "{}.part{}.{}",
             self.stem.display(),
             self.parts.len(),
-            self.plan.container.segment_ext()
+            SEGMENT_EXT
         ));
         let args = encode::segment_args(&self.plan, self.hw(), &input, &path);
         let feed = Cmd::tool("ffmpeg")?.args(args).spawn_feed()?;
@@ -444,11 +446,24 @@ impl Writer {
             let (Some(live), Some(f)) = (self.live.as_mut(), self.frame.as_ref()) else {
                 return Ok(());
             };
-            let wrote = live.feed.write(&f.data, Instant::now() + PROBATION);
+            let wrote = live.feed.write(&f.data, Instant::now() + WRITE_DEADLINE);
             let trial = live.since.elapsed() < PROBATION;
             let alive = !trial || live.feed.running();
             if wrote.is_ok() && alive {
                 return Ok(());
+            }
+            if !trial {
+                let why = match &wrote {
+                    Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
+                        "the encoder stopped taking pictures".to_string()
+                    }
+                    Err(e) => format!("the encoder stopped: {e}"),
+                    Ok(()) => "the encoder stopped".to_string(),
+                };
+                if let Some(more) = self.close() {
+                    bail!("{why}; {more}");
+                }
+                bail!("{why}");
             }
             let Some(dead) = self.live.take() else {
                 return Ok(());
@@ -460,9 +475,9 @@ impl Writer {
                 .unwrap_or_default();
             let _ = std::fs::remove_file(&dead.path);
             let why = why.trim().lines().last().unwrap_or("").to_string();
-            if !trial || self.hw + 1 >= self.plan.hws.len() {
+            if self.hw + 1 >= self.plan.hws.len() {
                 bail!(
-                    "the {} encoder stopped{}",
+                    "the {} encoder did not start{}",
                     self.hw().name(),
                     if why.is_empty() {
                         String::new()
@@ -540,31 +555,36 @@ impl Writer {
     }
 }
 
-fn hidden_stem(out: &Path) -> PathBuf {
-    let dir = out.parent().unwrap_or(Path::new("."));
-    let stem = out
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "recording".into());
-    dir.join(format!(".{stem}"))
+fn part_stem(out: &Path) -> PathBuf {
+    out.with_extension("")
+}
+
+fn kept(parts: &[PathBuf]) -> String {
+    let names: Vec<String> = parts.iter().map(|p| p.display().to_string()).collect();
+    format!("what was recorded is kept in {}", names.join(", "))
 }
 
 fn join(plan: &Plan, parts: &[PathBuf], out: &Path) -> Result<()> {
-    if let [only] = parts
-        && !plan.container.animated()
-    {
-        return std::fs::rename(only, out)
-            .with_context(|| format!("cannot move the recording to {}", out.display()));
+    let result = match parts {
+        [only] if plan.container == Container::Mkv => std::fs::rename(only, out)
+            .with_context(|| format!("cannot move the recording to {}", out.display())),
+        _ => Cmd::tool("ffmpeg").and_then(|c| {
+            c.args(encode::join_args(plan, out))
+                .stdin_bytes(encode::concat_list(parts))
+                .unbounded()
+                .run_checked(&CancelToken::new(), "ffmpeg")
+                .map(|_| ())
+        }),
+    };
+    match result {
+        Ok(()) => {
+            for p in parts {
+                let _ = std::fs::remove_file(p);
+            }
+            Ok(())
+        }
+        Err(e) => Err(e.context(kept(parts))),
     }
-    let result = Cmd::tool("ffmpeg")?
-        .args(encode::join_args(plan, out))
-        .stdin_bytes(encode::concat_list(parts))
-        .unbounded()
-        .run_checked(&CancelToken::new(), "ffmpeg");
-    for p in parts {
-        let _ = std::fs::remove_file(p);
-    }
-    result.map(|_| ())
 }
 
 fn record(plan: Plan, target: Target, cursor: bool, out: &Path) -> Result<Done> {
@@ -591,7 +611,7 @@ fn record(plan: Plan, target: Target, cursor: bool, out: &Path) -> Result<Done> 
         plan: plan.clone(),
         area: target.area.clone(),
         hw: 0,
-        stem: hidden_stem(out),
+        stem: part_stem(out),
         parts: Vec::new(),
         live: None,
         frame: None,
@@ -617,12 +637,13 @@ fn record(plan: Plan, target: Target, cursor: bool, out: &Path) -> Result<Done> 
         .map_err(|_| anyhow!("the recording thread failed"))?;
     let _ = grabber.join();
     let stopped_by = stopped_by?;
-    let input = w.input.context(match &stopped_by {
+    let nothing = match &stopped_by {
         Some(why) => format!("nothing was recorded: {why}"),
         None => "nothing was recorded".to_string(),
-    })?;
+    };
+    let input = w.input.context(nothing.clone())?;
     if w.parts.is_empty() {
-        bail!("nothing was recorded");
+        bail!(nothing);
     }
     join(&plan, &w.parts, out)?;
     Ok(Done {

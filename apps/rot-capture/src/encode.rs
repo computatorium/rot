@@ -73,10 +73,6 @@ impl Container {
         matches!(self, Container::Gif | Container::Webp | Container::Apng)
     }
 
-    pub fn segment_ext(self) -> &'static str {
-        if self.animated() { "mkv" } else { self.ext() }
-    }
-
     fn video_fits(self) -> (&'static [VideoCodec], &'static str) {
         match self {
             Container::Webm => (&[VideoCodec::Vp9, VideoCodec::Av1], "vp9 or av1"),
@@ -378,9 +374,6 @@ pub fn segment_args(plan: &Plan, hw: Hw, input: &Input, out: &Path) -> Vec<Strin
             v
         }
     });
-    if codec == VideoCodec::Hevc && matches!(plan.container, Container::Mp4 | Container::Mov) {
-        a.extend(s(&["-tag:v", "hvc1"]));
-    }
     if !sounds.is_empty() {
         a.extend(match plan.audio {
             AudioCodec::Aac => s(&["-c:a", "aac", "-b:a"]),
@@ -428,7 +421,12 @@ pub fn join_args(plan: &Plan, out: &Path) -> Vec<String> {
             a.push(pick(plan.quality, 60, 75, 90));
         }
         Container::Apng => a.extend(s(&["-c:v", "apng", "-plays", "0", "-f", "apng"])),
-        Container::Mp4 | Container::Mov => a.extend(s(&["-c", "copy", "-movflags", "+faststart"])),
+        Container::Mp4 | Container::Mov => {
+            a.extend(s(&["-c", "copy", "-movflags", "+faststart"]));
+            if plan.video == VideoCodec::Hevc {
+                a.extend(s(&["-tag:v", "hvc1"]));
+            }
+        }
         Container::Mkv | Container::Webm => a.extend(s(&["-c", "copy"])),
     }
     a.extend(s(&["-y"]));
