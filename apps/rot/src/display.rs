@@ -100,6 +100,7 @@ impl DisplayCmd {
 #[derive(Serialize)]
 struct Row {
     name: String,
+    monitor: String,
     mode: Option<String>,
     scale: f64,
     x: i32,
@@ -142,6 +143,7 @@ pub fn run(json: bool, cmd: DisplayCmd) -> Result<()> {
             let rows: Vec<Row> = running()?
                 .into_iter()
                 .map(|h| Row {
+                    monitor: h.key,
                     name: h.name,
                     mode: h.mode.map(|m| m.config_string()),
                     scale: h.scale,
@@ -151,10 +153,13 @@ pub fn run(json: bool, cmd: DisplayCmd) -> Result<()> {
                 })
                 .collect();
             emit(json, &rows, |rows| {
-                let mut t = fmt::Table::new(&["Output", "Mode", "Scale", "Position", "Rotation"]);
+                let mut t = fmt::Table::new(&[
+                    "Output", "Monitor", "Mode", "Scale", "Position", "Rotation",
+                ]);
                 for r in rows {
                     t.row([
                         r.name.clone(),
+                        r.monitor.clone(),
                         r.mode.clone().unwrap_or_else(|| "off".into()),
                         r.scale.to_string(),
                         format!("{},{}", r.x, r.y),
@@ -186,8 +191,17 @@ fn set(name: &str, args: Edit) -> Result<()> {
         on,
         off,
     } = args;
+    let running = outputs::running().ok();
+    let heads = running.as_deref().unwrap_or_default();
+    let head = heads.iter().find(|h| h.name == name || h.key == name);
+    if !on && running.is_some() && head.is_none() {
+        let names: Vec<&str> = heads.iter().map(|h| h.name.as_str()).collect();
+        usage!("no display {name:?}; connected: {}", names.join(", "));
+    }
+    let key = head.map_or(name, |h| h.key.as_str());
+    let connector = head.map_or(name, |h| h.name.as_str());
     let mut edit = Table::new();
-    edit.insert("name".into(), Value::String(name.into()));
+    edit.insert("name".into(), Value::String(key.into()));
     if let Some(m) = mode {
         edit.insert("mode".into(), Value::String(m));
     }
@@ -218,13 +232,9 @@ fn set(name: &str, args: Edit) -> Result<()> {
             "nothing to change; give --mode, --scale, --position, --transform, --vrr, --on or --off"
         );
     }
-    if !on
-        && let Ok(heads) = outputs::running()
-        && !heads.iter().any(|h| h.name == name)
-    {
-        let names: Vec<&str> = heads.iter().map(|h| h.name.as_str()).collect();
-        usage!("no display {name:?}; connected: {}", names.join(", "));
-    }
     let schema = wm_schema()?;
-    write(&schema, outputs::upsert(&existing(&schema), edit))
+    write(
+        &schema,
+        outputs::upsert(&existing(&schema), edit, connector),
+    )
 }

@@ -148,6 +148,16 @@ pub fn connect() -> DialogSpec {
     .button(DialogButton::new(OK, "Connect", ButtonRole::Primary))
 }
 
+pub fn unlock(label: &str) -> DialogSpec {
+    DialogSpec::new(
+        "Unlock drive",
+        DialogBody::Text(format!("Enter the passphrase of {label}.")),
+    )
+    .password_field(PASSWORD, "Passphrase")
+    .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+    .button(DialogButton::new(OK, "Unlock", ButtonRole::Primary))
+}
+
 pub fn pattern() -> DialogSpec {
     DialogSpec::new(
         "Select by pattern",

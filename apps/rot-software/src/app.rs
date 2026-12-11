@@ -12,6 +12,7 @@ use rot_ui::{
 };
 
 use crate::config::Config;
+use crate::firmware;
 use crate::flatpak::{self, Verb};
 use crate::model::{
     self, AUR_MARK, Change, Fields, Kind, State, field, group_packages, group_state,
@@ -210,7 +211,9 @@ struct UpdatesPage {
     info: Id<Label>,
     check: Id<Button>,
     update: Id<Button>,
+    firmware_button: Id<Button>,
     list: Id<Tbl>,
+    firmware: Id<Tbl>,
 }
 
 struct TxnPage {
@@ -266,6 +269,7 @@ pub struct Software {
     foreign: BTreeSet<String>,
     pending: Option<Recorded>,
     news: Option<Result<Vec<news::Item>, String>>,
+    firmware: Option<Result<Vec<firmware::Update>, String>>,
     checking: bool,
     open_group: Option<String>,
     checks: BTreeSet<String>,
@@ -362,6 +366,7 @@ impl Software {
             foreign: BTreeSet::new(),
             pending: None,
             news: None,
+            firmware: None,
             checking: false,
             open_group: None,
             checks: BTreeSet::new(),
@@ -545,6 +550,8 @@ impl Software {
         let info = ui.add(b, Label::new(""), Layout::default().grow(1.0));
         let check = ui.add(b, Button::new("Check now"), Layout::default());
         let update = ui.add(b, Button::new("Update system"), Layout::default());
+        let firmware_button = ui.add(b, Button::new("Update firmware"), Layout::default());
+        ui.set_hidden(firmware_button, !firmware::available());
         let list = table(
             ui,
             p,
@@ -555,13 +562,27 @@ impl Software {
             ],
             false,
         );
+        let firmware = table(
+            ui,
+            p,
+            &[
+                ("Firmware", ColumnWidth::Chars(32.0)),
+                ("Installed", ColumnWidth::Chars(22.0)),
+                ("Available", ColumnWidth::Chars(22.0)),
+                ("Summary", ColumnWidth::Fr(1.0)),
+            ],
+            false,
+        );
+        ui.set_hidden(firmware, true);
         UpdatesPage {
             news_line,
             news,
             info,
             check,
             update,
+            firmware_button,
             list,
+            firmware,
         }
     }
 
@@ -680,7 +701,14 @@ impl Software {
             View::Installed if self.installed_loaded(self.orphans).is_none() => {
                 work::installed(&w, self.orphans);
             }
-            View::Updates if self.news.is_none() => work::fetch_news(&w),
+            View::Updates => {
+                if self.news.is_none() {
+                    work::fetch_news(&w);
+                }
+                if self.firmware.is_none() && firmware::available() {
+                    work::check_firmware(&w);
+                }
+            }
             _ => {}
         }
     }
@@ -974,6 +1002,26 @@ impl Software {
         };
         set_empty(ui, self.updates.list, note);
         set_rows(ui, self.updates.list, rows);
+        let firmware_rows: Vec<Row> = match &self.firmware {
+            Some(Ok(list)) => list
+                .iter()
+                .map(|u| {
+                    row(
+                        u.device.clone(),
+                        vec![
+                            u.device.clone(),
+                            u.from.clone(),
+                            u.to.clone(),
+                            u.summary.clone(),
+                        ],
+                    )
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        ui.set_hidden(self.updates.firmware, firmware_rows.is_empty());
+        ui.set_disabled(self.updates.firmware_button, firmware_rows.is_empty());
+        set_rows(ui, self.updates.firmware, firmware_rows);
     }
 
     fn begin(&mut self, ui: &mut Ui, t: Transaction, after_aur: Vec<String>) {
@@ -1026,6 +1074,16 @@ impl Software {
             return;
         }
         self.begin(ui, Transaction::install(names), aur);
+    }
+
+    fn update_firmware(&mut self, ui: &mut Ui) {
+        let argv =
+            rot_desktop::launch::in_terminal(&rot_desktop::launch::terminal(), &firmware::argv());
+        if let Some(w) = &self.waker {
+            self.firmware = None;
+            work::terminal(w, "firmware".into(), argv);
+        }
+        self.say(ui, "fwupdmgr opened in a terminal.");
     }
 
     fn is_flatpak(&self, name: &str, installed: bool) -> bool {
@@ -1390,6 +1448,17 @@ impl Software {
                 }
                 self.refresh_updates(ui);
             }
+            Msg::Firmware(r) => {
+                match &r {
+                    Ok(list) if !list.is_empty() => {
+                        self.say(ui, format!("{} firmware update(s) available.", list.len()));
+                    }
+                    Ok(_) => {}
+                    Err(e) => self.problem(ui, format!("Firmware check failed: {e}")),
+                }
+                self.firmware = Some(r);
+                self.refresh_updates(ui);
+            }
             Msg::News(r) => {
                 self.news = Some(r);
                 self.refresh_updates(ui);
@@ -1413,6 +1482,11 @@ impl Software {
             Msg::Line(l) => self.log_line(ui, l),
             Msg::TxnDone(r) => self.txn_done(ui, r),
             Msg::Terminal(what, r) => {
+                if what == "firmware"
+                    && let Some(w) = &self.waker
+                {
+                    work::check_firmware(w);
+                }
                 match r {
                     Ok(()) => self.say(ui, format!("{what} finished.")),
                     Err(e) => self.problem(ui, format!("{what}: {e}")),
@@ -1514,10 +1588,15 @@ impl Software {
                 self.checking = true;
                 work::check_updates(w);
                 work::fetch_news(w);
+                if firmware::available() {
+                    work::check_firmware(w);
+                }
                 self.news = None;
                 self.refresh_updates(ui);
                 self.say(ui, "Checking for updates with checkupdates");
             }
+        } else if w == u.firmware_button {
+            self.update_firmware(ui);
         } else if w == u.update {
             self.begin(
                 ui,
@@ -1618,6 +1697,7 @@ impl Software {
         match c {
             "quit" | "close" => self.quit(ui),
             "update-flatpak" => self.run_flatpak(ui, Verb::Update, Vec::new()),
+            "update-firmware" => self.update_firmware(ui),
             "clean-cache" => {
                 if self.txn.is_none() {
                     let keep = self.config.software.cache_keep;
@@ -1836,6 +1916,9 @@ fn tools_menu() -> Vec<MenuItem> {
     let mut items = vec![MenuItem::new("Clean package cache", "clean-cache")];
     if flatpak::available() {
         items.push(MenuItem::new("Update Flatpak apps", "update-flatpak"));
+    }
+    if firmware::available() {
+        items.push(MenuItem::new("Update firmware", "update-firmware"));
     }
     items
 }

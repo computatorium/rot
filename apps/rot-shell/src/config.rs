@@ -21,6 +21,7 @@ pub enum Module {
     Battery,
     Volume,
     Network,
+    Bluetooth,
 
     Tray,
     Taskbar,
@@ -38,6 +39,7 @@ pub struct Config {
     pub bar: Bar,
     pub clock: Clock,
     pub battery: Battery,
+    pub network: Network,
     pub volume: Volume,
     pub notifications: Notifications,
     pub launcher: Launcher,
@@ -136,6 +138,12 @@ impl WeekStart {
 pub struct Battery {
     pub warning: u8,
     pub critical: u8,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Network {
+    pub captive_portal: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

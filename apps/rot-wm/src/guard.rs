@@ -10,6 +10,7 @@ use tracing::{info, warn};
 const SOFTWARE_RENDER: &str = "ROT_WM_SOFTWARE_RENDER";
 const COUNTER: &str = "/run/rot-greeter/failures";
 const FALLBACK_AFTER: u32 = 3;
+const FALLBACK_GREETING: &str = "The graphical login failed repeatedly, so this is the text login. The graphical login is tried again at the next sign-in screen.";
 const BACKOFF_STEP: Duration = Duration::from_secs(2);
 const BACKOFF_MAX: Duration = Duration::from_secs(10);
 
@@ -74,15 +75,19 @@ fn start_text_greeter(command: &[String]) -> Result<()> {
         .map(|w| shell_quote(&w))
         .collect::<Vec<_>>()
         .join(" ");
-    let text = Greeter::parse(&line)
+    let mut greeter = Greeter::parse(&line)
         .map_err(anyhow::Error::msg)?
-        .into_kind(Kind::Tuigreet)
-        .render();
+        .into_kind(Kind::Tuigreet);
+    greeter
+        .rest
+        .extend(["--greeting".to_string(), FALLBACK_GREETING.to_string()]);
+    let text = greeter.render();
     let words = split_words(&text).map_err(anyhow::Error::msg)?;
     let (program, args) = words
         .split_first()
         .ok_or_else(|| anyhow::anyhow!("the text greeter command is empty"))?;
     warn!("the greeter failed repeatedly; starting the text greeter");
+    record(FALLBACK_AFTER - 1);
     Err(Cmd::tool(program)?.args(args).exec())
 }
 

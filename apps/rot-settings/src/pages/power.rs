@@ -44,13 +44,17 @@ pub fn page(profiles: &Feed<Profiles>, battery: &Option<Battery>) -> Page {
         }),
     )
     .keywords(["charge", "charging"]);
+    let mut battery_items = vec![battery_item];
+    if let Some(now) = rot_core::charge::current() {
+        battery_items.push(charge_item(now));
+    }
     Page {
         id: ID,
         title: "Power",
         keywords: &["battery", "profile", "sleep", "energy", "screen off"],
         groups: vec![
             Group::new("Profile", vec![profile_item]),
-            Group::new("Battery", vec![battery_item]),
+            Group::new("Battery", battery_items),
             Group::new(
                 "Screen",
                 crate::schemas::find("wm")
@@ -68,4 +72,24 @@ pub fn page(profiles: &Feed<Profiles>, battery: &Option<Battery>) -> Page {
             ),
         ],
     }
+}
+
+const CHARGE_STEPS: [u8; 5] = [60, 70, 80, 90, 100];
+
+fn charge_item(now: u8) -> Item {
+    Item::new(
+        "power.charge_limit",
+        "Charge up to",
+        Kind::Pick {
+            options: CHARGE_STEPS.iter().map(|p| format!("{p}%")).collect(),
+            selected: CHARGE_STEPS.iter().position(|p| *p == now),
+            radio: false,
+            ops: CHARGE_STEPS
+                .iter()
+                .map(|p| Op::ChargeLimit { percent: *p })
+                .collect(),
+        },
+    )
+    .describe("Stop charging the battery at this level to make it last longer. 100% charges fully. The limit is kept for every user and applies at boot. Asks for your password (polkit).")
+    .keywords(["battery health", "charge limit", "charge threshold", "longevity"])
 }

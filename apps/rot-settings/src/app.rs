@@ -16,7 +16,7 @@ use crate::arrange::Arrange;
 use crate::backends::bluez::{AgentEvent, Answer, AskKind};
 use crate::backends::bus::{self, Svc};
 use crate::backends::outputs::Cmd as OutCmd;
-use crate::backends::{alerts, audio, login, mime, outputs, users};
+use crate::backends::{alerts, audio, fingerprint, login, mime, outputs, users};
 use crate::bindings;
 use crate::config::Config;
 use crate::debounce::{self, Debounce};
@@ -209,6 +209,10 @@ fn act(op: &Op) -> Result<(), String> {
             .and_then(|c| rot_desktop::privacy::clean(&c.privacy))
             .map(|_| ())
             .map_err(|e| format!("{e:#}")),
+        Op::ChargeLimit { percent } => rot_core::charge::request(*percent),
+        Op::FingerprintEnroll | Op::FingerprintRemove | Op::FingerprintLock { .. } => {
+            fingerprint::act(op)
+        }
         Op::NotifyDnd { on } => alerts::set_dnd(*on),
         Op::Airplane { .. }
         | Op::WifiScan

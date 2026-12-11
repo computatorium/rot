@@ -98,6 +98,7 @@ async fn describe(conn: &Connection, path: &str) -> zbus::Result<Primary> {
 pub struct Status {
     pub primary: Primary,
     pub vpn: Option<VpnState>,
+    pub portal: Option<String>,
 }
 
 pub async fn status(conn: &Connection) -> zbus::Result<Status> {
@@ -136,7 +137,22 @@ pub async fn status(conn: &Connection) -> zbus::Result<Status> {
             }
         }
     };
-    Ok(Status { primary, vpn })
+    let portal = if nm.get_property::<u32>("Connectivity").await? == CONNECTIVITY_PORTAL {
+        Some(
+            nm.get_property::<String>("ConnectivityCheckUri")
+                .await
+                .ok()
+                .filter(|u| !u.is_empty())
+                .unwrap_or_else(|| PORTAL_FALLBACK.to_string()),
+        )
+    } else {
+        None
+    };
+    Ok(Status {
+        primary,
+        vpn,
+        portal,
+    })
 }
 
 pub async fn watch_status(
@@ -161,6 +177,8 @@ pub const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
 pub const I_SETTINGS: &str = "org.freedesktop.NetworkManager.Settings";
 pub const I_CONNECTION: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 
+const CONNECTIVITY_PORTAL: u32 = 2;
+const PORTAL_FALLBACK: &str = "http://neverssl.com";
 const ACTIVATING: u32 = 1;
 const ACTIVATED: u32 = 2;
 

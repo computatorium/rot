@@ -422,6 +422,7 @@ pub struct Bar {
     battery: Option<Text>,
     volume: Option<Text>,
     network: Option<Text>,
+    bluetooth: Option<Text>,
     brightness: Option<Text>,
     media: Option<Text>,
     keyboard: Option<Text>,
@@ -466,6 +467,7 @@ impl Bar {
             battery: None,
             volume: None,
             network: None,
+            bluetooth: None,
             brightness: None,
             media: None,
             keyboard: None,
@@ -529,6 +531,9 @@ impl Bar {
                 self.volume = Some(Text::build(ui, group, Some(Target::Volume), false));
             }
             Module::Network => self.network = Some(Text::build(ui, group, None, false)),
+            Module::Bluetooth => {
+                self.bluetooth = Some(Text::build(ui, group, Some(Target::Bluetooth), false));
+            }
             Module::Brightness => {
                 self.brightness = Some(Text::build(ui, group, Some(Target::Brightness), false));
             }
@@ -653,6 +658,28 @@ impl Bar {
                 }
                 c
             });
+            t.set(ui, &colors, content, tone, Level::Normal);
+        }
+        if let Some(t) = &mut self.bluetooth {
+            let (content, tone) = match &m.bluetooth {
+                None => (None, Tone::Normal),
+                Some(b) if !b.powered => (
+                    Some(Content::icon("bluetooth-disabled-symbolic", "bt off", "")),
+                    Tone::Muted,
+                ),
+                Some(b) if b.connected == 0 => (
+                    Some(Content::icon("bluetooth-active-symbolic", "bt", "")),
+                    Tone::Normal,
+                ),
+                Some(b) => (
+                    Some(Content::icon(
+                        "bluetooth-active-symbolic",
+                        "bt",
+                        b.connected.to_string(),
+                    )),
+                    Tone::Normal,
+                ),
+            };
             t.set(ui, &colors, content, tone, Level::Normal);
         }
         if let Some(t) = &mut self.brightness {
@@ -785,6 +812,7 @@ impl Bar {
             Target::Media => self.media.as_ref()?.area.map(|a| a.id()),
             Target::Keyboard => self.keyboard.as_ref()?.area.map(|a| a.id()),
             Target::Bell => self.bell.as_ref()?.area.map(|a| a.id()),
+            Target::Bluetooth => self.bluetooth.as_ref()?.area.map(|a| a.id()),
             Target::Bar => Some(self.frame.id()),
             Target::Card(_) => None,
         }

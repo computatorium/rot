@@ -449,7 +449,17 @@ impl Shell {
                 self.bars_dirty = true;
             }
             Msg::Network(n) => {
+                if let Some(uri) = &n.portal
+                    && self.model.net.portal.is_none()
+                    && self.model.cfg.network.captive_portal
+                {
+                    sign_in_prompt(uri.clone());
+                }
                 self.model.net = n;
+                self.bars_dirty = true;
+            }
+            Msg::Bluetooth(b) => {
+                self.model.bluetooth = b;
                 self.bars_dirty = true;
             }
             Msg::Volume(v) => {
@@ -610,6 +620,9 @@ impl Shell {
             (Target::Bar, PointerEvent::Leave) => self.bar_left(),
             (Target::Media, PointerEvent::Click { button, .. }) => self.media_click(button),
             (Target::Keyboard, PointerEvent::Click { button, .. }) => self.keyboard_click(button),
+            (Target::Bluetooth, PointerEvent::Click { button, .. }) if button == BUTTON_LEFT => {
+                self.bluetooth_toggle();
+            }
             (Target::Bell, PointerEvent::Click { button, .. }) => {
                 self.bell_click(host, surface, button);
             }
@@ -890,6 +903,12 @@ impl Shell {
         }
     }
 
+    fn bluetooth_toggle(&self) {
+        if let (Some(bt), Some(c)) = (&self.model.bluetooth, &self.system) {
+            sys::set_bluetooth_power(c, bt.adapter.clone(), !bt.powered);
+        }
+    }
+
     fn keyboard_click(&self, button: u32) {
         let step = match button {
             BUTTON_LEFT => "next",
@@ -948,7 +967,8 @@ impl Shell {
     fn bus_uses(&self) -> bus::Uses {
         bus::Uses {
             battery: self.model.uses(Module::Battery),
-            network: self.model.uses(Module::Network),
+            network: self.model.uses(Module::Network) || self.model.cfg.network.captive_portal,
+            bluetooth: self.model.uses(Module::Bluetooth),
             volume: self.model.uses(Module::Volume),
             tray: self.model.uses(Module::Tray),
         }
@@ -1386,4 +1406,20 @@ impl Drop for Shell {
             let _ = std::fs::remove_file(p);
         }
     }
+}
+
+const SIGN_IN_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn sign_in_prompt(uri: String) {
+    crate::wmlink::background("captive portal", move || {
+        let note = rot_desktop::notify::Notification::new("Network", "Sign in to the network")
+            .body("This network needs a sign-in before it gives access to the internet.")
+            .icon("network-wireless-no-route-symbolic")
+            .action("open", "Sign in");
+        let (_, answer) = rot_desktop::notify::show_and_wait(&note, SIGN_IN_WAIT)?;
+        match answer.as_deref() {
+            Some("open") => rot_desktop::launch::open_uri(&uri),
+            _ => Ok(()),
+        }
+    });
 }

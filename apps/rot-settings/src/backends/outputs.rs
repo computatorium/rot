@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rot_desktop::outputs::{HeadCfg, Mode, Transform};
+use rot_desktop::outputs::{HeadCfg, Mode, Transform, identity_key, resolve_keys};
 use rot_ui::{Waker, Wire, WlState};
 use sctk::dispatch2::Dispatch2;
 use sctk::reexports::client::protocol::wl_output::Transform as WlTransform;
@@ -48,6 +48,7 @@ pub struct Head {
     pub name: String,
     pub make: String,
     pub model: String,
+    pub serial: String,
     pub description: String,
     pub enabled: bool,
     pub modes: Vec<Mode>,
@@ -62,6 +63,7 @@ pub struct Head {
 pub fn cfg_of(h: &Head) -> HeadCfg {
     HeadCfg {
         name: h.name.clone(),
+        key: identity_key(&h.make, &h.model, &h.serial),
         enabled: h.enabled,
         mode: h.current.and_then(|i| h.modes.get(i)).copied(),
         scale: h.scale,
@@ -69,6 +71,20 @@ pub fn cfg_of(h: &Head) -> HeadCfg {
         y: h.y,
         transform: h.transform,
     }
+}
+
+pub fn cfgs_of(heads: &[Head]) -> Vec<HeadCfg> {
+    let raw: Vec<(&str, String)> = heads
+        .iter()
+        .map(|h| (h.name.as_str(), identity_key(&h.make, &h.model, &h.serial)))
+        .collect();
+    let pairs: Vec<(&str, &str)> = raw.iter().map(|(n, k)| (*n, k.as_str())).collect();
+    let keys = resolve_keys(&pairs);
+    heads
+        .iter()
+        .zip(keys)
+        .map(|(h, key)| HeadCfg { key, ..cfg_of(h) })
+        .collect()
 }
 
 pub enum Cmd {
@@ -319,6 +335,7 @@ impl Dispatch2<ZwlrOutputManagerV1, WlState> for ManagerUd {
                     name: String::new(),
                     make: String::new(),
                     model: String::new(),
+                    serial: String::new(),
                     description: String::new(),
                     enabled: false,
                     modes: vec![],
@@ -369,6 +386,7 @@ impl Dispatch2<ZwlrOutputHeadV1, WlState> for HeadUd {
             head::Event::Description { description } => d.head.description = description,
             head::Event::Make { make } => d.head.make = make,
             head::Event::Model { model } => d.head.model = model,
+            head::Event::SerialNumber { serial_number } => d.head.serial = serial_number,
             head::Event::Mode { mode } => d.modes.push(ModeData {
                 handle: mode,
                 mode: Mode {

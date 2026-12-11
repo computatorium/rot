@@ -118,6 +118,14 @@ pub fn read_attr(path: impl AsRef<Path>) -> Option<String> {
     })
 }
 
+pub fn write_attr(path: impl AsRef<Path>, value: &str) -> io::Result<()> {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path)?
+        .write_all(value.as_bytes())
+}
+
 pub fn home() -> Result<PathBuf> {
     std::env::var_os("HOME")
         .filter(|h| !h.is_empty())

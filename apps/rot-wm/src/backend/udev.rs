@@ -627,11 +627,7 @@ fn identity(dev: &DrmDevice, conn: connector::Handle) -> crate::edid::Identity {
     blob.filter(|v| *v != 0)
         .and_then(|v| dev.get_property_blob(v).ok())
         .and_then(|b| crate::edid::parse(&b))
-        .unwrap_or_else(|| crate::edid::Identity {
-            make: "Unknown".into(),
-            model: "Unknown".into(),
-            serial: String::new(),
-        })
+        .unwrap_or_default()
 }
 
 fn scan_connectors(rot: &mut Rot, node: DrmNode) {
@@ -655,6 +651,18 @@ fn scan_connectors(rot: &mut Rot, node: DrmNode) {
         let conn = info.handle();
         let name = connector_name(&info);
         let connected = info.state() == connector::State::Connected;
+        let Backend::Udev(u) = &mut rot.backend else {
+            return;
+        };
+        let Some(dev) = u.devices.get_mut(&node) else {
+            return;
+        };
+        if connected {
+            let key = identity(dev.drm.device(), conn).key();
+            rot.c.output_keys.insert(name.clone(), key);
+        } else {
+            rot.c.output_keys.remove(&name);
+        }
         let enabled = rot.c.output_settings(&name).enabled;
         let Backend::Udev(u) = &mut rot.backend else {
             return;
@@ -748,8 +756,12 @@ fn off_head(
     let (w, h) = info.size().unwrap_or((0, 0));
     Some(OffHead {
         name: name.to_string(),
-        description: format!("{} {} ({name})", id.make, id.model),
+        description: match id.label() {
+            l if l.is_empty() => name.to_string(),
+            l => format!("{l} ({name})"),
+        },
         physical: (w as i32, h as i32),
+        identity: id,
         modes,
         preferred,
     })

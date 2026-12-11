@@ -23,6 +23,10 @@ id = "battery"
 title = "Battery"
 
 [[group]]
+id = "network"
+title = "Network"
+
+[[group]]
 id = "volume"
 title = "Volume"
 
@@ -97,7 +101,7 @@ help = "The screens that get a panel. Leave empty for every screen."
 path = "bar.left"
 group = "bar"
 type = "list"
-item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
 default = ["tags", "title"]
 label = "Left of the panel"
 keywords = ["widgets", "layout", "modules", "panel"]
@@ -107,7 +111,7 @@ help = "The modules at the left edge, in order. A module can appear once in the 
 path = "bar.center"
 group = "bar"
 type = "list"
-item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
 default = ["clock"]
 label = "Middle of the panel"
 keywords = ["widgets", "layout", "modules", "panel"]
@@ -117,7 +121,7 @@ help = "The modules in the middle, in order."
 path = "bar.right"
 group = "bar"
 type = "list"
-item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
 default = ["tray", "volume", "network", "battery", "notifications"]
 label = "Right of the panel"
 keywords = ["widgets", "layout", "modules", "panel", "tray"]
@@ -400,3 +404,12 @@ default = true
 label = "Window previews"
 keywords = ["alt tab", "window switcher", "thumbnails"]
 help = "Show a live picture of each window in the Alt+Tab list. Needs ext-image-copy-capture in the compositor."
+
+[[key]]
+path = "network.captive_portal"
+group = "network"
+type = "bool"
+default = true
+label = "Tell me when a network needs a sign-in"
+keywords = ["captive portal", "wifi login", "hotel", "airport", "hotspot", "sign in"]
+help = "Show a notification with a Sign in button when the network you joined asks for a login page before it gives access to the internet."

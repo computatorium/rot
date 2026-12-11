@@ -532,6 +532,41 @@ description = "Orca screen reader, speech synthesis and the accessibility bus."
 packages = ["orca", "espeak-ng", "at-spi2-core"]
 
 [[group]]
+id = "input-method"
+name = "Input methods"
+category = "desktop"
+description = "Fcitx 5 with its settings tool and GTK and Qt modules, for typing Chinese, Japanese, Korean and other scripts. Turn it on in Settings under Keyboard."
+packages = ["fcitx5", "fcitx5-configtool", "fcitx5-gtk", "fcitx5-qt"]
+
+[[group]]
+id = "input-method-japanese"
+name = "Japanese input"
+category = "desktop"
+description = "The Mozc engine for Fcitx 5."
+packages = ["fcitx5-mozc"]
+
+[[group]]
+id = "input-method-korean"
+name = "Korean input"
+category = "desktop"
+description = "The Hangul engine for Fcitx 5."
+packages = ["fcitx5-hangul"]
+
+[[group]]
+id = "input-method-chinese"
+name = "Chinese input"
+category = "desktop"
+description = "Pinyin, Wubi and other Chinese engines for Fcitx 5."
+packages = ["fcitx5-chinese-addons"]
+
+[[group]]
+id = "fingerprint"
+name = "Fingerprint login"
+category = "hardware"
+description = "fprintd for fingerprint readers. Enroll a finger and turn it on for the lock screen in Settings under Privacy & security."
+packages = ["fprintd"]
+
+[[group]]
 id = "firmware-updates"
 name = "Firmware updates"
 category = "hardware"

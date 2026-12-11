@@ -60,6 +60,7 @@ _rot_ui_app() {
 
 package_rot-cli() {
   pkgdesc='Rot system management command'
+  install=rot-cli.install
   depends=(gcc-libs glibc pacman pacman-contrib fakeroot sudo curl systemd rot-data)
   optdepends=('polkit: rot-helper, the administrator actions of Rot Settings and Software (pkexec)'
               'cups: printer verbs of rot-helper (lpadmin, lpinfo)'
@@ -71,12 +72,16 @@ package_rot-cli() {
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot -t "$pkgdir/usr/bin"
   install -Dm755 target/release/rot-helper -t "$pkgdir/usr/lib/rot"
+  install -Dm644 arch/pam/rot-fingerprint -t "$pkgdir/usr/lib/pam.d"
   install -Dm644 arch/polkit/org.rot.helper.policy -t "$pkgdir/usr/share/polkit-1/actions"
   install -Dm644 man/*.1 -t "$pkgdir/usr/share/man/man1"
   install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
   install -Dm644 completions/rot.zsh "$pkgdir/usr/share/zsh/site-functions/_rot"
   install -Dm644 completions/rot.fish "$pkgdir/usr/share/fish/vendor_completions.d/rot.fish"
   install -Dm644 arch/systemd/rot-update-check.{service,timer} -t "$pkgdir/usr/lib/systemd/system"
+  install -Dm644 arch/systemd/rot-charge-limit.service -t "$pkgdir/usr/lib/systemd/system"
+  install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+  ln -s ../rot-charge-limit.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/rot-charge-limit.service"
   install -Dm644 arch/systemd/rot.sysusers "$pkgdir/usr/lib/sysusers.d/rot.conf"
   install -Dm644 arch/systemd/rot-backup.{service,timer} -t "$pkgdir/usr/lib/systemd/user"
   install -Dm644 arch/systemd/rot-care.{service,timer,path} -t "$pkgdir/usr/lib/systemd/user"
@@ -187,7 +192,8 @@ package_rot-wm() {
               'rot-cli: rot theme apply at session start'
               'grim: screenshots (wlr-screencopy)'
               'wvkbd: on-screen keyboard (accessibility.on_screen_keyboard, virtual-keyboard and input-method protocols)'
-              'squeekboard: alternative on-screen keyboard')
+              'squeekboard: alternative on-screen keyboard'
+              'fcitx5: input method for Chinese, Japanese and Korean (input.method)')
   cd "$pkgbase-$pkgver"
   install -Dm755 target/release/rot-wm -t "$pkgdir/usr/bin"
   install -Dm644 apps/rot-wm/data/wm.schema.toml -t "$pkgdir/usr/share/rot/schema"
@@ -269,6 +275,7 @@ package_rot-software() {
   optdepends=('foot: terminal for AUR installs (paru)'
               'paru: install AUR packages with PKGBUILD review'
               'xdg-utils: open Arch news in the browser'
+              'fwupd: firmware updates on the Updates view'
               'orca: screen reader (rot-software exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-software Software
@@ -282,6 +289,7 @@ package_rot-explorer() {
               'gvfs-smb: connect to smb:// shares without administrator rights'
               'cifs-utils: connect to smb:// shares when gvfs is absent (mount.cifs via pkexec)'
               'rclone: connect to webdav:// servers'
+              'udisks2: mount, unlock and eject drives'
               'fuse3: unmount sftp and webdav servers (fusermount3)'
               'polkit: mount smb:// shares with mount.cifs (pkexec)'
               'orca: screen reader (rot-explorer exports AT-SPI via AccessKit)')

@@ -119,6 +119,7 @@ pub struct OffHead {
     pub description: String,
 
     pub physical: (i32, i32),
+    pub identity: crate::edid::Identity,
     pub modes: Vec<crate::outman::ModeInfo>,
     pub preferred: Option<crate::outman::ModeInfo>,
 }
@@ -140,11 +141,26 @@ impl Core {
         s
     }
 
+    pub fn output_key(&self, name: &str) -> String {
+        let mut all: Vec<(&str, &str)> = self
+            .output_keys
+            .iter()
+            .map(|(c, k)| (c.as_str(), k.as_str()))
+            .collect();
+        all.sort_unstable();
+        let keys = rot_desktop::outputs::resolve_keys(&all);
+        all.iter()
+            .zip(keys)
+            .find(|((c, _), _)| *c == name)
+            .map_or_else(|| name.to_string(), |(_, k)| k)
+    }
+
     fn configured_settings(&self, name: &str) -> OutputSettings {
-        if let Some(s) = self.output_runtime.get(name) {
+        let key = self.output_key(name);
+        if let Some(s) = self.output_runtime.get(&key) {
             return *s;
         }
-        let cfg = self.config.output(name);
+        let cfg = self.config.output(&key, name);
         OutputSettings {
             enabled: cfg.and_then(|(o, _)| o.enable).unwrap_or(true),
             mode: cfg.and_then(|(_, m)| *m),

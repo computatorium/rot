@@ -1,7 +1,7 @@
 use toml::Value;
 
 use crate::arrange::Tile;
-use crate::backends::outputs::{Head, cfg_of};
+use crate::backends::outputs::{Head, cfgs_of};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
 use crate::store::{self, Env, Layers, Target};
@@ -28,7 +28,7 @@ pub struct DisplayState {
 
 impl DisplayState {
     pub fn new(heads: Vec<Head>) -> DisplayState {
-        let draft = heads.iter().map(cfg_of).collect();
+        let draft = cfgs_of(&heads);
         DisplayState { heads, draft }
     }
 
@@ -37,14 +37,14 @@ impl DisplayState {
             *self = DisplayState::new(heads);
             return;
         }
-        let mut draft: Vec<HeadCfg> = heads
-            .iter()
-            .map(|h| {
+        let mut draft: Vec<HeadCfg> = cfgs_of(&heads)
+            .into_iter()
+            .map(|fresh| {
                 self.draft
                     .iter()
-                    .find(|d| d.name == h.name)
+                    .find(|d| d.name == fresh.name)
                     .cloned()
-                    .unwrap_or_else(|| cfg_of(h))
+                    .unwrap_or(fresh)
             })
             .collect();
         std::mem::swap(&mut self.draft, &mut draft);
@@ -52,7 +52,7 @@ impl DisplayState {
     }
 
     pub fn current(&self) -> Vec<HeadCfg> {
-        self.heads.iter().map(cfg_of).collect()
+        cfgs_of(&self.heads)
     }
 
     pub fn dirty(&self) -> bool {

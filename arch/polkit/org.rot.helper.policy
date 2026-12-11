@@ -14,6 +14,28 @@
     <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.argv1">greeter-config</annotate>
   </action>
+  <action id="org.rot.helper.charge-limit">
+    <description>Limit how far the battery charges</description>
+    <message>Authentication is required to change the battery charge limit</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">charge-limit</annotate>
+  </action>
+  <action id="org.rot.helper.fingerprint-lock">
+    <description>Turn fingerprint unlock of the lock screen on or off</description>
+    <message>Authentication is required to change how the lock screen accepts fingerprints</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/rot/rot-helper</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">fingerprint-lock</annotate>
+  </action>
   <action id="org.rot.helper.update-timer">
     <description>Turn the rot update check on or off</description>
     <message>Authentication is required to turn the Rot update check on or off</message>

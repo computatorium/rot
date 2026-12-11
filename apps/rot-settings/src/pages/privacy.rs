@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::backends::fingerprint;
 use crate::live::Op;
 use crate::model::{Group, Item, Kind, Page, Toggle};
 use crate::schemas;
@@ -56,6 +57,49 @@ fn firewall(state: &Option<Result<UnitState, String>>) -> Item {
         )
         .keywords(["nftables", "network", "ports", "block", "incoming"]),
     }
+}
+
+fn fingerprint() -> Vec<Item> {
+    if !fingerprint::installed() {
+        return vec![Item::new(
+            "privacy.fingerprint.missing",
+            "Fingerprint reader",
+            Kind::Value(
+                "Install the fingerprint group (fprintd) to use a fingerprint reader.".into(),
+            ),
+        )];
+    }
+    let on = fingerprint::lock_on();
+    vec![
+        Item::new(
+            "privacy.fingerprint.enroll",
+            "Fingerprints",
+            Kind::Do {
+                button: "Enroll a finger".into(),
+                op: Op::FingerprintEnroll,
+                extra: Some(("Remove all".into(), Op::FingerprintRemove)),
+                enabled: true,
+            },
+        )
+        .describe("Scan a finger in a terminal. Removing deletes every fingerprint stored for you.")
+        .keywords(["biometric", "fprintd", "touch id", "reader"]),
+        Item::new(
+            "privacy.fingerprint.use",
+            "Unlock the lock screen with a fingerprint",
+            Kind::Do {
+                button: if on { "Turn off" } else { "Turn on" }.into(),
+                op: Op::FingerprintLock { on: !on },
+                extra: None,
+                enabled: true,
+            },
+        )
+        .describe(if on {
+            "The lock screen takes your password first. Press Enter on an empty password, then touch the reader. The sign-in screen never uses it. Asks for your password (polkit)."
+        } else {
+            "Let the lock screen accept an enrolled finger: press Enter on an empty password, then touch the reader. Passwords still work first, and the sign-in screen never uses the fingerprint. Asks for your password (polkit)."
+        })
+        .keywords(["biometric", "fprintd", "lock"]),
+    ]
 }
 
 pub fn page(state: &Option<Result<UnitState, String>>) -> Page {
@@ -116,6 +160,7 @@ pub fn page(state: &Option<Result<UnitState, String>>) -> Page {
                     ],
                 ),
             ),
+            Group::new("Fingerprint", fingerprint()),
             Group::new("Trusted programs", from("wm", &["privacy.trusted_clients"])),
             Group::new("Recent files", recent),
             Group::new("Trash and temporary files", cleanup),
