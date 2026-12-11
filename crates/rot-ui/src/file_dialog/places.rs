@@ -33,7 +33,7 @@ pub fn places(home: &Path, user_dirs: &[(String, PathBuf)], media: &[PathBuf]) -
         }
     }
     v.push(Place {
-        name: "File System".into(),
+        name: "File system".into(),
         icon: "drive-harddisk-symbolic;drive-harddisk",
         path: PathBuf::from("/"),
     });

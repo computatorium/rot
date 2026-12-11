@@ -193,7 +193,7 @@ fn failed_units(cfg: &CareConfig) -> Vec<Alert> {
                 "backup",
                 "The last backup failed",
                 "Your files were not backed up. Open Backup settings to see why.",
-                Some((Open::Backup, "Open Backup")),
+                Some((Open::Backup, "Open backup")),
             ));
         }
     }
@@ -305,7 +305,7 @@ fn space(min_gib: u32) -> Vec<Alert> {
                 icon: "drive-harddisk",
                 critical: free < GIB,
                 cooldown: 0,
-                open: Some((Open::Files, "Open Files")),
+                open: Some((Open::Files, "Open files")),
             });
         }
     }

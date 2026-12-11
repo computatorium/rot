@@ -4,6 +4,7 @@ Name=Color
 GenericName=Color Picker
 Comment=Pick colours from the screen, convert them, check contrast and keep palettes
 Exec=rot-color
+TryExec=rot-color
 Icon=org.rot.Color
 Terminal=false
 Categories=Graphics;Utility;

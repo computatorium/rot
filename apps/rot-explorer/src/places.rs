@@ -159,7 +159,7 @@ pub fn parse_mountinfo(text: &str, home: &Path) -> Vec<Mount> {
         }
         seen.push(id);
         let label = if mp == "/" {
-            "File System".to_string()
+            "File system".to_string()
         } else {
             Path::new(&mp)
                 .file_name()

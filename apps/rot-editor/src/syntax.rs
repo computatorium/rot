@@ -9,7 +9,7 @@ use syntect::parsing::{
     ParseState, Scope, ScopeStack, ScopeStackOp, SyntaxDefinition, SyntaxSet, SyntaxSetBuilder,
 };
 
-pub const PLAIN: &str = "Plain Text";
+pub const PLAIN: &str = "Plain text";
 
 const CHECKPOINT_EVERY: usize = 64;
 const MAX_CATCHUP: usize = 4000;

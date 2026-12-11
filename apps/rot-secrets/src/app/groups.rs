@@ -152,7 +152,7 @@ impl Secrets {
         let spec = MessageDialog::confirm(
             "Empty the Trash",
             "Delete everything in the Trash for good? This cannot be undone.",
-            "Empty Trash",
+            "Empty trash",
         )
         .destructive()
         .spec();

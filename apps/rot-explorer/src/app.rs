@@ -1964,7 +1964,7 @@ impl Explorer {
             return;
         };
         self.probe(ui, "new-folder", move || {
-            let mut name = "New Folder".to_string();
+            let mut name = "New folder".to_string();
             let mut n = 2;
             while dir.join(&name).symlink_metadata().is_ok() {
                 name = format!("New Folder {n}");
@@ -2112,12 +2112,12 @@ impl Explorer {
             return;
         }
         let d = MessageDialog::confirm(
-            "Empty Trash",
+            "Empty trash",
             format!(
                 "Permanently delete all {} in the Trash? This cannot be undone.",
                 fmt::count(n, "item", "items")
             ),
-            "Empty Trash",
+            "Empty trash",
         )
         .destructive();
         self.confirm(
@@ -2365,7 +2365,7 @@ impl Explorer {
         let mut v: Vec<MenuItem> = Vec::new();
         if key.is_none() || sel.is_empty() {
             if trash {
-                v.push(MenuItem::new("&Empty Trash…", "empty_trash"));
+                v.push(MenuItem::new("&Empty trash…", "empty_trash"));
                 v.push(MenuItem::separator());
             } else if searching {
                 v.push(MenuItem::new("&Search subfolders again…", "search"));
@@ -2504,7 +2504,7 @@ impl Explorer {
             return;
         };
         self.probe(ui, "new-file", move || {
-            let mut name = "New File".to_string();
+            let mut name = "New file".to_string();
             let mut n = 2;
             while dir.join(&name).symlink_metadata().is_ok() {
                 name = format!("New File {n}");

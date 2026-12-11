@@ -113,8 +113,8 @@ pub fn build(ui: &mut Ui, area: WidgetId, quality: usize) -> PlexIds {
         Container::new(),
         Layout::column().align(Align::Stretch).grow(1.0),
     );
-    let (resume_row, resume) = hub(ui, home.into(), "Continue Watching", &m);
-    let (added_row, added) = hub(ui, home.into(), "Recently Added", &m);
+    let (resume_row, resume) = hub(ui, home.into(), "Continue watching", &m);
+    let (added_row, added) = hub(ui, home.into(), "Recently added", &m);
     let grid = ui.add(main, poster_grid(&m), Layout::default().grow(1.0));
     let detail = ui.add(
         body,

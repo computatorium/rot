@@ -4,6 +4,7 @@ Name=Music
 GenericName=Music Player
 Comment=Play and manage your music library, locally and from Plex
 Exec=rot-music %U
+TryExec=rot-music
 Icon=org.rot.Music
 Terminal=false
 Categories=AudioVideo;Audio;Player;Music;
