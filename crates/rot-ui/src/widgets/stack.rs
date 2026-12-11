@@ -196,7 +196,7 @@ impl Entries {
             lead += w + pad;
         }
         if let Some(l) = self.text.get(i) {
-            let (x, y) = text_origin(rp, lead, l, cx.scale);
+            let (x, y) = text_origin(rp, lead, l);
             cx.painter.text(cx.text, l, x, y, fg);
         }
     }
@@ -543,7 +543,7 @@ impl Widget for SidebarStack {
             if !rp.intersects(&side) {
                 continue;
             }
-            let (x, y) = text_origin(rp, pad, l, s);
+            let (x, y) = text_origin(rp, pad, l);
             cx.painter.text(cx.text, l, x, y, look.muted);
         }
         for i in 0..self.e.titles.len() {

@@ -151,7 +151,7 @@ impl<M: TableModel> Table<M> {
                         s,
                         rot_text::Elide::End,
                     );
-                    let (_, y) = text_origin(rp, 0, &ly, s);
+                    let (_, y) = text_origin(rp, 0, &ly);
                     cx.painter.text(
                         cx.text,
                         &ly,
@@ -233,7 +233,7 @@ impl<M: TableModel> Table<M> {
                 let mut inner = cell_px;
                 inner.x0 += px(indent, s);
                 let x = aligned_x(inner, pad, wpx, col.align);
-                let (_, y) = text_origin(rp, 0, &layout, s);
+                let (_, y) = text_origin(rp, 0, &layout);
                 let c = match (selected, cell.tone) {
                     (true, _) | (false, Tone::Normal) => fg,
                     (false, Tone::Muted) => muted,
@@ -297,7 +297,7 @@ impl<M: TableModel> Table<M> {
                 let wpx = (ly.width() * s).ceil() as i32;
                 let text_box = PxRect::new(cb.x0, cb.y0, cb.x1 - reserve, cb.y1);
                 let x = aligned_x(text_box, hpad, wpx, col.align);
-                let (_, y) = text_origin(cb, 0, &ly, s);
+                let (_, y) = text_origin(cb, 0, &ly);
                 cx.painter.text(cx.text, &ly, x as f32, y, hlook.fg);
                 if let Some(d) = sorted {
                     let tx = cb.x1 - hpad - tri;

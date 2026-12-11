@@ -266,7 +266,7 @@ impl Widget for SpinBox {
         let l = &*l;
         let area = PxRect::new(inner.x0, inner.y0, up.x0, inner.y1);
         let pad = px(look.pad_x, s);
-        let (tx, ty) = text_origin(area, pad, l, s);
+        let (tx, ty) = text_origin(area, pad, l);
         self.origin = tx / s;
         let clip = cx.painter.clip();
         cx.painter.set_clip(clip.intersect(&area));

@@ -266,7 +266,7 @@ impl Dropdown {
         };
         let l = cx.text.layout_cached(text, &style, None, s);
         let arrow_w = crate::geom::px(cx.theme.metrics.control_h * 0.5, s);
-        let (tx, ty) = super::text_origin(inner, crate::geom::px(look.pad_x, s), &l, s);
+        let (tx, ty) = super::text_origin(inner, crate::geom::px(look.pad_x, s), &l);
         let clip = cx.painter.clip();
         let mut text_clip = clip.intersect(&inner);
         text_clip.x1 = text_clip.x1.min(inner.x1 - arrow_w);

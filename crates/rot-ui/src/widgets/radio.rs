@@ -166,7 +166,7 @@ impl Widget for RadioGroup {
                         circle(w, h, 0.0)
                     });
             }
-            let (x, y) = text_origin(rp, bs + px(look.pad_x, s), l, s);
+            let (x, y) = text_origin(rp, bs + px(look.pad_x, s), l);
             cx.painter.text(cx.text, l, x, y, look.fg);
         }
     }

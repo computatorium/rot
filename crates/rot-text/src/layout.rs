@@ -147,6 +147,12 @@ impl TextLayout {
         self.inner.first_baseline().unwrap_or(0.0) / self.scale
     }
 
+    pub fn centred_top(&self, top: i32, height: i32) -> f32 {
+        let baseline = self.inner.first_baseline().unwrap_or(0.0);
+        let lead = (height as f32 - self.inner.height()) / 2.0 + baseline;
+        (top + rot_base::px(lead, 1.0)) as f32 - baseline
+    }
+
     pub fn text_len(&self) -> usize {
         self.text_len
     }

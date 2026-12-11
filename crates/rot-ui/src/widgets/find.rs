@@ -611,7 +611,7 @@ impl Widget for FindBar {
                         .layout_cached(&text, cx.theme.text_style(&look), None, s);
                     self.count_buf = text;
                     let tw = crate::geom::px(l.width(), s);
-                    let (x, y) = text_origin(r, (r.w() - tw).max(0), &l, s);
+                    let (x, y) = text_origin(r, (r.w() - tw).max(0), &l);
                     cx.painter.text(cx.text, &l, x, y, c);
                 }
                 btn => {
@@ -638,7 +638,7 @@ impl Widget for FindBar {
                                 s,
                             );
                             let tw = crate::geom::px(l.width(), s);
-                            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), &l, s);
+                            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), &l);
                             if down {
                                 y += lw as f32;
                             }

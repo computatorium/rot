@@ -428,7 +428,7 @@ impl Widget for Toolbar {
                 .text
                 .layout_cached(text, cx.theme.text_style(&look), None, s);
             let tw = crate::geom::px(l.width(), s);
-            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), &l, s);
+            let (x, mut y) = text_origin(r, ((r.w() - tw) / 2).max(0), &l);
             if down {
                 y += lw as f32;
             }

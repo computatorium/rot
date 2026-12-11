@@ -659,6 +659,6 @@ fn paint_mark(
         cx.painter.frame(r, bw, fg);
     }
     let tw = crate::geom::px(l.width(), cx.scale);
-    let (x, y) = text_origin(r, ((r.w() - tw) / 2).max(0), l, cx.scale);
+    let (x, y) = text_origin(r, ((r.w() - tw) / 2).max(0), l);
     cx.painter.text(cx.text, l, x, y, fg);
 }

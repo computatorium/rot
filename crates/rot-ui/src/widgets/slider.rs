@@ -281,7 +281,7 @@ impl Widget for Slider {
                 .layout_cached(self.shown(), cx.theme.text_style(&look), None, s);
             let full = snap(cx.bounds, s);
             let w = crate::geom::px(l.width(), s);
-            let (_, y) = text_origin(full, 0, &l, s);
+            let (_, y) = text_origin(full, 0, &l);
             cx.painter
                 .text(cx.text, &l, (full.x1 - w) as f32, y, look.fg);
         }

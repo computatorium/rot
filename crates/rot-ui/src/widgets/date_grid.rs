@@ -383,7 +383,7 @@ impl Widget for DateGrid {
                 1 => area.x1 - pad - tw,
                 _ => area.x0 + (area.w() - tw) / 2,
             };
-            let (_, y) = super::text_origin(area, 0, &l, s);
+            let (_, y) = super::text_origin(area, 0, &l);
             cx.painter.set_clip(clip.intersect(&area));
             cx.painter.text(cx.text, &l, x as f32, y, c);
             cx.painter.set_clip(clip);

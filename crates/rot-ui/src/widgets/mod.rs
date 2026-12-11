@@ -108,10 +108,8 @@ pub(crate) fn centred_baseline(h: f32, l: &TextLayout) -> f32 {
     (h - l.height()) / 2.0 + l.first_baseline()
 }
 
-pub(crate) fn text_origin(px: PxRect, pad_px: i32, l: &TextLayout, scale: f32) -> (f32, f32) {
-    let baseline = l.first_baseline() * scale;
-    let row = px.y0 + crate::geom::px((px.h() as f32 - l.height() * scale) / 2.0 + baseline, 1.0);
-    ((px.x0 + pad_px) as f32, row as f32 - baseline)
+pub(crate) fn text_origin(px: PxRect, pad_px: i32, l: &TextLayout) -> (f32, f32) {
+    ((px.x0 + pad_px) as f32, l.centred_top(px.y0, px.h()))
 }
 
 pub(crate) fn within(px: PxRect, scale: f32) -> crate::geom::Bounds {
@@ -247,7 +245,7 @@ pub(crate) fn bar_with_text(
     cx.painter.fill(bar.intersect(&inner), fill);
     let Some(l) = text else { return };
     let tw = crate::geom::px(l.width(), cx.scale);
-    let (x, y) = text_origin(inner, ((inner.w() - tw) / 2).max(0), l, cx.scale);
+    let (x, y) = text_origin(inner, ((inner.w() - tw) / 2).max(0), l);
     let clip = cx.painter.clip();
     cx.painter.set_clip(clip.intersect(&inner));
     cx.painter.text(cx.text, l, x, y, fg);

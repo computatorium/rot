@@ -55,7 +55,7 @@ impl Widget for TooltipPanel {
         let Some(l) = self.cache.as_ref() else {
             return;
         };
-        let (x, y) = text_origin(cx.px, bw + px(look.pad_x, cx.scale), l, cx.scale);
+        let (x, y) = text_origin(cx.px, bw + px(look.pad_x, cx.scale), l);
         cx.painter.text(cx.text, l, x, y, look.fg);
     }
 

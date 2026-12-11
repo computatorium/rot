@@ -195,7 +195,7 @@ impl Widget for Button {
         }
         if has_text && let Some(l) = self.cache.as_ref() {
             let lead = pad + iwp + if iwp > 0 { gapp } else { 0 };
-            let (x, y) = text_origin(cx.px, lead, l, cx.scale);
+            let (x, y) = text_origin(cx.px, lead, l);
             cx.painter.text(cx.text, l, x, y + nudge as f32, look.fg);
         }
     }

@@ -332,15 +332,15 @@ impl Widget for List {
             let upper = PxRect::new(rp.x0, rp.y0, rp.x1, mid);
             let lower = PxRect::new(rp.x0, mid, rp.x1, rp.y1);
             let (tx, ty) = if sub.is_some() {
-                super::text_origin(upper, lead, &title, s)
+                super::text_origin(upper, lead, &title)
             } else {
-                super::text_origin(rp, lead, &title, s)
+                super::text_origin(rp, lead, &title)
             };
             let mut text_clip = list_clip.intersect(&rp);
             if let Some(d) = &detail {
                 let dw = (d.width() * s).ceil() as i32;
                 let dx = rp.x1 - pad - dw;
-                let (_, dy) = super::text_origin(rp, 0, d, s);
+                let (_, dy) = super::text_origin(rp, 0, d);
                 cx.painter.text(cx.text, d, dx as f32, dy, muted);
                 text_clip.x1 = text_clip.x1.min(dx - pad);
             }
@@ -350,7 +350,7 @@ impl Widget for List {
                 super::paint_marks(cx, &title, (tx, ty), &row.marks, &look);
             }
             if let Some(l) = &sub {
-                let (sx, sy) = super::text_origin(lower, lead, l, s);
+                let (sx, sy) = super::text_origin(lower, lead, l);
                 cx.painter.text(cx.text, l, sx, sy, muted);
             }
             if ring && selected {
