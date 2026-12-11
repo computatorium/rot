@@ -24,7 +24,7 @@ use std::io::{self, Write};
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use rot_sys::secret::{self, LockedBytes};
+use rot_sys::secret::{self, LockedBytes, WipedBuf};
 use zeroize::Zeroizing;
 
 pub use cipher::Cipher;
@@ -212,15 +212,15 @@ pub fn write(db: &Database, key: &CompositeKey) -> Result<Zeroizing<Vec<u8>>> {
         key: inner_key,
         binaries: written.binaries,
     };
-    let mut payload = Zeroizing::new(Vec::new());
+    let mut payload = WipedBuf::new();
     inner.write(&mut payload)?;
-    payload.extend_from_slice(&written.xml);
+    payload.write_all(&written.xml)?;
     let payload = if db.settings.compression {
-        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-        enc.write_all(&payload)?;
-        Zeroizing::new(enc.finish()?)
+        let mut enc = GzEncoder::new(WipedBuf::new(), Compression::default());
+        enc.write_all(&payload.into_inner())?;
+        enc.finish()?.into_inner()
     } else {
-        payload
+        payload.into_inner()
     };
     let header_bytes = header.write()?;
     let transformed = key.transformed(&header.kdf, false)?;

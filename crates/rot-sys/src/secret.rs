@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::ptr::NonNull;
 
@@ -124,6 +124,31 @@ impl Grow for Zeroizing<String> {
             next.push_str(self);
             std::mem::swap(self, &mut next);
         }
+    }
+}
+
+#[derive(Default)]
+pub struct WipedBuf(Zeroizing<Vec<u8>>);
+
+impl WipedBuf {
+    pub fn new() -> WipedBuf {
+        WipedBuf::default()
+    }
+
+    pub fn into_inner(self) -> Zeroizing<Vec<u8>> {
+        self.0
+    }
+}
+
+impl Write for WipedBuf {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.reserve_wiped(buf.len());
+        self.0.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 

@@ -22,7 +22,6 @@ use rot_vault::view::{EntryDetail, EntrySummary, GroupSummary, VaultInfo};
 use rot_vault::{CompositeKey, NewVault, Session, Uuid, VaultError, autotype, conflicts};
 use zeroize::Zeroizing;
 
-const MAX_ATTACHMENT: u64 = 256 << 20;
 const OPENED_DIR: &str = "rot-secrets-attachments";
 const ATTACHMENT_NAME: &str = "attachment";
 
@@ -351,8 +350,8 @@ fn file_name(path: &Path) -> String {
 }
 
 fn read_attachment(path: &Path) -> Result<(String, Zeroizing<Vec<u8>>), String> {
-    fsutil::read_bytes_capped(path, MAX_ATTACHMENT)
-        .map(|data| (file_name(path), Zeroizing::new(data)))
+    rot_vault::edit::read_attachment(path)
+        .map(|data| (file_name(path), data))
         .map_err(|e| format!("{} cannot be attached: {e}", path.display()))
 }
 

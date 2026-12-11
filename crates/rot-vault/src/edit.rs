@@ -1,9 +1,10 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use rot_kdbx::{
     Attachment, AutoType, Binary, CustomItem, Database, Entry, MemoryProtection, Times, Uuid, Value,
 };
-use rot_sys::secret::Secret;
+use rot_sys::secret::{self, Secret};
 use zeroize::Zeroizing;
 
 use crate::error::{Result, VaultError};
@@ -15,6 +16,11 @@ use crate::view::{
 };
 
 pub const PRESET_KEY: &str = "rot.generator.preset";
+pub const ATTACHMENT_MAX_BYTES: u64 = 256 << 20;
+
+pub fn read_attachment(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
+    Ok(secret::read_file(path, ATTACHMENT_MAX_BYTES)?)
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct EntryDraft {

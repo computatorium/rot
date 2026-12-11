@@ -1,9 +1,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use rot_kdbx::limits::KEY_FILE_MAX_BYTES;
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::{Cmd, Finished};
-use rot_sys::secret::Secret;
+use rot_sys::secret::{self, Secret};
 use zeroize::Zeroizing;
 
 pub const ASKPASS_ENV: &str = "ROT_SECRETS_ASKPASS";
@@ -238,10 +239,8 @@ fn ssh_import_name(file: &Path) -> Result<String, String> {
 
 pub fn import_ssh(file: &Path) -> Result<String, String> {
     let name = ssh_import_name(file)?;
-    let bytes = Zeroizing::new(
-        rot_sys::fsutil::read_bytes_capped(file, 1 << 20).map_err(|e| format!("{e:#}"))?,
-    );
-    let text = String::from_utf8_lossy(&bytes);
+    let bytes = secret::read_file(file, KEY_FILE_MAX_BYTES).map_err(|e| format!("{e:#}"))?;
+    let text = std::str::from_utf8(&bytes).unwrap_or_default();
     let private = text.contains("PRIVATE KEY-----");
     let public = !private
         && ["ssh-", "ecdsa-", "sk-"]
@@ -267,7 +266,7 @@ pub fn import_ssh(file: &Path) -> Result<String, String> {
         let copy = PathBuf::from(copy);
         if companion.is_file()
             && !copy.exists()
-            && let Ok(b) = rot_sys::fsutil::read_bytes_capped(&companion, 1 << 20)
+            && let Ok(b) = secret::read_file(&companion, KEY_FILE_MAX_BYTES)
         {
             rot_sys::fsutil::atomic_write(&copy, &b, 0o644).map_err(|e| format!("{e:#}"))?;
         }

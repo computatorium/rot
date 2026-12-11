@@ -3,6 +3,7 @@ use std::path::Path;
 
 use data_encoding::{BASE64, BASE64_NOPAD};
 use rot_kdbx::keeagent::{self, Location, Settings};
+use rot_kdbx::limits::KEY_FILE_MAX_BYTES;
 use rot_kdbx::{Entry, Uuid};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::{Cmd, Finished};
@@ -16,7 +17,6 @@ use crate::view::{PASSWORD, TITLE};
 pub const SETTINGS_ATTACHMENT: &str = "KeeAgent.settings";
 
 const OPENSSH_MAGIC: &[u8] = b"openssh-key-v1\0";
-const KEY_FILE_CAP: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Askpass<'a> {
@@ -116,7 +116,7 @@ fn key_bytes(entry: &Entry, settings: &Settings) -> Result<Zeroizing<Vec<u8>>> {
             .map(|a| Zeroizing::new(a.binary.data.to_vec()))
             .ok_or_else(|| VaultError::Invalid(format!("the entry has no attachment {name}"))),
         Location::File(path) => {
-            secret::read_file(Path::new(path), KEY_FILE_CAP).map_err(VaultError::from)
+            secret::read_file(Path::new(path), KEY_FILE_MAX_BYTES).map_err(VaultError::from)
         }
     }
 }

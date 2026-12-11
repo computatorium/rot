@@ -1,7 +1,9 @@
+use std::io::Write;
 use std::sync::Arc;
 
 use chacha20::ChaCha20;
 use chacha20::cipher::{KeyIvInit, StreamCipher};
+use rot_sys::secret::WipedBuf;
 use salsa20::Salsa20;
 use zeroize::Zeroizing;
 
@@ -101,7 +103,7 @@ impl InnerHeader {
         })
     }
 
-    pub(crate) fn write(&self, out: &mut Zeroizing<Vec<u8>>) -> Result<()> {
+    pub(crate) fn write(&self, out: &mut WipedBuf) -> Result<()> {
         field(out, 1, &STREAM_CHACHA20.to_le_bytes())?;
         field(out, 2, &self.key)?;
         for b in &self.binaries {
@@ -114,10 +116,10 @@ impl InnerHeader {
     }
 }
 
-fn field(out: &mut Vec<u8>, id: u8, data: &[u8]) -> Result<()> {
+fn field(out: &mut WipedBuf, id: u8, data: &[u8]) -> Result<()> {
     let len = u32::try_from(data.len()).map_err(|_| Error::Corrupt("inner field too large"))?;
-    out.push(id);
-    out.extend_from_slice(&len.to_le_bytes());
-    out.extend_from_slice(data);
+    out.write_all(&[id])?;
+    out.write_all(&len.to_le_bytes())?;
+    out.write_all(data)?;
     Ok(())
 }

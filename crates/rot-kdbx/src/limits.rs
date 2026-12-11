@@ -4,7 +4,7 @@ pub const FILE_MAX_BYTES: u64 = 512 << 20;
 pub const KEY_FILE_MAX_BYTES: u64 = 1 << 20;
 pub const PAYLOAD_MAX_BYTES: u64 = 512 << 20;
 pub const XML_MAX_DEPTH: usize = 128;
-pub const XML_MAX_NODES: usize = 1 << 22;
+pub const XML_MAX_NODES: usize = 1 << 24;
 
 pub(crate) fn admit(bytes: &[u8], max: u64, what: &'static str) -> Result<()> {
     if bytes.len() as u64 > max {

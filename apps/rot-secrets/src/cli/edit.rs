@@ -7,19 +7,15 @@ use rot_core::fmt::now;
 use rot_core::usage;
 use rot_kdbx::Value;
 use rot_kdbx::keeagent;
-use rot_sys::fsutil;
 use rot_vault::edit::{Applied, Edit as Change, EntryDraft};
 use rot_vault::kinds::{Control, Kind};
 use rot_vault::sshagent;
 use rot_vault::view::PASSWORD;
 use rot_vault::{Resolve, Session, Uuid, paths};
 use serde::Serialize;
-use zeroize::Zeroizing;
 
 use super::unlock::{ask_new, ask_once};
 use super::{Ctx, Target, entry_id, entry_id_any, generate, kinds};
-
-const ATTACHMENT_CAP: u64 = 64 << 20;
 
 #[derive(Args)]
 struct Fields {
@@ -218,13 +214,13 @@ fn attach(session: &mut Session, id: Uuid, kind: Kind, files: &[PathBuf]) -> Res
             .and_then(|n| n.to_str())
             .with_context(|| format!("{} has no usable file name", file.display()))?
             .to_string();
-        let data = fsutil::read_bytes_capped(file, ATTACHMENT_CAP)
+        let data = rot_vault::edit::read_attachment(file)
             .with_context(|| format!("reading {}", file.display()))?;
         session.apply(
             Change::AddAttachment {
                 id,
                 name: name.clone(),
-                data: Zeroizing::new(data),
+                data,
             },
             now(),
         )?;

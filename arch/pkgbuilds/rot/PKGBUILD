@@ -138,7 +138,7 @@ package_rot-services() {
 }
 
 package_rot-tuning() {
-  pkgdesc='Rot system tuning: sysctl, IO scheduler, journald and coredump limits, oomd policy, service timeouts and sudo defaults'
+  pkgdesc='Rot system tuning: sysctl, IO scheduler, journald and coredump limits, oomd policy, service timeouts and the sudo command path'
   arch=(any)
   depends=(systemd udev)
   cd "$pkgbase-$pkgver"
@@ -148,7 +148,7 @@ package_rot-tuning() {
 }
 
 package_rot-network() {
-  pkgdesc='Rot network defaults: NetworkManager with iwd, systemd-resolved and DNS over TLS'
+  pkgdesc='Rot network defaults: NetworkManager with iwd, systemd-resolved with opportunistic DNS over TLS'
   arch=(any)
   depends=(networkmanager iwd systemd)
   install=rot-network.install
