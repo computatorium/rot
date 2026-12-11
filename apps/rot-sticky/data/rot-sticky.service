@@ -1,0 +1,15 @@
+[Unit]
+Description=Rot Sticky: desktop notes
+PartOf=rot-session.target
+After=rot-session.target
+ConditionDirectoryNotEmpty=%h/.local/share/rot/sticky
+
+[Service]
+ExecStart=/usr/bin/rot-sticky
+Slice=app.slice
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=10s
+
+[Install]
+WantedBy=rot-session.target

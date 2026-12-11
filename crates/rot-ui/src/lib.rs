@@ -74,7 +74,7 @@ pub use rot_text::{
     Elide, Face, FacePin, Family, PixelOrder, Span, TextLayout, TextStyle, TextSystem,
 };
 pub use rot_theme::TextRole;
-pub use rot_theme::{Rgba, Tokens};
+pub use rot_theme::{Paper, PaperInk, Rgba, Tokens};
 pub use scrollbar::{Part as ScrollPart, Thumb as ScrollThumb};
 pub use shortcut::{Chord, Scope, ShortcutError, Shortcuts};
 

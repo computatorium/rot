@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Sticky
+GenericName=Sticky Notes
+Comment=Notes that stay on the desktop
+Exec=rot-sticky
+Icon=text-x-generic
+Terminal=false
+Categories=Utility;
+Keywords=note;notes;sticky;memo;reminder;post-it;
+StartupNotify=false
+Actions=New;List;
+
+[Desktop Action New]
+Name=New note
+Exec=rot-sticky new
+
+[Desktop Action List]
+Name=All notes
+Exec=rot-sticky list
