@@ -42,6 +42,7 @@ const EXTENSION: u8 = 27;
 const SESSION_BIND: &str = "session-bind@openssh.com";
 const MAX_HOST_NAMES: usize = 8;
 const KNOWN_HOSTS_MAX: u64 = 4 << 20;
+const LEGACY_MARK: &str = "Proc-Type: 4,ENCRYPTED";
 const LEGACY: &str = "the key uses the old OpenSSL PEM encryption, which Secrets does not read. Convert it once with ssh-keygen -p -f FILE, entering the same passphrase, and attach the converted file";
 const RSA_SHA2_256: u32 = 2;
 const RSA_SHA2_512: u32 = 4;
@@ -112,10 +113,10 @@ fn parse(text: &str, passphrase: Option<&str>) -> Result<Parsed> {
             .map(|k| Parsed::OpenSsh(Box::new(k)))
             .map_err(|e| invalid(format!("the SSH key cannot be read: {e}")));
     }
+    if text.contains(LEGACY_MARK) {
+        return Err(invalid(LEGACY));
+    }
     if trimmed.starts_with("-----BEGIN RSA PRIVATE KEY-----") {
-        if text.contains("ENCRYPTED") {
-            return Err(invalid(LEGACY));
-        }
         return rsa::PrivateKey::from_pkcs1_pem(text)
             .map(|k| Parsed::Rsa(Box::new(k)))
             .map_err(|e| invalid(format!("the RSA key cannot be read: {e}")));
