@@ -1094,10 +1094,11 @@ def cmd_iso_vm(args: argparse.Namespace) -> None:
             src = vm.path("src.tar")
             run(["git", "-C", ROOT, "archive", "--format=tar", "--prefix=rot/", "-o", src, "HEAD"])
             vm.copy_in([src, rot, *pkgs])
+            tools = ["archiso", "librsvg", *runtime_depends(pkgs, "rot-cli")]
             script = " && ".join([
                 "set -e",
                 "sudo pacman -Sy --noconfirm --needed archlinux-keyring",
-                "sudo pacman -Su --noconfirm --needed archiso librsvg",
+                "sudo pacman -Su --noconfirm --needed -- " + " ".join(shlex_quote(t) for t in tools),
                 "rm -rf ~/rot && tar -xf /tmp/src.tar -C ~",
                 "mkdir -p ~/rot/target/pkg/rot ~/rot/target/release",
                 "mv /tmp/*.pkg.tar.zst ~/rot/target/pkg/rot/",
@@ -1284,10 +1285,19 @@ def sync_provides(sync_dir: Path) -> set[str]:
             provided |= set(fields.get("PROVIDES", []))
     return provided
 
-def soname_depends(package: Path) -> list[str]:
+def pkginfo(package: Path, key: str) -> list[str]:
     info = run(["bsdtar", "-xOqf", package, ".PKGINFO"], capture=True)
-    return [line.split(" = ", 1)[1] for line in info.splitlines()
-            if line.startswith("depend = ") and re.search(r"\.so=", line)]
+    return [line.split(" = ", 1)[1] for line in info.splitlines() if line.startswith(f"{key} = ")]
+
+def soname_depends(package: Path) -> list[str]:
+    return [d for d in pkginfo(package, "depend") if re.search(r"\.so=", d)]
+
+def runtime_depends(pkgs: list[Path], name: str) -> list[str]:
+    found = [p for p in pkgs if pkginfo(p, "pkgname") == [name]]
+    if len(found) != 1:
+        die(f"expected one {name} package in target/pkg, found {len(found)}")
+    return sorted({dep_name(d) for p in found for d in pkginfo(p, "depend")
+                   if not dep_name(d).startswith("rot-")})
 
 def cmd_rebuild_check(args: argparse.Namespace) -> None:
     pkgs = sorted(pkg_root(args.arch).glob("*/*.pkg.tar.zst"))
