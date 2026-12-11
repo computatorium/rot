@@ -353,7 +353,7 @@ package_rot-editor() {
 
 package_rot-sticky() {
   pkgdesc='Rot Sticky: notes that stay on the desktop, one small window each, with rich text'
-  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font liblcms2.so libheif.so systemd)
+  depends=(gcc-libs glibc libheif.so libfontconfig.so libxkbcommon.so libwayland-client.so rot-data inter-font systemd)
   optdepends=('orca: screen reader (rot-sticky exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-sticky Sticky
@@ -453,8 +453,8 @@ package_rot-fonts() {
 
 package_rot-color() {
   pkgdesc='Rot Color: colour picker with screen eyedropper, colour spaces, contrast checks and palettes'
-  depends=(gcc-libs glibc libheif.so libfontconfig.so libxkbcommon.so libwayland-client.so liblcms2.so
-           rot-data inter-font rot-capture)
+  depends=(gcc-libs glibc libheif.so libfontconfig.so libxkbcommon.so libwayland-client.so rot-data
+           inter-font rot-capture)
   optdepends=('orca: screen reader (rot-color exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-color Color
@@ -462,7 +462,8 @@ package_rot-color() {
 
 package_rot-capture() {
   pkgdesc='Rot Capture: screenshots in many image formats and hardware-encoded screen recordings'
-  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font liblcms2.so libheif.so dbus ffmpeg wl-clipboard xdg-desktop-portal)
+  depends=(gcc-libs glibc libheif.so libfontconfig.so libxkbcommon.so libwayland-client.so rot-data inter-font
+           dbus ffmpeg wl-clipboard xdg-desktop-portal)
   optdepends=('pipewire-pulse: system sound and microphone in recordings'
               'intel-media-driver: VA-API encoding on Intel graphics'
               'nvidia-utils: NVENC encoding on NVIDIA graphics'
