@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Music
+GenericName=Music Player
+Comment=Play and manage your music library, locally and from Plex
+Exec=rot-music %U
+Icon=multimedia-audio-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+MimeType=audio/mpeg;audio/mp3;audio/x-mp3;audio/flac;audio/x-flac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/opus;audio/mp4;audio/x-m4a;audio/aac;audio/x-aac;audio/wav;audio/x-wav;audio/vnd.wave;audio/x-aiff;audio/aiff;audio/x-ms-wma;audio/x-matroska;audio/webm;audio/x-ape;audio/x-wavpack;audio/x-dsf;audio/x-dff;audio/x-musepack;audio/x-mpegurl;audio/mpegurl;application/vnd.apple.mpegurl;audio/x-scpls;application/x-cue;application/ogg;
+Keywords=music;audio;player;library;playlist;tags;plex;flac;mp3;
+StartupNotify=false
