@@ -11,7 +11,8 @@ makedepends=(cargo python librsvg libinput seatd mesa libxkbcommon systemd-libs 
 options=(!lto !debug !strip)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 _profile=${ROT_CARGO_PROFILE:-dist}
-_ui_depends=(gcc-libs glibc libheif.so libfontconfig.so libxkbcommon.so libwayland-client.so rot-data inter-font)
+_ui_depends=(gcc-libs glibc libheif.so liblcms2.so libfontconfig.so libxkbcommon.so libwayland-client.so rot-data
+             inter-font)
 
 prepare() {
   cd "$pkgbase-$pkgver"
@@ -318,7 +319,7 @@ package_rot-software() {
 
 package_rot-explorer() {
   pkgdesc='Rot Explorer: the file manager'
-  depends=("${_ui_depends[@]}" liblcms2.so xdg-utils shared-mime-info)
+  depends=("${_ui_depends[@]}" xdg-utils shared-mime-info)
   optdepends=('foot: Open terminal here'
               'sshfs: connect to sftp:// servers'
               'gvfs-smb: connect to smb:// shares without administrator rights'
@@ -360,7 +361,7 @@ package_rot-sticky() {
 
 package_rot-camera() {
   pkgdesc='Rot Camera: a photo booth with live filters, photos, bursts and short videos'
-  depends=(gcc-libs glibc libheif.so libfontconfig.so libxkbcommon.so libwayland-client.so liblcms2.so rot-data inter-font ttf-ibm-plex)
+  depends=("${_ui_depends[@]}" ttf-ibm-plex)
   optdepends=('ffmpeg: video recording'
               'pipewire-pulse: microphone sound in videos'
               'rot-image: Edit in Image'
@@ -373,7 +374,7 @@ package_rot-camera() {
 
 package_rot-image() {
   pkgdesc='Rot Image: picture viewer with browsing, slideshow and light editing'
-  depends=("${_ui_depends[@]}" liblcms2.so xdg-utils shared-mime-info)
+  depends=("${_ui_depends[@]}" xdg-utils shared-mime-info)
   optdepends=('rot-explorer: Show in Explorer'
               'libjpeg-turbo: lossless JPEG rotate and flip (jpegtran)'
               'orca: screen reader (rot-image exports AT-SPI via AccessKit)')
@@ -409,7 +410,7 @@ package_rot-shell() {
 
 package_rot-media() {
   pkgdesc='Rot Media: video and music player on libmpv'
-  depends=("${_ui_depends[@]}" libEGL.so libmpv.so libwayland-egl.so liblcms2.so dbus mesa)
+  depends=("${_ui_depends[@]}" libEGL.so libmpv.so libwayland-egl.so dbus mesa)
   optdepends=('yt-dlp: streaming sites'
               'orca: screen reader (rot-media exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -418,7 +419,7 @@ package_rot-media() {
 
 package_rot-music() {
   pkgdesc='Rot Music: music library manager and player on libmpv, with Plex'
-  depends=("${_ui_depends[@]}" libmpv.so liblcms2.so dbus curl)
+  depends=("${_ui_depends[@]}" libmpv.so dbus curl)
   optdepends=('orca: screen reader (rot-music exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-music Music
