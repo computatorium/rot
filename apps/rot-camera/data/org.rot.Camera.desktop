@@ -1,11 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=Camera
-GenericName=Photo Booth
+GenericName=Webcam
 Comment=Take photos and videos with live filters
 Exec=rot-camera
-Icon=camera-photo
+TryExec=rot-camera
+Icon=org.rot.Camera
 Terminal=false
 Categories=AudioVideo;Video;Graphics;
-Keywords=camera;webcam;photo;booth;selfie;video;filters;
+Keywords=webcam;photo;selfie;video;filters;
 StartupNotify=false

@@ -46,85 +46,16 @@ pub fn grain(amount: f32, k: f32, seed: u32, img: &mut Raster) {
     });
 }
 
-fn blur_rows(src: &Raster, r: usize) -> Raster {
-    let mut out = src.clone();
-    let stride = src.stride();
-    par_rows(&mut out.px, stride, |y, row| {
-        let line = src.row(y);
-        let (px, _) = line.as_chunks::<4>();
-        let mut prefix: Vec<[u32; 3]> = Vec::with_capacity(px.len() + 1);
-        prefix.push([0; 3]);
-        let mut acc = [0u32; 3];
-        for p in px {
-            for (a, c) in acc.iter_mut().zip(p) {
-                *a += u32::from(*c);
-            }
-            prefix.push(acc);
-        }
-        for (x, o) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let lo = x.saturating_sub(r);
-            let hi = (x + r + 1).min(px.len());
-            let n = (hi - lo).max(1) as u32;
-            let a = prefix.get(lo).copied().unwrap_or([0; 3]);
-            let b = prefix.get(hi).copied().unwrap_or([0; 3]);
-            for ((c, hi), lo) in o.iter_mut().zip(b).zip(a) {
-                *c = ((hi - lo) / n) as u8;
-            }
-        }
-    });
-    out
-}
-
-fn blur_columns(src: &Raster, r: usize) -> Raster {
-    let mut out = src.clone();
-    let stride = src.stride();
-    let mut acc: Vec<[u32; 3]> = vec![[0; 3]; src.w];
-    let add = |acc: &mut Vec<[u32; 3]>, y: usize, sign: i32| {
-        for (a, p) in acc.iter_mut().zip(src.row(y).as_chunks::<4>().0) {
-            for (s, c) in a.iter_mut().zip(p) {
-                *s = (*s as i32 + sign * i32::from(*c)) as u32;
-            }
-        }
-    };
-    for y in 0..=r.min(src.h - 1) {
-        add(&mut acc, y, 1);
-    }
-    for (y, row) in out.px.chunks_exact_mut(stride).enumerate() {
-        let lo = y.saturating_sub(r);
-        let hi = (y + r).min(src.h - 1);
-        let n = (hi - lo + 1) as u32;
-        for (o, a) in row.as_chunks_mut::<4>().0.iter_mut().zip(&acc) {
-            for (c, s) in o.iter_mut().zip(a) {
-                *c = (s / n) as u8;
-            }
-        }
-        if y + r + 1 < src.h {
-            add(&mut acc, y + r + 1, 1);
-        }
-        if y >= r {
-            add(&mut acc, y - r, -1);
-        }
-    }
-    out
-}
-
-pub fn box_blur(src: &Raster, r: usize) -> Raster {
-    if r == 0 {
-        return src.clone();
-    }
-    let r = r.min(src.w.min(src.h) / 2).max(1);
-    blur_columns(&blur_columns(&blur_rows(&blur_rows(src, r), r), r), r)
-}
-
 pub fn blur(radius: f32, k: f32, img: &mut Raster) {
     let r = (radius * k * img.w.min(img.h) as f32) as usize;
     if r > 0 {
-        *img = box_blur(img, r);
+        rot_codec::box_blur(&mut img.px, img.w, img.h, r.min(img.w.min(img.h) / 2).max(1), 2);
     }
 }
 
 pub fn sharpen(amount: f32, k: f32, img: &mut Raster) {
-    let soft = box_blur(img, (img.w.min(img.h) / 200).max(1));
+    let mut soft = img.clone();
+    rot_codec::box_blur(&mut soft.px, soft.w, soft.h, (soft.w.min(soft.h) / 200).max(1), 1);
     let a = (amount * k * 256.0) as i32;
     let stride = img.stride();
     par_rows(&mut img.px, stride, |y, row| {

@@ -5,7 +5,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Result, bail};
 use rot_capture::encode::{self, Crop, Hw, Input, PixelFormat, Plan};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::{Cmd, Feed};
@@ -25,6 +25,8 @@ const WRITE_DEADLINE: Duration = Duration::from_secs(1);
 const FINISH_GRACE: Duration = Duration::from_secs(10);
 const PROBATION: Duration = Duration::from_millis(1500);
 const BAD_FRAMES: u32 = 45;
+const OPEN_RETRIES: u32 = 12;
+const OPEN_RETRY: Duration = Duration::from_millis(100);
 const SETTLE_FRAMES: u32 = 8;
 const SETTLE_LIMIT: Duration = Duration::from_secs(6);
 
@@ -35,11 +37,33 @@ pub struct Look {
     pub mirror: bool,
 }
 
-pub struct Opened(pub Result<Mode, v4l2::Error>);
-pub struct Preview(pub Image);
-pub struct Tiles(pub Vec<(usize, Image)>);
-pub struct Lost(pub String);
-pub struct Recorded(pub Result<Clip, String>);
+#[derive(Debug)]
+pub enum Fault {
+    Camera(v4l2::Error),
+    Decode(String),
+}
+
+impl std::fmt::Display for Fault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Fault::Camera(e) => e.fmt(f),
+            Fault::Decode(why) => f.write_str(why),
+        }
+    }
+}
+
+pub enum Report {
+    Opened(Result<Mode, v4l2::Error>),
+    Preview(Image),
+    Tiles(Vec<(usize, Image)>),
+    Lost(Fault),
+    Recorded(Result<Clip, String>),
+}
+
+pub struct Signal {
+    pub session: u64,
+    pub report: Report,
+}
 
 #[derive(Clone, Debug)]
 pub struct Clip {
@@ -53,6 +77,11 @@ pub struct Recording {
     pub path: PathBuf,
 }
 
+enum Item {
+    Frame(Raw),
+    Failed(v4l2::Error),
+}
+
 enum Command {
     Record(Recording),
     Stop,
@@ -63,10 +92,12 @@ struct Shared {
     still: Mutex<Option<Arc<Raster>>>,
     tiny: Mutex<Option<Arc<Raster>>>,
     tiles_on: AtomicBool,
-    mailbox: Mutex<Option<Raw>>,
+    mailbox: Mutex<Option<Item>>,
     wake: Condvar,
     cancel: CancelToken,
     glyphs: Arc<Typeface>,
+    id: u64,
+    waker: Waker,
 }
 
 fn locked<T>(m: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
@@ -78,7 +109,24 @@ impl Shared {
         locked(&self.look).map(|l| *l)
     }
 
-    fn take_raw(&self) -> Option<Raw> {
+    fn report(&self, report: Report) {
+        self.waker.send(Signal {
+            session: self.id,
+            report,
+        });
+    }
+
+    fn report_latest(&self, key: &'static str, report: Report) {
+        self.waker.send_latest(
+            key,
+            Signal {
+                session: self.id,
+                report,
+            },
+        );
+    }
+
+    fn take_raw(&self) -> Option<Item> {
         let mut g = locked(&self.mailbox)?;
         if g.is_none() {
             g = self.wake.wait_timeout(g, GRAB_WAIT).ok()?.0;
@@ -86,9 +134,9 @@ impl Shared {
         g.take()
     }
 
-    fn put_raw(&self, raw: Raw) {
+    fn put_raw(&self, item: Item) {
         if let Some(mut g) = locked(&self.mailbox) {
-            *g = Some(raw);
+            *g = Some(item);
         }
         self.wake.notify_one();
     }
@@ -109,6 +157,7 @@ pub struct Session {
 
 impl Session {
     pub fn start(
+        id: u64,
         device: PathBuf,
         want: Want,
         look: Look,
@@ -124,28 +173,30 @@ impl Session {
             wake: Condvar::new(),
             cancel: CancelToken::new(),
             glyphs,
+            id,
+            waker: waker.clone(),
         });
         let (commands, rx) = mpsc::channel();
         let mut threads = Vec::new();
-        let (s, w) = (shared.clone(), waker.clone());
+        let s = shared.clone();
         threads.extend(
             std::thread::Builder::new()
                 .name("camera-grab".into())
-                .spawn(move || capture(&s, &device, want, &w))
+                .spawn(move || capture(&s, &device, want))
                 .ok(),
         );
-        let (s, w) = (shared.clone(), waker.clone());
+        let s = shared.clone();
         threads.extend(
             std::thread::Builder::new()
                 .name("camera-work".into())
-                .spawn(move || work(&s, &rx, &w))
+                .spawn(move || work(&s, &rx))
                 .ok(),
         );
-        let (s, w) = (shared.clone(), waker.clone());
+        let s = shared.clone();
         threads.extend(
             std::thread::Builder::new()
                 .name("camera-tiles".into())
-                .spawn(move || tiles(&s, &w))
+                .spawn(move || tiles(&s))
                 .ok(),
         );
         Session {
@@ -186,34 +237,47 @@ impl Drop for Session {
     fn drop(&mut self) {
         self.shared.cancel.cancel();
         self.shared.wake.notify_all();
-        for t in self.threads.drain(..) {
-            let _ = t.join();
-        }
+        let threads = std::mem::take(&mut self.threads);
+        let _ = std::thread::Builder::new()
+            .name("camera-close".into())
+            .spawn(move || {
+                for t in threads {
+                    let _ = t.join();
+                }
+            });
     }
 }
 
-fn capture(shared: &Shared, device: &Path, want: Want, waker: &Waker) {
-    let mut stream = match Stream::open(device, want) {
-        Ok(s) => s,
-        Err(e) => {
-            waker.send(Opened(Err(e)));
-            return;
+fn capture(shared: &Shared, device: &Path, want: Want) {
+    let mut tries = 0;
+    let mut stream = loop {
+        match Stream::open(device, want) {
+            Ok(s) => break s,
+            Err(v4l2::Error::Busy)
+                if tries < OPEN_RETRIES && !shared.cancel.wait_timeout(OPEN_RETRY) =>
+            {
+                tries += 1;
+            }
+            Err(e) => {
+                shared.report(Report::Opened(Err(e)));
+                return;
+            }
         }
     };
-    let mode = stream.mode();
-    let stride = stream.stride() as usize;
-    waker.send(Opened(Ok(mode)));
+    let (mode, stride, full_range) = (stream.mode(), stream.stride() as usize, stream.full_range());
+    shared.report(Report::Opened(Ok(mode)));
     let mut buf = Vec::new();
     while !shared.cancel.is_cancelled() {
         match stream.grab(GRAB_WAIT, &mut buf) {
-            Ok(true) => shared.put_raw(Raw {
+            Ok(true) => shared.put_raw(Item::Frame(Raw {
                 bytes: std::mem::take(&mut buf),
                 mode,
                 stride,
-            }),
+                full_range,
+            })),
             Ok(false) => {}
             Err(e) => {
-                waker.send(Lost(e.to_string()));
+                shared.put_raw(Item::Failed(e));
                 return;
             }
         }
@@ -287,27 +351,34 @@ impl Rec {
         }
     }
 
-    fn finish(mut self) -> Result<Clip> {
-        let finished = self
-            .feed
-            .take()
-            .context("the recording never started")?
-            .finish(FINISH_GRACE)?;
-        let size = std::fs::metadata(&self.path).map_or(0, |m| m.len());
-        if size == 0 {
-            let why = finished.describe_failure("ffmpeg");
+    fn finish(mut self) -> Result<Clip, String> {
+        let Some(feed) = self.feed.take() else {
             let _ = std::fs::remove_file(&self.path);
-            bail!("{why}");
+            return Err("no picture reached the recording".into());
+        };
+        match encode::close_feed(feed, &self.path, FINISH_GRACE) {
+            None => Ok(Clip {
+                size_bytes: std::fs::metadata(&self.path).map_or(0, |m| m.len()),
+                seconds: self.started.elapsed().as_secs(),
+                path: self.path,
+            }),
+            Some(why) => Err(why),
         }
-        Ok(Clip {
-            path: self.path,
-            seconds: self.started.elapsed().as_secs(),
-            size_bytes: size,
-        })
+    }
+
+    fn abort(self, why: &str) -> String {
+        let path = self.path.clone();
+        match self.finish() {
+            Ok(_) => format!(
+                "{why}; the video so far was kept as {}",
+                path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+            ),
+            Err(more) => format!("{why}; {more}"),
+        }
     }
 }
 
-fn work(shared: &Shared, rx: &Receiver<Command>, waker: &Waker) {
+fn work(shared: &Shared, rx: &Receiver<Command>) {
     let mut rec: Option<Rec> = None;
     let mut seed = 0u32;
     let mut bad = 0u32;
@@ -327,20 +398,28 @@ fn work(shared: &Shared, rx: &Receiver<Command>, waker: &Waker) {
                 }
                 Command::Stop => {
                     if let Some(r) = rec.take() {
-                        waker.send(Recorded(r.finish().map_err(|e| format!("{e:#}"))));
+                        shared.report(Report::Recorded(r.finish()));
                     }
                 }
             }
         }
-        let Some(raw) = shared.take_raw() else {
-            continue;
+        let raw = match shared.take_raw() {
+            Some(Item::Frame(raw)) => raw,
+            Some(Item::Failed(e)) => {
+                if let Some(r) = rec.take() {
+                    shared.report(Report::Recorded(r.finish()));
+                }
+                shared.report(Report::Lost(Fault::Camera(e)));
+                return;
+            }
+            None => continue,
         };
         let mut full = match decode::rgba(&raw) {
             Ok(f) => f,
             Err(e) => {
                 bad += 1;
                 if bad == BAD_FRAMES {
-                    waker.send(Lost(e.to_string()));
+                    shared.report(Report::Lost(Fault::Decode(e.to_string())));
                 }
                 continue;
             }
@@ -368,23 +447,21 @@ fn work(shared: &Shared, rx: &Receiver<Command>, waker: &Waker) {
         };
         if let Some(r) = rec.as_mut()
             && let Err(e) = r.write(&shown)
+            && let Some(dead) = rec.take()
         {
-            if let Some(dead) = rec.take() {
-                drop(dead.feed);
-                let _ = std::fs::remove_file(&dead.path);
-            }
-            waker.send(Recorded(Err(format!("{e:#}"))));
+            let message = dead.abort(&format!("{e:#}"));
+            shared.report(Report::Recorded(Err(message)));
         }
         if let Ok(img) = Image::from_rgba(shown.w as u32, shown.h as u32, shown.px) {
-            waker.send_latest("camera.frame", Preview(img));
+            shared.report_latest("camera.frame", Report::Preview(img));
         }
     }
     if let Some(r) = rec.take() {
-        let _ = r.finish();
+        shared.report(Report::Recorded(r.finish()));
     }
 }
 
-fn tiles(shared: &Shared, waker: &Waker) {
+fn tiles(shared: &Shared) {
     let total = FILTERS.len() + 1;
     let mut next = 0usize;
     while !shared.cancel.wait_timeout(TILE_TICK) {
@@ -406,14 +483,14 @@ fn tiles(shared: &Shared, waker: &Waker) {
                 batch.push((index, img));
             }
         }
-        waker.send_latest("camera.tiles", Tiles(batch));
+        shared.report_latest("camera.tiles", Report::Tiles(batch));
     }
 }
 
 pub fn grab_still(device: &Path, want: Want, mirror: bool) -> Result<Raster> {
     let mut stream = Stream::open(device, want).map_err(|e| anyhow::anyhow!("{e}"))?;
     let mode = stream.mode();
-    let stride = stream.stride() as usize;
+    let (stride, full_range) = (stream.stride() as usize, stream.full_range());
     let started = Instant::now();
     let mut seen = 0u32;
     let mut buf = Vec::new();
@@ -435,6 +512,7 @@ pub fn grab_still(device: &Path, want: Want, mirror: bool) -> Result<Raster> {
             bytes: std::mem::take(&mut buf),
             mode,
             stride,
+            full_range,
         };
         if let Ok(mut img) = decode::rgba(&raw) {
             if mirror {

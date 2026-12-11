@@ -2,25 +2,29 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use futures_lite::StreamExt;
 use rot_capture::deliver::{self, Action, Delivered};
 use rot_core::config::{LayerTexts, Loaded};
+use rot_desktop::abus;
+use rot_desktop::session::{self, SessionEvent};
 use rot_sys::cancel::CancelToken;
 use rot_sys::poll;
 use rot_sys::v4l2::{self, Info, Mode as CamMode};
 use rot_ui::standard::{Component, Configured, Standard, problem_line};
 use rot_ui::{
-    Align, App, Button, ButtonStyle, ComboBox, Container, Empty, Event, Id, Image, ImageView,
-    JobFailed, Layout, MenuBar, MenuItem, MenuSpec, Message, Separator, Slider, Space, StatusBar,
-    StatusReport, Switch, Ui, Waker, WidgetId, standard_menu_bar,
+    Align, App, Button, ButtonStyle, ComboBox, Container, Empty, Event, IconGrid, Id, Image,
+    ImageView, JobFailed, Label, Layout, MenuBar, MenuItem, MenuSpec, Message, SearchField,
+    Separator, Slider, Space, StatusBar, StatusReport, Switch, Tone, Ui, Waker, WidgetId,
+    standard_menu_bar,
 };
 
-use crate::camera::{Clip, Look, Lost, Opened, Preview, Recorded, Recording, Session, Tiles};
+use crate::camera::{Clip, Fault, Look, Recording, Report, Session, Signal};
 use crate::config::{Config, Mode, Resolution};
-use crate::filters::{FILTERS, Raster};
+use crate::filters::{FILTERS, Group, Raster};
 use crate::glyphs::Typeface;
 use crate::overlay::Overlay;
-use crate::shots;
-use crate::tiles::{self, Flow, Tile};
+use crate::rail::{Swatch, Swatches};
+use crate::shots::{self, Kind};
 
 const ABOUT: rot_ui::About = rot_ui::about!("Camera", "camera-photo");
 const FLASH: Duration = Duration::from_millis(140);
@@ -30,27 +34,24 @@ const SECOND: Duration = Duration::from_secs(1);
 const RESCAN: Duration = Duration::from_millis(500);
 const PERSIST: Duration = Duration::from_millis(400);
 const PLUG_WAIT: Duration = Duration::from_millis(500);
-const SIZES: [(&str, Resolution); 7] = [
-    ("Highest available", Resolution::Auto),
-    ("3840 \u{d7} 2160", Resolution::Size(3840, 2160)),
-    ("2560 \u{d7} 1440", Resolution::Size(2560, 1440)),
-    ("1920 \u{d7} 1080", Resolution::Size(1920, 1080)),
-    ("1280 \u{d7} 720", Resolution::Size(1280, 720)),
-    ("960 \u{d7} 540", Resolution::Size(960, 540)),
-    ("640 \u{d7} 480", Resolution::Size(640, 480)),
-];
-
-struct Cameras(Vec<Info>);
+struct Cameras(v4l2::Listing);
+struct Power(SessionEvent);
+struct Acted {
+    action: Action,
+    key: u64,
+    result: Result<(), String>,
+}
 struct Plugged;
 struct Tick(u64);
 struct FlashEnd;
 struct Persist(u64);
-struct Strip(Vec<(PathBuf, Option<Image>)>);
+struct Strip(Vec<(PathBuf, Kind, Option<Image>)>);
 struct Saved(Result<(Delivered, Option<Image>), String>);
 
 #[derive(Clone, Debug)]
 enum Notice {
     NoCamera,
+    Denied,
     Busy,
     Permission,
     Gone,
@@ -73,14 +74,14 @@ impl Notice {
                 "No camera found".to_string(),
                 "Plug in a webcam. Rot Camera lists it as soon as the system does.".to_string(),
             ),
+            Notice::Denied | Notice::Permission => (
+                "Rot Camera may not use the camera".to_string(),
+                "Cameras are given to whoever is at the keyboard of an active session. Check that this is a local login and not a remote or background one, and that no policy blocks the device."
+                    .to_string(),
+            ),
             Notice::Busy => (
                 "The camera is busy".to_string(),
                 "Another program is using it. Close that program, then press F5.".to_string(),
-            ),
-            Notice::Permission => (
-                "This account may not use the camera".to_string(),
-                "Add your user to the video group with: sudo usermod -aG video $USER. Then sign out and in again."
-                    .to_string(),
             ),
             Notice::Gone => (
                 "The camera was unplugged".to_string(),
@@ -91,17 +92,12 @@ impl Notice {
                 format!("{why}. Press F5 to try again."),
             ),
         };
-        Empty::new(title).hint(hint).icon("camera-photo")
+        Empty::new(title).hint(hint).icon("camera-photo-symbolic")
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Photo,
-    Video,
-}
-
 struct Entry {
+    key: u64,
     path: PathBuf,
     kind: Kind,
 }
@@ -130,9 +126,11 @@ pub struct CameraApp {
     status: Id<StatusBar>,
     preview: Id<ImageView>,
     overlay: Id<Overlay>,
-    grid: Id<tiles::Tiles>,
-    strip: Id<tiles::Tiles>,
-    panel: Id<Container>,
+    rail: Id<Container>,
+    search: Id<SearchField>,
+    family: Id<ComboBox>,
+    swatches: Id<IconGrid<Swatches>>,
+    recent: Id<IconGrid<Swatches>>,
     cameras_box: Id<ComboBox>,
     sizes_box: Id<ComboBox>,
     mirror: Id<Switch>,
@@ -142,18 +140,25 @@ pub struct CameraApp {
     filters_button: Id<Button>,
     waker: Option<Waker>,
     cameras: Vec<Info>,
+    denied: bool,
     device: Option<PathBuf>,
     session: Option<Session>,
+    session_id: u64,
     mode: Option<CamMode>,
     glyphs: Arc<Typeface>,
     notice: Option<Notice>,
     shown: bool,
     filters_open: bool,
     visible: bool,
+    locked: bool,
+    asleep: bool,
     phase: Phase,
     generation: u64,
     entries: Vec<Entry>,
-    target: Option<usize>,
+    next_key: u64,
+    target: Option<u64>,
+    thumbs: Vec<Option<Image>>,
+    family_pick: Option<Group>,
     plug: CancelToken,
     preferences: Option<Option<String>>,
 }
@@ -210,7 +215,7 @@ impl CameraApp {
         );
         let sizes_box = ui.add(
             bar,
-            ComboBox::new(SIZES.iter().map(|s| s.0), None),
+            ComboBox::new(Resolution::PRESETS.iter().map(|s| s.1), None),
             Layout::default(),
         );
         let mirror = ui.add(
@@ -237,18 +242,53 @@ impl CameraApp {
             Layout::default().width(m.search_w),
         );
         let filters_button = ui.add(bar, Button::new("Filters"), Layout::default());
-        let panel = ui.add(body, Container::new(), Layout::row().align(Align::Stretch));
-        ui.add(panel, Separator::vertical(), Layout::default());
-        let grid = ui.add(
-            panel,
-            tiles::Tiles::new(Flow::Grid, "Filters"),
-            Layout::default().width(m.form_control_w + m.scrollbar),
+        let rail = ui.add(
+            body,
+            Container::new(),
+            Layout::row().align(Align::Stretch),
         );
-        ui.add(root, Separator::horizontal(), Layout::default());
-        let strip = ui.add(
-            root,
-            tiles::Tiles::new(Flow::Strip, "Recent shots"),
-            Layout::default().pad(Space::Sm),
+        ui.add(rail, Separator::vertical(), Layout::default());
+        let column = ui.add(
+            rail,
+            Container::new(),
+            Layout::column()
+                .gap(Space::Sm)
+                .pad(Space::Sm)
+                .align(Align::Stretch)
+                .width(m.form_control_w + m.scrollbar),
+        );
+        let search = ui.add(
+            column,
+            SearchField::new().placeholder("Search filters"),
+            Layout::default(),
+        );
+        let family = ui.add(
+            column,
+            ComboBox::new(
+                std::iter::once("All families").chain(Group::ALL.iter().map(|g| g.name())),
+                Some(0),
+            ),
+            Layout::default(),
+        );
+        let swatches = ui.add(
+            column,
+            IconGrid::new(Swatches::default())
+                .multi(false)
+                .icon_size(m.icon_xl2),
+            Layout::default().grow(1.0),
+        );
+        ui.add(column, Separator::horizontal(), Layout::default());
+        ui.add(
+            column,
+            Label::new("Recent shots").tone(Tone::Muted),
+            Layout::default(),
+        );
+        let recent = ui.add(
+            column,
+            IconGrid::new(Swatches::default())
+                .multi(false)
+                .icon_size(m.icon_lg),
+            Layout::default().height(m.control_h * 4.0),
         );
         let status = ui.add(root, StatusBar::new(), Layout::default());
         let mut app = CameraApp {
@@ -258,9 +298,11 @@ impl CameraApp {
             status,
             preview,
             overlay,
-            grid,
-            strip,
-            panel,
+            rail,
+            search,
+            family,
+            swatches,
+            recent,
             cameras_box,
             sizes_box,
             mirror,
@@ -270,18 +312,25 @@ impl CameraApp {
             filters_button,
             waker: None,
             cameras: Vec::new(),
+            denied: false,
             device: None,
             session: None,
+            session_id: 0,
             mode: None,
             glyphs: Arc::new(Typeface::new(style, ink)),
             notice: Some(Notice::NoCamera),
             shown: false,
             filters_open: true,
             visible: true,
+            locked: false,
+            asleep: false,
             phase: Phase::Idle,
             generation: 0,
             entries: Vec::new(),
+            next_key: 0,
             target: None,
+            thumbs: vec![None; FILTERS.len() + 1],
+            family_pick: None,
             plug: CancelToken::new(),
             preferences,
         };
@@ -310,21 +359,48 @@ impl CameraApp {
             .map_or(0, |i| i + 1)
     }
 
+    fn wanted(&self) -> bool {
+        self.visible && !self.locked && !self.asleep
+    }
+
+    fn absent(&self) -> Notice {
+        if self.denied {
+            Notice::Denied
+        } else {
+            Notice::NoCamera
+        }
+    }
+
     fn fill_filters(&mut self, ui: &mut Ui) {
-        let mut tiles = vec![Tile {
-            image: None,
+        let query = ui
+            .get(self.search)
+            .map(|s| s.value().trim().to_lowercase())
+            .unwrap_or_default();
+        let swatch = |key: usize, name: &str| Swatch {
+            key: key as u64,
+            name: name.to_string(),
+            image: self.thumbs.get(key).cloned().flatten(),
             icon: None,
-            label: "None".into(),
-        }];
-        tiles.extend(FILTERS.iter().map(|f| Tile {
-            image: None,
-            icon: None,
-            label: f.name.into(),
-        }));
-        let at = self.filter_index();
-        ui.update(self.grid, |g| {
-            let a = g.set_tiles(tiles);
-            g.select(Some(at)) | a
+        };
+        let mut rows = Vec::new();
+        if query.is_empty() && self.family_pick.is_none() {
+            rows.push(swatch(0, "None"));
+        }
+        rows.extend(
+            FILTERS
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| {
+                    self.family_pick.is_none_or(|g| g == f.group)
+                        && (query.is_empty() || f.name.to_lowercase().contains(&query))
+                })
+                .map(|(i, f)| swatch(i + 1, f.name)),
+        );
+        let at = self.filter_index() as u64;
+        ui.update(self.swatches, |g| {
+            let c = g.update(|m| m.set(rows));
+            g.select_keys(&[at]);
+            c
         });
     }
 
@@ -333,10 +409,10 @@ impl CameraApp {
         let mode = self.cfg.shot.mode;
         let shutter = self.shutter_label();
         let adjustable = look.filter.is_some_and(|f| f.adjustable);
-        let at = self.filter_index();
-        let size = SIZES
+        let at = self.filter_index() as u64;
+        let size = Resolution::PRESETS
             .iter()
-            .position(|s| s.1 == self.cfg.camera.resolution)
+            .position(|s| s.2 == self.cfg.camera.resolution)
             .unwrap_or(0);
         ui.update(self.mirror, |s| s.set_value(look.mirror));
         ui.update(self.sizes_box, |c| c.set_value(Some(size)));
@@ -344,8 +420,8 @@ impl CameraApp {
             s.set_value(f64::from(self.cfg.camera.strength))
         });
         ui.set_hidden(self.strength, !adjustable);
-        ui.update(self.grid, |g| g.select(Some(at)));
-        ui.set_hidden(self.panel, !self.filters_open);
+        ui.update(self.swatches, |g| g.select_keys(&[at]));
+        ui.set_hidden(self.rail, !self.filters_open);
         for (id, m) in self.mode_buttons.iter().zip(Mode::ALL) {
             let style = if m == mode {
                 ButtonStyle::Primary
@@ -397,20 +473,50 @@ impl CameraApp {
     }
 
     fn load_strip(&self) {
-        let dir = self.cfg.shot.dir();
+        let (photos, videos) = (self.cfg.shot.dir(), self.cfg.video.dir());
         if let Some(w) = &self.waker {
             let _ = w.spawn_job("camera-strip", move || {
                 Strip(
-                    shots::recent(&dir)
+                    shots::recent(&photos, &videos)
                         .into_iter()
-                        .map(|p| {
-                            let t = shots::thumbnail(&p);
-                            (p, t)
+                        .map(|(p, kind)| {
+                            let t = (kind == Kind::Photo)
+                                .then(|| shots::thumbnail(&p))
+                                .flatten();
+                            (p, kind, t)
                         })
                         .collect(),
                 )
             });
         }
+    }
+
+    fn watch_power(&self, waker: &Waker) {
+        let waker = waker.clone();
+        let _ = std::thread::Builder::new()
+            .name("camera-session".into())
+            .spawn(move || {
+                async_io::block_on(abus::supervise_bus(
+                    "rot-camera",
+                    "login session",
+                    true,
+                    Ok,
+                    |_| true,
+                    move |conn| {
+                        let waker = waker.clone();
+                        async move {
+                            let mut events =
+                                session::events(&conn).await.map_err(|e| e.to_string())?;
+                            while let Some(event) = events.next().await {
+                                if !waker.send(Power(event)) {
+                                    return Ok(());
+                                }
+                            }
+                            Err("the login session signal stream ended".to_string())
+                        }
+                    },
+                ));
+            });
     }
 
     fn watch_plug(&self, waker: &Waker) {
@@ -433,6 +539,11 @@ impl CameraApp {
         self.session = None;
         self.mode = None;
         self.shown = false;
+        self.phase = Phase::Idle;
+        self.next_token();
+        ui.update(self.overlay, |o| {
+            o.set_count(None) | o.set_timer(None)
+        });
         let empty = notice.empty();
         self.notice = Some(notice);
         ui.update(self.preview, |v| {
@@ -448,10 +559,13 @@ impl CameraApp {
         };
         self.session = None;
         let Some(device) = self.device.clone() else {
-            self.show_notice(ui, Notice::NoCamera);
+            let notice = self.absent();
+            self.show_notice(ui, notice);
             return;
         };
+        self.session_id += 1;
         self.session = Some(Session::start(
+            self.session_id,
             device,
             self.cfg.camera.resolution.want(),
             self.look(),
@@ -484,8 +598,81 @@ impl CameraApp {
             self.device = chosen;
             self.open(ui);
         } else if self.device.is_none() {
-            self.show_notice(ui, Notice::NoCamera);
+            let notice = self.absent();
+            self.show_notice(ui, notice);
         }
+    }
+
+    fn signal(&mut self, ui: &mut Ui, signal: Signal) {
+        if signal.session != self.session_id {
+            return;
+        }
+        match signal.report {
+            Report::Opened(r) => self.opened(ui, r),
+            Report::Preview(img) => self.frame(ui, img),
+            Report::Tiles(batch) => self.thumbnails(ui, batch),
+            Report::Lost(Fault::Camera(e)) => self.show_notice(ui, Notice::of(&e)),
+            Report::Lost(Fault::Decode(why)) => self.show_notice(ui, Notice::Failed(why)),
+            Report::Recorded(r) => self.recorded(ui, r),
+        }
+    }
+
+    fn thumbnails(&mut self, ui: &mut Ui, batch: Vec<(usize, Image)>) {
+        for (i, img) in &batch {
+            if let Some(slot) = self.thumbs.get_mut(*i) {
+                *slot = Some(img.clone());
+            }
+        }
+        ui.update(self.swatches, |g| {
+            g.update(|m| {
+                for row in m.rows_mut() {
+                    if let Some((_, img)) = batch.iter().find(|(i, _)| *i as u64 == row.key) {
+                        row.image = Some(img.clone());
+                    }
+                }
+            })
+        });
+    }
+
+    fn settle(&mut self, ui: &mut Ui) {
+        if self.wanted() {
+            if self.session.is_none() && self.device.is_some() {
+                self.open(ui);
+            }
+            return;
+        }
+        match self.phase {
+            Phase::Recording { .. } => {
+                self.phase = Phase::Finishing;
+                if let Some(s) = &self.session {
+                    s.stop_recording();
+                }
+                self.sync_controls(ui);
+            }
+            Phase::Finishing => {}
+            _ => self.release(ui),
+        }
+    }
+
+    fn release(&mut self, ui: &mut Ui) {
+        self.session = None;
+        self.shown = false;
+        self.phase = Phase::Idle;
+        self.next_token();
+        ui.update(self.overlay, |o| {
+            o.set_count(None) | o.set_timer(None)
+        });
+        self.sync_controls(ui);
+    }
+
+    fn power(&mut self, ui: &mut Ui, event: SessionEvent) {
+        match event {
+            SessionEvent::Sleep(on) => self.asleep = on,
+            SessionEvent::Lock => self.locked = true,
+            SessionEvent::Unlock => self.locked = false,
+            SessionEvent::LockedHint(on) => self.locked = on,
+        }
+        self.settle(ui);
     }
 
     fn opened(&mut self, ui: &mut Ui, r: Result<CamMode, v4l2::Error>) {
@@ -648,13 +835,23 @@ impl CameraApp {
                     since: Instant::now(),
                     token,
                 };
-                ui.update(self.overlay, |o| o.set_timer(Some(rot_core::fmt::hms(0))));
+                let text = self.recording_text(0);
+                ui.update(self.overlay, |o| o.set_timer(Some(text)));
                 self.after(SECOND, Tick(token));
             }
             Err(e) => {
                 self.phase = Phase::Idle;
                 self.problem(ui, format!("{e:#}"));
             }
+        }
+    }
+
+    fn recording_text(&self, seconds: u64) -> String {
+        let time = rot_core::fmt::hms(seconds);
+        if self.cfg.video.microphone {
+            format!("{time}  \u{b7}  Microphone on")
+        } else {
+            time
         }
     }
 
@@ -672,7 +869,8 @@ impl CameraApp {
             }
             Phase::Burst { token: t, .. } if *t == token => self.burst_step(ui, token),
             Phase::Recording { since, token: t } if *t == token => {
-                let text = rot_core::fmt::hms(since.elapsed().as_secs());
+                let secs = since.elapsed().as_secs();
+                let text = self.recording_text(secs);
                 ui.update(self.overlay, |o| o.set_timer(Some(text)));
                 self.after(SECOND, Tick(token));
             }
@@ -685,10 +883,7 @@ impl CameraApp {
         match r {
             Ok((done, thumb)) => {
                 if let Some(path) = done.path {
-                    let name = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
+                    let name = file_name(&path);
                     self.push_entry(ui, path, Kind::Photo, thumb);
                     self.say(ui, format!("Saved {name}"));
                 }
@@ -702,11 +897,7 @@ impl CameraApp {
         ui.update(self.overlay, |o| o.set_timer(None));
         match r {
             Ok(clip) => {
-                let name = clip
-                    .path
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+                let name = file_name(&clip.path);
                 self.say(
                     ui,
                     format!(
@@ -719,73 +910,72 @@ impl CameraApp {
             }
             Err(e) => self.problem(ui, e),
         }
-        self.sync_controls(ui);
+        if self.wanted() {
+            self.sync_controls(ui);
+        } else {
+            self.release(ui);
+        }
     }
 
     fn push_entry(&mut self, ui: &mut Ui, path: PathBuf, kind: Kind, image: Option<Image>) {
-        let label = path
-            .file_stem()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        self.entries.insert(0, Entry { path, kind });
+        let key = self.fresh_key();
+        let row = swatch_of(key, &path, kind, image);
+        self.entries.insert(0, Entry { key, path, kind });
         self.entries.truncate(shots::STRIP_LEN);
-        ui.update(self.strip, |s| {
-            let tiles = s.tiles_mut();
-            tiles.insert(
-                0,
-                Tile {
-                    image,
-                    icon: (kind == Kind::Video).then_some("video-x-generic"),
-                    label,
-                },
-            );
-            tiles.truncate(shots::STRIP_LEN);
-            s.select(None);
-            true
+        ui.update(self.recent, |g| {
+            g.update(|m| {
+                m.rows_mut().insert(0, row);
+                m.rows_mut().truncate(shots::STRIP_LEN);
+            })
         });
     }
 
-    fn strip_loaded(&mut self, ui: &mut Ui, items: Vec<(PathBuf, Option<Image>)>) {
-        let mut tiles = Vec::new();
-        self.entries.clear();
-        for (path, image) in items {
-            tiles.push(Tile {
-                image,
-                icon: None,
-                label: String::new(),
-            });
-            self.entries.push(Entry {
-                path,
-                kind: Kind::Photo,
-            });
-        }
-        ui.update(self.strip, |s| s.set_tiles(tiles));
+    fn fresh_key(&mut self) -> u64 {
+        self.next_key += 1;
+        self.next_key
     }
 
-    fn act(&mut self, ui: &mut Ui, action: Action, index: Option<usize>) {
-        let Some(entry) = index.and_then(|i| self.entries.get(i)) else {
+    fn strip_loaded(&mut self, ui: &mut Ui, items: Vec<(PathBuf, Kind, Option<Image>)>) {
+        self.entries.clear();
+        let mut rows = Vec::new();
+        for (path, kind, image) in items {
+            let key = self.fresh_key();
+            rows.push(swatch_of(key, &path, kind, image));
+            self.entries.push(Entry { key, path, kind });
+        }
+        ui.update(self.recent, |g| g.update(|m| m.set(rows)));
+    }
+
+    fn act(&mut self, ui: &mut Ui, action: Action, key: Option<u64>) {
+        let Some(entry) = key.and_then(|k| self.entries.iter().find(|e| e.key == k)) else {
             return;
         };
         if entry.kind == Kind::Video && action == Action::Edit {
             self.problem(ui, "Image edits pictures, not videos.");
             return;
         }
-        let path = entry.path.clone();
-        match deliver::act(action, &path) {
-            Ok(()) if action == Action::Delete => {
-                if let Some(i) = index {
-                    self.entries.remove(i);
-                    ui.update(self.strip, |s| {
-                        s.tiles_mut().remove(i);
-                        s.select(None);
-                        true
-                    });
-                }
+        let (path, key) = (entry.path.clone(), entry.key);
+        if let Some(w) = &self.waker {
+            let _ = w.spawn_job("camera-act", move || Acted {
+                action,
+                key,
+                result: deliver::act(action, &path).map_err(|e| format!("{e:#}")),
+            });
+        }
+    }
+
+    fn acted(&mut self, ui: &mut Ui, done: Acted) {
+        match (done.result, done.action) {
+            (Ok(()), Action::Delete) => {
+                self.entries.retain(|e| e.key != done.key);
+                ui.update(self.recent, |g| {
+                    g.update(|m| m.rows_mut().retain(|r| r.key != done.key))
+                });
                 self.say(ui, "Moved to the Trash");
             }
-            Ok(()) if action == Action::Copy => self.say(ui, "Copied"),
-            Ok(()) => {}
-            Err(e) => self.problem(ui, format!("{e:#}")),
+            (Ok(()), Action::Copy) => self.say(ui, "Copied"),
+            (Ok(()), _) => {}
+            (Err(e), _) => self.problem(ui, e),
         }
     }
 
@@ -868,17 +1058,11 @@ impl CameraApp {
     }
 
     fn pick_size(&mut self, ui: &mut Ui, at: usize) {
-        let Some((text, size)) = SIZES.get(at).map(|s| {
-            let key = match s.1 {
-                Resolution::Auto => "auto".to_string(),
-                Resolution::Size(w, h) => format!("{w}x{h}"),
-            };
-            (key, s.1)
-        }) else {
+        let Some((key, _, size)) = Resolution::PRESETS.get(at) else {
             return;
         };
-        self.cfg.camera.resolution = size;
-        self.persist(ui, "camera.resolution", &text);
+        self.cfg.camera.resolution = *size;
+        self.persist(ui, "camera.resolution", key);
         if matches!(self.phase, Phase::Idle) {
             self.open(ui);
         }
@@ -886,15 +1070,7 @@ impl CameraApp {
 
     fn set_visible(&mut self, ui: &mut Ui, visible: bool) {
         self.visible = visible;
-        let recording = matches!(self.phase, Phase::Recording { .. } | Phase::Finishing);
-        if !visible && !recording {
-            self.session = None;
-            self.shown = false;
-            self.phase = Phase::Idle;
-            ui.update(self.overlay, |o| o.set_count(None));
-        } else if visible && self.session.is_none() && self.device.is_some() {
-            self.open(ui);
-        }
+        self.settle(ui);
     }
 
     fn command(&mut self, ui: &mut Ui, c: &str) {
@@ -922,8 +1098,11 @@ impl CameraApp {
         }
     }
 
-    fn strip_menu(&self, at: usize) -> rot_ui::Menu {
-        let video = self.entries.get(at).is_some_and(|e| e.kind == Kind::Video);
+    fn strip_menu(&self, key: u64) -> rot_ui::Menu {
+        let video = self
+            .entries
+            .iter()
+            .any(|e| e.key == key && e.kind == Kind::Video);
         let mut items = vec![
             MenuItem::new("Open", "strip_open"),
             MenuItem::new("Show in folder", "strip_reveal"),
@@ -951,6 +1130,24 @@ impl CameraApp {
         {
             self.set_mode(ui, m);
         }
+    }
+}
+
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn swatch_of(key: u64, path: &std::path::Path, kind: Kind, image: Option<Image>) -> Swatch {
+    Swatch {
+        key,
+        name: path
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        image,
+        icon: (kind == Kind::Video).then_some("video-x-generic-symbolic"),
     }
 }
 
@@ -994,6 +1191,7 @@ fn menu_bar() -> MenuBar {
 impl App for CameraApp {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         self.watch_plug(&waker);
+        self.watch_power(&waker);
         self.waker = Some(waker);
         self.bind_keys(ui);
         self.scan();
@@ -1004,32 +1202,14 @@ impl App for CameraApp {
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
-        let msg = match msg.downcast::<Preview>() {
-            Ok(p) => return self.frame(ui, p.0),
-            Err(m) => m,
-        };
-        let msg = match msg.downcast::<Tiles>() {
-            Ok(t) => {
-                return {
-                    ui.update(self.grid, |g| {
-                        for (i, img) in t.0 {
-                            if let Some(tile) = g.tiles_mut().get_mut(i) {
-                                tile.image = Some(img);
-                            }
-                        }
-                        true
-                    });
-                };
-            }
-            Err(m) => m,
-        };
-        let msg = match msg.downcast::<Opened>() {
-            Ok(o) => return self.opened(ui, o.0),
+        let msg = match msg.downcast::<Signal>() {
+            Ok(sig) => return self.signal(ui, *sig),
             Err(m) => m,
         };
         let msg = match msg.downcast::<Cameras>() {
             Ok(c) => {
-                self.cameras = c.0;
+                self.denied = c.0.cameras.is_empty() && !c.0.denied.is_empty();
+                self.cameras = c.0.cameras;
                 return self.choose_device(ui);
             }
             Err(m) => m,
@@ -1042,10 +1222,8 @@ impl App for CameraApp {
             Ok(_) => return self.scan(),
             Err(m) => m,
         };
-        let msg = match msg.downcast::<Lost>() {
-            Ok(l) => {
-                return self.show_notice(ui, Notice::Failed(l.0));
-            }
+        let msg = match msg.downcast::<Power>() {
+            Ok(p) => return self.power(ui, p.0),
             Err(m) => m,
         };
         let msg = match msg.downcast::<Tick>() {
@@ -1077,8 +1255,8 @@ impl App for CameraApp {
             Ok(s) => return self.saved(ui, s.0),
             Err(m) => m,
         };
-        let msg = match msg.downcast::<Recorded>() {
-            Ok(r) => return self.recorded(ui, r.0),
+        let msg = match msg.downcast::<Acted>() {
+            Ok(a) => return self.acted(ui, *a),
             Err(m) => m,
         };
         if let Ok(f) = msg.downcast::<JobFailed>() {
@@ -1101,12 +1279,24 @@ impl App for CameraApp {
                 self.pick_camera(ui, at)
             }
             Event::SelectionChanged(w, at) if w == self.sizes_box.id() => self.pick_size(ui, at),
-            Event::Activated(w, at) if w == self.grid.id() => self.set_filter(ui, at),
-            Event::Activated(w, at) if w == self.strip.id() => self.act(ui, Action::Open, Some(at)),
-            Event::RowContext(w, Some(key), at) if w == self.strip.id() => {
-                let index = key as usize;
-                self.target = Some(index);
-                ui.open_menu_at(at, self.strip_menu(index), false);
+            Event::SelectionChanged(w, at) if w == self.family.id() => {
+                self.family_pick = at.checked_sub(1).and_then(|i| Group::ALL.get(i).copied());
+                self.fill_filters(ui);
+            }
+            Event::Changed(w) if w == self.search.id() => self.fill_filters(ui),
+            Event::RowSelected(w, Some(key)) | Event::RowActivated(w, key)
+                if w == self.swatches.id() =>
+            {
+                if key as usize != self.filter_index() {
+                    self.set_filter(ui, key as usize);
+                }
+            }
+            Event::RowActivated(w, key) if w == self.recent.id() => {
+                self.act(ui, Action::Open, Some(key))
+            }
+            Event::RowContext(w, Some(key), at) if w == self.recent.id() => {
+                self.target = Some(key);
+                ui.open_menu_at(at, self.strip_menu(key), false);
             }
             Event::Changed(w) if w == self.strength.id() => {
                 if let Some(v) = ui.get(self.strength).map(Slider::value) {

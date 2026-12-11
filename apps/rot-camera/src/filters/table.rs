@@ -12,6 +12,14 @@ pub enum Group {
 }
 
 impl Group {
+    pub const ALL: [Group; 5] = [
+        Group::Colour,
+        Group::Mono,
+        Group::Retro,
+        Group::Distort,
+        Group::Mirrors,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Group::Colour => "Colour and film",
@@ -117,8 +125,8 @@ pub static FILTERS: &[Filter] = &[
         })],
     },
     Filter {
-        id: "vivid",
-        name: "Vivid",
+        id: "lush",
+        name: "Lush",
         group: Group::Colour,
         adjustable: true,
         stages: &[tone(Tone {
@@ -189,8 +197,8 @@ pub static FILTERS: &[Filter] = &[
         })],
     },
     Filter {
-        id: "noir",
-        name: "Noir",
+        id: "coal",
+        name: "Coal",
         group: Group::Mono,
         adjustable: true,
         stages: &[
@@ -283,9 +291,9 @@ pub static FILTERS: &[Filter] = &[
             }),
             Stage::Dither { levels: 4, cell: 2 },
             Stage::Ramp(Ramp {
-                dark: [15, 56, 15],
-                mid: [48, 98, 48],
-                light: [155, 188, 15],
+                dark: [20, 18, 36],
+                mid: [120, 70, 110],
+                light: [244, 214, 150],
             }),
         ],
     },
@@ -334,8 +342,8 @@ pub static FILTERS: &[Filter] = &[
         }],
     },
     Filter {
-        id: "thermal",
-        name: "Thermal",
+        id: "embers",
+        name: "Embers",
         group: Group::Retro,
         adjustable: true,
         stages: &[
@@ -373,8 +381,8 @@ pub static FILTERS: &[Filter] = &[
         stages: &[Stage::Warp(Warp::Bulge, 0.7)],
     },
     Filter {
-        id: "squeeze",
-        name: "Squeeze",
+        id: "cinch",
+        name: "Cinch",
         group: Group::Distort,
         adjustable: true,
         stages: &[Stage::Warp(Warp::Pinch, 0.8)],

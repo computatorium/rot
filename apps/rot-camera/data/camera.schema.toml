@@ -29,7 +29,7 @@ help = "The device file of the camera to use, such as /dev/video0. Empty uses th
 path = "camera.resolution"
 group = "camera"
 type = "choice"
-choices = [["auto", "Highest available"], ["3840x2160", "3840 x 2160"], ["2560x1440", "2560 x 1440"], ["1920x1080", "1920 x 1080"], ["1280x720", "1280 x 720"], ["960x540", "960 x 540"], ["640x480", "640 x 480"]]
+choices = [["auto", "Highest available"], ["3840x2160", "3840 × 2160"], ["2560x1440", "2560 × 1440"], ["1920x1080", "1920 × 1080"], ["1280x720", "1280 × 720"], ["960x540", "960 × 540"], ["640x480", "640 × 480"]]
 default = "auto"
 label = "Picture size"
 keywords = ["resolution", "quality", "sensor"]
@@ -48,7 +48,7 @@ help = "Show and save the picture the way a mirror would."
 path = "camera.filter"
 group = "camera"
 type = "choice"
-choices = [["none", "None"], ["daylight", "Daylight"], ["harbour", "Harbour"], ["amber", "Amber"], ["dusk", "Dusk"], ["fade", "Fade"], ["vivid", "Vivid"], ["cross", "Cross"], ["crisp", "Crisp"], ["ash", "Ash"], ["slate", "Slate"], ["chalk", "Chalk"], ["noir", "Noir"], ["stencil", "Stencil"], ["ink", "Ink"], ["plum", "Plum"], ["cobalt", "Cobalt"], ["tube", "Tube"], ["pocket", "Pocket"], ["mosaic", "Mosaic"], ["dots", "Dots"], ["press", "Press"], ["glyphs", "Glyphs"], ["thermal", "Thermal"], ["glitch", "Glitch"], ["puff", "Puff"], ["squeeze", "Squeeze"], ["swirl", "Swirl"], ["taffy", "Taffy"], ["pond", "Pond"], ["lens", "Lens"], ["shiver", "Shiver"], ["fold", "Fold"], ["twin", "Twin"], ["drop", "Drop"], ["quad", "Quad"], ["prism", "Prism"], ["star", "Star"]]
+choices = [["none", "None"], ["daylight", "Daylight"], ["harbour", "Harbour"], ["amber", "Amber"], ["dusk", "Dusk"], ["fade", "Fade"], ["lush", "Lush"], ["cross", "Cross"], ["crisp", "Crisp"], ["ash", "Ash"], ["slate", "Slate"], ["chalk", "Chalk"], ["coal", "Coal"], ["stencil", "Stencil"], ["ink", "Ink"], ["plum", "Plum"], ["cobalt", "Cobalt"], ["tube", "Tube"], ["pocket", "Pocket"], ["mosaic", "Mosaic"], ["dots", "Dots"], ["press", "Press"], ["glyphs", "Glyphs"], ["embers", "Embers"], ["glitch", "Glitch"], ["puff", "Puff"], ["cinch", "Cinch"], ["swirl", "Swirl"], ["taffy", "Taffy"], ["pond", "Pond"], ["lens", "Lens"], ["shiver", "Shiver"], ["fold", "Fold"], ["twin", "Twin"], ["drop", "Drop"], ["quad", "Quad"], ["prism", "Prism"], ["star", "Star"]]
 default = "none"
 label = "Filter"
 keywords = ["effect", "look", "style"]
@@ -190,76 +190,76 @@ help = "The name of each video without its extension. %Y, %m, %d, %H, %M and %S 
 [[command]]
 name = "shutter"
 chord = "Space|Return"
-scope = "global"
+scope = "focused"
 label = "Take the shot"
 menu = "Camera"
 
 [[command]]
 name = "mode_photo"
 chord = "1"
-scope = "global"
+scope = "focused"
 label = "Photo mode"
 menu = "Mode"
 
 [[command]]
 name = "mode_burst"
 chord = "2"
-scope = "global"
+scope = "focused"
 label = "Burst mode"
 menu = "Mode"
 
 [[command]]
 name = "mode_video"
 chord = "3"
-scope = "global"
+scope = "focused"
 label = "Video mode"
 menu = "Mode"
 
 [[command]]
 name = "filters"
 chord = "F"
-scope = "global"
+scope = "focused"
 label = "Show filters"
 menu = "View"
 
 [[command]]
 name = "filter_next"
 chord = "Right|Down"
-scope = "global"
+scope = "focused"
 label = "Next filter"
 menu = "View"
 
 [[command]]
 name = "filter_prev"
 chord = "Left|Up"
-scope = "global"
+scope = "focused"
 label = "Previous filter"
 menu = "View"
 
 [[command]]
 name = "filter_none"
 chord = "0"
-scope = "global"
+scope = "focused"
 label = "No filter"
 menu = "View"
 
 [[command]]
 name = "mirror"
 chord = "M"
-scope = "global"
+scope = "focused"
 label = "Mirror"
 menu = "View"
 
 [[command]]
 name = "back"
 chord = "Escape"
-scope = "global"
+scope = "focused"
 label = "Back"
 menu = "Camera"
 
 [[command]]
 name = "next_camera"
 chord = "C"
-scope = "global"
+scope = "focused"
 label = "Next camera"
 menu = "Camera"

@@ -68,20 +68,44 @@ pub fn save(developed: Raster, shot: &Shot, target: Target) -> Result<Delivered>
     )
 }
 
-pub fn recent(dir: &Path) -> Vec<PathBuf> {
-    let mut files: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(dir)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Photo,
+    Video,
+}
+
+const VIDEO_EXTENSIONS: [&str; 4] = ["mp4", "mkv", "webm", "mov"];
+
+fn kind_of(path: &Path) -> Option<Kind> {
+    let ext = path.extension()?.to_string_lossy().to_lowercase();
+    if VIDEO_EXTENSIONS.contains(&ext.as_str()) {
+        Some(Kind::Video)
+    } else if rot_codec::supported_extension(&ext) {
+        Some(Kind::Photo)
+    } else {
+        None
+    }
+}
+
+pub fn recent(photos: &Path, videos: &Path) -> Vec<(PathBuf, Kind)> {
+    let mut files: Vec<(std::time::SystemTime, PathBuf, Kind)> = [photos, videos]
         .into_iter()
-        .flatten()
+        .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten())
         .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path()
-                .extension()
-                .is_some_and(|x| rot_codec::supported_extension(&x.to_string_lossy()))
+        .filter_map(|e| {
+            let path = e.path();
+            let kind = kind_of(&path)?;
+            let empty = kind == Kind::Video && e.metadata().ok()?.len() == 0;
+            (!empty).then_some((e.metadata().ok()?.modified().ok()?, path, kind))
         })
-        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
         .collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.into_iter().take(STRIP_LEN).map(|(_, p)| p).collect()
+    files.dedup_by(|a, b| a.1 == b.1);
+    files
+        .into_iter()
+        .take(STRIP_LEN)
+        .map(|(_, p, k)| (p, k))
+        .collect()
 }
 
 pub fn thumbnail(path: &Path) -> Option<Image> {

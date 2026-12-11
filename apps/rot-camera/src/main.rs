@@ -1,3 +1,4 @@
+#![forbid(unsafe_code)]
 mod app;
 mod camera;
 mod config;
@@ -5,8 +6,8 @@ mod decode;
 mod filters;
 mod glyphs;
 mod overlay;
+mod rail;
 mod shots;
-mod tiles;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -134,6 +135,7 @@ fn main() -> ExitCode {
 }
 
 fn window(preferences: Option<Option<String>>) -> Result<()> {
+    config::verify_schema()?;
     let read = standard::Config::<Config>::start(config::SCHEMA, &[])?;
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
@@ -147,6 +149,7 @@ fn window(preferences: Option<Option<String>>) -> Result<()> {
 
 fn list(json: bool) -> Result<()> {
     let rows: Vec<CameraRow> = v4l2::list()
+        .cameras
         .into_iter()
         .map(|c| CameraRow {
             device: c.path,
@@ -186,7 +189,7 @@ fn shot(o: &ShotOpts) -> Result<()> {
     let device = match &o.device {
         Some(d) => d.clone(),
         None => {
-            let cameras = v4l2::list();
+            let cameras = v4l2::list().cameras;
             let wanted = cfg.camera.device.as_str();
             let found = cameras
                 .iter()
@@ -222,6 +225,7 @@ fn shot(o: &ShotOpts) -> Result<()> {
         strength: f32::from(o.strength.unwrap_or(cfg.camera.strength).min(100)) / 100.0,
         mirror,
     };
+    eprintln!("Using the camera {}; it stays on until the photo is taken.", device.display());
     let still = camera::grab_still(&device, resolution.want(), mirror)?;
     let tokens = rot_ui::theme::load_tokens_or_builtin();
     let face = Typeface::new(

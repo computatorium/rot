@@ -55,8 +55,8 @@ impl Widget for Overlay {
             let layout = cx.text.layout(&n.to_string(), &style, None, s);
             let pad = px(m.xl, s);
             let (w, h) = (
-                layout.width().ceil() as i32 + pad * 2,
-                layout.height().ceil() as i32 + pad,
+                px(layout.width(), 1.0) + pad * 2,
+                px(layout.height(), 1.0) + pad,
             );
             let x0 = cx.px.x0 + (cx.px.w() - w) / 2;
             let y0 = cx.px.y0 + (cx.px.h() - h) / 2;
@@ -77,8 +77,8 @@ impl Widget for Overlay {
             let (sm, md) = (px(m.sm, s), px(m.md, s));
             let dot = px(layout.height() * DOT, s);
             let (w, h) = (
-                sm + dot + sm + layout.width().ceil() as i32 + sm,
-                layout.height().ceil() as i32 + sm,
+                sm + dot + sm + px(layout.width(), 1.0) + sm,
+                px(layout.height(), 1.0) + sm,
             );
             let (x0, y0) = (cx.px.x0 + md, cx.px.y0 + md);
             cx.painter

@@ -26,6 +26,18 @@ const TYPE_CAPTURE: u32 = 1;
 const MEMORY_MMAP: u32 = 1;
 const FIELD_NONE: u32 = 1;
 const FRAME_DISCRETE: u32 = 1;
+const BUF_FLAG_ERROR: u32 = 0x40;
+const QUANTIZATION_FULL: u32 = 1;
+const SIZES: [(u32, u32); 8] = [
+    (3840, 2160),
+    (2560, 1440),
+    (1920, 1080),
+    (1280, 720),
+    (960, 540),
+    (800, 600),
+    (640, 480),
+    (320, 240),
+];
 
 const fn fourcc(s: &[u8; 4]) -> u32 {
     (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24)
@@ -37,6 +49,12 @@ const fn ioc(dir: libc::c_ulong, nr: libc::c_ulong, size: usize) -> libc::c_ulon
 
 const READ: libc::c_ulong = 2;
 const WRITE: libc::c_ulong = 1;
+
+mod sealed {
+    pub trait Plain: Copy {}
+}
+
+use sealed::Plain;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -119,7 +137,8 @@ struct Buffer {
     timecode: [u32; 4],
     sequence: u32,
     memory: u32,
-    offset: u64,
+    offset: u32,
+    offset_pad: u32,
     length: u32,
     reserved2: u32,
     request_fd: u32,
@@ -165,6 +184,22 @@ struct FrameInterval {
     rest: [u32; 4],
     reserved: [u32; 2],
 }
+
+macro_rules! plain {
+    ($($t:ty),*) => { $(impl Plain for $t {})* };
+}
+
+plain!(
+    Capability,
+    FmtDesc,
+    Format,
+    RequestBuffers,
+    Buffer,
+    StreamParm,
+    FrameSize,
+    FrameInterval,
+    libc::c_int
+);
 
 const _: () = assert!(size_of::<Capability>() == 104);
 const _: () = assert!(size_of::<FmtDesc>() == 64);
@@ -278,7 +313,8 @@ fn text(raw: &[u8]) -> String {
         .to_string()
 }
 
-fn ioctl<T>(fd: BorrowedFd<'_>, request: libc::c_ulong, arg: &mut T) -> io::Result<()> {
+#[allow(unsafe_code, reason = "ioctl with a request/argument pair of this module's plain structs")]
+fn ioctl<T: Plain>(fd: BorrowedFd<'_>, request: libc::c_ulong, arg: &mut T) -> io::Result<()> {
     loop {
         let r = unsafe { libc::ioctl(fd.as_raw_fd(), request, std::ptr::from_mut(arg)) };
         if r >= 0 {
@@ -291,7 +327,8 @@ fn ioctl<T>(fd: BorrowedFd<'_>, request: libc::c_ulong, arg: &mut T) -> io::Resu
     }
 }
 
-fn zeroed<T: Copy>() -> T {
+#[allow(unsafe_code, reason = "all-zero bytes are a valid value of every Plain struct")]
+fn zeroed<T: Plain>() -> T {
     unsafe { std::mem::zeroed() }
 }
 
@@ -333,19 +370,36 @@ fn video_nodes() -> Vec<PathBuf> {
     nodes.into_iter().map(|(_, p)| p).collect()
 }
 
-pub fn list() -> Vec<Info> {
-    video_nodes()
-        .into_iter()
-        .filter_map(|path| {
-            let fd = open(&path).ok()?;
-            let cap = capability(fd.as_fd()).ok()?;
-            Some(Info {
-                path,
-                name: text(&cap.card),
-                bus: text(&cap.bus_info),
-            })
-        })
-        .collect()
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Listing {
+    pub cameras: Vec<Info>,
+    pub denied: Vec<PathBuf>,
+}
+
+pub fn list() -> Listing {
+    let mut listing = Listing::default();
+    for path in video_nodes() {
+        let fd = match open(&path) {
+            Ok(fd) => fd,
+            Err(Error::Permission) => {
+                listing.denied.push(path);
+                continue;
+            }
+            Err(_) => continue,
+        };
+        let Ok(cap) = capability(fd.as_fd()) else {
+            continue;
+        };
+        if modes_of(fd.as_fd()).is_empty() {
+            continue;
+        }
+        listing.cameras.push(Info {
+            path,
+            name: text(&cap.card),
+            bus: text(&cap.bus_info),
+        });
+    }
+    listing
 }
 
 fn fps_of(fd: BorrowedFd<'_>, pixel: u32, width: u32, height: u32) -> u32 {
@@ -359,17 +413,39 @@ fn fps_of(fd: BorrowedFd<'_>, pixel: u32, width: u32, height: u32) -> u32 {
         if ioctl(fd, ENUM_FRAMEINTERVALS, &mut iv).is_err() {
             break;
         }
-        let (num, den) = if iv.kind == FRAME_DISCRETE {
-            (iv.numerator, iv.denominator)
-        } else {
-            (iv.rest[0], iv.rest[1])
-        };
-        best = best.max(den.checked_div(num).unwrap_or(0));
+        best = best.max(iv.denominator.checked_div(iv.numerator).unwrap_or(0));
         if iv.kind != FRAME_DISCRETE {
             break;
         }
     }
     best
+}
+
+fn frame_sizes(fd: BorrowedFd<'_>, pixel: u32) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    for size in 0.. {
+        let mut s: FrameSize = zeroed();
+        s.index = size;
+        s.pixel_format = pixel;
+        if ioctl(fd, ENUM_FRAMESIZES, &mut s).is_err() {
+            break;
+        }
+        if s.kind == FRAME_DISCRETE {
+            out.push((s.width, s.height));
+            continue;
+        }
+        let (min_w, max_w) = (s.width, s.height);
+        let [step_w, min_h, max_h, step_h] = s.rest;
+        let (step_w, step_h) = (step_w.max(1), step_h.max(1));
+        out.extend(SIZES.into_iter().filter(|(w, h)| {
+            (min_w..=max_w).contains(w)
+                && (min_h..=max_h).contains(h)
+                && (w - min_w) % step_w == 0
+                && (h - min_h) % step_h == 0
+        }));
+        break;
+    }
+    out
 }
 
 fn modes_of(fd: BorrowedFd<'_>) -> Vec<Mode> {
@@ -384,22 +460,13 @@ fn modes_of(fd: BorrowedFd<'_>) -> Vec<Mode> {
         let Some(pixel) = Pixel::of(d.pixelformat) else {
             continue;
         };
-        for size in 0.. {
-            let mut s: FrameSize = zeroed();
-            s.index = size;
-            s.pixel_format = d.pixelformat;
-            if ioctl(fd, ENUM_FRAMESIZES, &mut s).is_err() {
-                break;
-            }
-            if s.kind != FRAME_DISCRETE {
-                break;
-            }
-            let fps = fps_of(fd, d.pixelformat, s.width, s.height);
+        for (width, height) in frame_sizes(fd, d.pixelformat) {
+            let fps = fps_of(fd, d.pixelformat, width, height);
             if fps > 0 {
                 out.push(Mode {
                     pixel,
-                    width: s.width,
-                    height: s.height,
+                    width,
+                    height,
                     fps,
                 });
             }
@@ -442,9 +509,26 @@ struct Map {
     len: usize,
 }
 
+#[allow(unsafe_code, reason = "the mapping is owned and only read while the buffer is dequeued")]
 unsafe impl Send for Map {}
 
 impl Map {
+    #[allow(unsafe_code, reason = "mmap of a V4L2 buffer at the offset the driver reported")]
+    fn new(fd: BorrowedFd<'_>, len: usize, offset: u64) -> io::Result<Map> {
+        let ptr = unsafe {
+            rustix::mm::mmap(
+                std::ptr::null_mut(),
+                len,
+                rustix::mm::ProtFlags::READ | rustix::mm::ProtFlags::WRITE,
+                rustix::mm::MapFlags::SHARED,
+                fd,
+                offset,
+            )
+        }?;
+        Ok(Map { ptr, len })
+    }
+
+    #[allow(unsafe_code, reason = "reads a mapping this struct owns, clamped to its length")]
     fn bytes(&self, used: usize) -> &[u8] {
         let n = used.min(self.len);
         unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), n) }
@@ -452,8 +536,9 @@ impl Map {
 }
 
 impl Drop for Map {
+    #[allow(unsafe_code, reason = "unmaps the mapping this struct owns")]
     fn drop(&mut self) {
-        unsafe { libc::munmap(self.ptr, self.len) };
+        let _ = unsafe { rustix::mm::munmap(self.ptr, self.len) };
     }
 }
 
@@ -462,6 +547,7 @@ pub struct Stream {
     maps: Vec<Map>,
     mode: Mode,
     stride: u32,
+    full_range: bool,
     on: bool,
 }
 
@@ -498,26 +584,14 @@ impl Stream {
                 fps: mode.fps,
             },
             stride: fmt.pix.bytesperline,
+            full_range: fmt.pix.quantization == QUANTIZATION_FULL,
             on: false,
         };
         for index in 0..req.count {
             let mut buf = stream.buffer(index);
             ioctl(stream.fd.as_fd(), QUERYBUF, &mut buf)?;
             let len = buf.length as usize;
-            let ptr = unsafe {
-                libc::mmap(
-                    std::ptr::null_mut(),
-                    len,
-                    libc::PROT_READ | libc::PROT_WRITE,
-                    libc::MAP_SHARED,
-                    stream.fd.as_raw_fd(),
-                    buf.offset as libc::off_t,
-                )
-            };
-            if ptr == libc::MAP_FAILED {
-                return Err(io::Error::last_os_error().into());
-            }
-            stream.maps.push(Map { ptr, len });
+            stream.maps.push(Map::new(stream.fd.as_fd(), len, u64::from(buf.offset))?);
             ioctl(stream.fd.as_fd(), QBUF, &mut buf)?;
         }
         let mut kind = TYPE_CAPTURE as libc::c_int;
@@ -542,6 +616,10 @@ impl Stream {
         self.stride
     }
 
+    pub fn full_range(&self) -> bool {
+        self.full_range
+    }
+
     pub fn grab(&mut self, wait: Duration, into: &mut Vec<u8>) -> Result<bool, Error> {
         let mut entries = [poll::Entry::new(self.fd.as_fd(), poll::Interest::Readable)];
         if poll::wait(&mut entries, Some(wait))? == 0 {
@@ -553,12 +631,13 @@ impl Stream {
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
             Err(e) => return Err(e.into()),
         }
+        let good = buf.flags & BUF_FLAG_ERROR == 0;
         into.clear();
-        if let Some(map) = self.maps.get(buf.index as usize) {
+        if good && let Some(map) = self.maps.get(buf.index as usize) {
             into.extend_from_slice(map.bytes(buf.bytesused as usize));
         }
         ioctl(self.fd.as_fd(), QBUF, &mut buf)?;
-        Ok(true)
+        Ok(good)
     }
 }
 

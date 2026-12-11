@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+
+use rot_sys::process::Feed;
 use std::time::Duration;
 
 use crate::media::{AudioCodec, Container, Encoder, Quality, VideoCodec};
@@ -414,4 +416,16 @@ pub fn concat_list(parts: &[PathBuf]) -> Vec<u8> {
         list.push_str(&format!("file '{quoted}'\n"));
     }
     list.into_bytes()
+}
+
+pub fn close_feed(feed: Feed, path: &Path, grace: Duration) -> Option<String> {
+    let finished = feed.finish(grace);
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+        return None;
+    }
+    let _ = std::fs::remove_file(path);
+    Some(match finished {
+        Ok(f) => f.describe_failure("ffmpeg"),
+        Err(e) => format!("{e:#}"),
+    })
 }

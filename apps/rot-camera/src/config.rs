@@ -1,11 +1,13 @@
 use std::path::PathBuf;
 
+use anyhow::{Result, bail};
+
 use rot_capture::media::{AudioCodec, Container, ImageFormat, Quality, VideoCodec};
 use rot_sys::v4l2::Want;
 use rot_ui::KeyMap;
 use serde::{Deserialize, Deserializer};
 
-use crate::filters::Filter;
+use crate::filters::{FILTERS, Filter};
 
 pub const SCHEMA: &str = include_str!("../data/camera.schema.toml");
 
@@ -87,6 +89,16 @@ pub enum Resolution {
 }
 
 impl Resolution {
+    pub const PRESETS: [(&'static str, &'static str, Resolution); 7] = [
+        ("auto", "Highest available", Resolution::Auto),
+        ("3840x2160", "3840 \u{d7} 2160", Resolution::Size(3840, 2160)),
+        ("2560x1440", "2560 \u{d7} 1440", Resolution::Size(2560, 1440)),
+        ("1920x1080", "1920 \u{d7} 1080", Resolution::Size(1920, 1080)),
+        ("1280x720", "1280 \u{d7} 720", Resolution::Size(1280, 720)),
+        ("960x540", "960 \u{d7} 540", Resolution::Size(960, 540)),
+        ("640x480", "640 \u{d7} 480", Resolution::Size(640, 480)),
+    ];
+
     pub fn want(self) -> Want {
         match self {
             Resolution::Auto => Want::Best,
@@ -153,4 +165,32 @@ impl Video {
             _ => (VideoCodec::H264, AudioCodec::Aac),
         }
     }
+}
+
+pub fn verify_schema() -> Result<()> {
+    let schema = rot_core::schema::Schema::parse(SCHEMA).map_err(anyhow::Error::from)?;
+    let offered = |path: &str| -> Vec<(String, String)> {
+        match schema.key(path).map(|k| &k.ty) {
+            Some(rot_core::schema::Ty::Choice(c)) => c.clone(),
+            _ => Vec::new(),
+        }
+    };
+    let filters: Vec<(String, String)> = std::iter::once(("none".to_string(), "None".to_string()))
+        .chain(
+            FILTERS
+                .iter()
+                .map(|f| (f.id.to_string(), f.name.to_string())),
+        )
+        .collect();
+    if offered("camera.filter") != filters {
+        bail!("camera.filter in the schema does not match the filter table");
+    }
+    let sizes: Vec<(String, String)> = Resolution::PRESETS
+        .iter()
+        .map(|p| (p.0.to_string(), p.1.to_string()))
+        .collect();
+    if offered("camera.resolution") != sizes {
+        bail!("camera.resolution in the schema does not match the picture sizes");
+    }
+    Ok(())
 }

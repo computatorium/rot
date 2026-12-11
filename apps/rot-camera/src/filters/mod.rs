@@ -6,7 +6,7 @@ mod table;
 
 use std::sync::{Arc, OnceLock};
 
-pub use table::{FILTERS, Filter};
+pub use table::{FILTERS, Filter, Group};
 
 const PARALLEL_MIN_BYTES: usize = 1 << 17;
 const MAX_THREADS: usize = 8;
@@ -54,36 +54,13 @@ impl Raster {
         if self.w <= max_w || max_w == 0 {
             return self.clone();
         }
-        let w = max_w;
-        let h = (self.h * w / self.w).max(1);
-        let mut out = vec![0u8; w * h * 4];
-        par_rows(&mut out, w * 4, |y, row| {
-            let y0 = y * self.h / h;
-            let y1 = ((y + 1) * self.h / h).max(y0 + 1).min(self.h);
-            for (x, o) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let x0 = x * self.w / w;
-                let x1 = ((x + 1) * self.w / w).max(x0 + 1).min(self.w);
-                let mut sum = [0u32; 3];
-                let mut n = 0u32;
-                for sy in y0..y1 {
-                    let src = self.row(sy);
-                    for p in src.get(x0 * 4..x1 * 4).unwrap_or(&[]).as_chunks::<4>().0 {
-                        for (s, c) in sum.iter_mut().zip(p) {
-                            *s += u32::from(*c);
-                        }
-                        n += 1;
-                    }
-                }
-                let n = n.max(1);
-                *o = [
-                    (sum[0] / n) as u8,
-                    (sum[1] / n) as u8,
-                    (sum[2] / n) as u8,
-                    255,
-                ];
-            }
-        });
-        Raster { w, h, px: out }
+        let h = (self.h * max_w / self.w).max(1);
+        let Some(frame) = rot_codec::Frame::new(self.w as u32, self.h as u32, self.px.clone())
+        else {
+            return self.clone();
+        };
+        let small = rot_codec::scale(&frame, max_w as u32, h as u32);
+        Raster::new(small.w as usize, small.h as usize, small.rgba).unwrap_or_else(|| self.clone())
     }
 
     pub fn sheet(tiles: &[Raster]) -> Option<Raster> {
@@ -110,11 +87,11 @@ pub fn threads() -> usize {
     *N.get_or_init(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS)))
 }
 
-pub fn par_bands(
-    px: &mut [u8],
+pub fn par_bands<T: Send>(
+    px: &mut [T],
     stride: usize,
     band_rows: usize,
-    f: impl Fn(usize, &mut [u8]) + Sync,
+    f: impl Fn(usize, &mut [T]) + Sync,
 ) {
     let band_bytes = stride * band_rows.max(1);
     if stride == 0 || band_bytes == 0 {
@@ -122,7 +99,7 @@ pub fn par_bands(
     }
     let bands = px.len().div_ceil(band_bytes);
     let n = threads().min(bands);
-    if n <= 1 || px.len() < PARALLEL_MIN_BYTES {
+    if n <= 1 || std::mem::size_of_val(px) < PARALLEL_MIN_BYTES {
         for (i, band) in px.chunks_mut(band_bytes).enumerate() {
             f(i, band);
         }
@@ -141,7 +118,7 @@ pub fn par_bands(
     });
 }
 
-pub fn par_rows(px: &mut [u8], stride: usize, f: impl Fn(usize, &mut [u8]) + Sync) {
+pub fn par_rows<T: Send>(px: &mut [T], stride: usize, f: impl Fn(usize, &mut [T]) + Sync) {
     par_bands(px, stride, 1, f);
 }
 

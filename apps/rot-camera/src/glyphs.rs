@@ -6,6 +6,7 @@ use rot_ui::{Painter, PixelOrder, Rgba, TextStyle, TextSystem};
 use crate::filters::{Atlas, Glyphs};
 
 const RAMP: &str = " .:-=+*#%@";
+const CACHED: usize = 8;
 const LINE_FILL: f32 = 0.85;
 
 struct Request {
@@ -24,16 +25,19 @@ impl Typeface {
             .name("camera-glyphs".into())
             .spawn(move || {
                 let mut system: Option<TextSystem> = None;
-                let mut last: Option<(usize, Arc<Atlas>)> = None;
+                let mut cache: Vec<(usize, Arc<Atlas>)> = Vec::new();
                 while let Ok(req) = rx.recv() {
-                    let hit = last.as_ref().filter(|(h, _)| *h == req.cell_h);
+                    let hit = cache.iter().find(|(h, _)| *h == req.cell_h);
                     let atlas = match hit {
                         Some((_, a)) => Some(a.clone()),
                         None => {
                             let sys = system.get_or_insert_with(TextSystem::new);
                             let built = build(sys, &style, ink, req.cell_h).map(Arc::new);
                             if let Some(a) = &built {
-                                last = Some((req.cell_h, a.clone()));
+                                cache.push((req.cell_h, a.clone()));
+                                if cache.len() > CACHED {
+                                    cache.remove(0);
+                                }
                             }
                             built
                         }

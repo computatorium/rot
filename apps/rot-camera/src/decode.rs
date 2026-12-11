@@ -16,15 +16,25 @@ pub struct Raw {
     pub bytes: Vec<u8>,
     pub mode: Mode,
     pub stride: usize,
+    pub full_range: bool,
 }
 
 fn clamp(v: i32) -> u8 {
     v.clamp(0, 255) as u8
 }
 
-fn rgb(y: i32, u: i32, v: i32) -> [u8; 4] {
-    let c = 298 * (y - 16) + 128;
+fn rgb(y: i32, u: i32, v: i32, full: bool) -> [u8; 4] {
     let (d, e) = (u - 128, v - 128);
+    if full {
+        let c = 256 * y + 128;
+        return [
+            clamp((c + 359 * e) >> 8),
+            clamp((c - 88 * d - 183 * e) >> 8),
+            clamp((c + 454 * d) >> 8),
+            255,
+        ];
+    }
+    let c = 298 * (y - 16) + 128;
     [
         clamp((c + 409 * e) >> 8),
         clamp((c - 100 * d - 208 * e) >> 8),
@@ -66,7 +76,7 @@ pub fn rgba(raw: &Raw) -> Result<Raster, DecodeError> {
                         i32::from(pair[2]),
                         i32::from(pair[3]),
                     );
-                    let (a, b) = (rgb(y0, u, v), rgb(y1, u, v));
+                    let (a, b) = (rgb(y0, u, v, raw.full_range), rgb(y1, u, v, raw.full_range));
                     out[..4].copy_from_slice(&a);
                     out[4..].copy_from_slice(&b);
                 }
@@ -90,7 +100,7 @@ pub fn rgba(raw: &Raw) -> Result<Raster, DecodeError> {
                         i32::from(pair.first().copied().unwrap_or(128)),
                         i32::from(pair.get(1).copied().unwrap_or(128)),
                     );
-                    *out = rgb(i32::from(*l), u, v);
+                    *out = rgb(i32::from(*l), u, v, raw.full_range);
                 }
             });
             Raster::new(w, h, px).ok_or(DecodeError::Short)

@@ -366,7 +366,7 @@ package_rot-sticky() {
 
 package_rot-camera() {
   pkgdesc='Rot Camera: a photo booth with live filters, photos, bursts and short videos'
-  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font ttf-ibm-plex liblcms2.so libheif.so)
+  depends=(gcc-libs glibc libheif.so libfontconfig.so libxkbcommon.so libwayland-client.so liblcms2.so rot-data inter-font ttf-ibm-plex)
   optdepends=('ffmpeg: video recording'
               'pipewire-pulse: microphone sound in videos'
               'rot-image: Edit in Image'

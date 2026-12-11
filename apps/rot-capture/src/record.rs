@@ -570,17 +570,11 @@ impl Writer {
     fn close(&mut self) -> Option<String> {
         let live = self.live.take()?;
         self.active += live.since.elapsed();
-        let finished = live.feed.finish(FINISH_GRACE);
-        let size = std::fs::metadata(&live.path).map(|m| m.len()).unwrap_or(0);
-        if size > 0 {
+        let failed = encode::close_feed(live.feed, &live.path, FINISH_GRACE);
+        if failed.is_none() {
             self.parts.push(live.path);
-            return None;
         }
-        let _ = std::fs::remove_file(&live.path);
-        Some(match finished {
-            Ok(f) => f.describe_failure("ffmpeg"),
-            Err(e) => format!("{e:#}"),
-        })
+        failed
     }
 
     fn run(
