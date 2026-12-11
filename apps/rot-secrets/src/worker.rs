@@ -16,6 +16,7 @@ use rot_vault::genhistory;
 use rot_vault::health::{HealthOptions, HealthReport};
 use rot_vault::interchange::{self, Format, ImportReport};
 use rot_vault::otp::TotpCode;
+use rot_vault::quick;
 use rot_vault::session::Synced;
 use rot_vault::unlock::{self, Credentials, Security};
 use rot_vault::view::{EntryDetail, EntrySummary, GroupSummary, VaultInfo};
@@ -78,12 +79,25 @@ impl Note {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quick {
+    Off,
+    For(u32),
+}
+
 pub enum Req {
     Open {
         path: PathBuf,
         credentials: Credentials,
         backup: String,
         agent: bool,
+        quick: Quick,
+    },
+    QuickOpen {
+        path: PathBuf,
+        backup: String,
+        agent: bool,
+        fingerprint: bool,
     },
     Create {
         path: PathBuf,
@@ -411,10 +425,21 @@ fn listing(session: &Session) -> Box<Listing> {
     })
 }
 
-fn open(path: &Path, credentials: &Credentials, backup: &str) -> Result<Session, String> {
-    let key = unlock::key(credentials).map_err(|e| explain(&e))?;
-    let backup = unlock::backup(backup).map_err(|e| explain(&e))?;
-    Session::open(path, key, backup).map_err(|e| explain(&e))
+fn open(state: &mut State, path: &Path, key: CompositeKey, backup: &str, agent: bool) -> Msg {
+    let session = unlock::backup(backup).and_then(|backup| Session::open(path, key, backup));
+    match session {
+        Ok(s) => {
+            let agent_failed = if agent { state.load_agent(&s) } else { 0 };
+            let l = listing(&s);
+            state.session = Some(s);
+            Msg::Opened {
+                how: How::Unlocked,
+                listing: l,
+                agent_failed,
+            }
+        }
+        Err(e) => Msg::OpenFailed(explain(&e)),
+    }
 }
 
 fn new_key(new: &NewKey) -> Result<CompositeKey, String> {
@@ -526,19 +551,40 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             credentials,
             backup,
             agent,
-        } => match open(&path, &credentials, &backup) {
-            Ok(s) => {
-                let agent_failed = if agent { state.load_agent(&s) } else { 0 };
-                let l = listing(&s);
-                state.session = Some(s);
-                Msg::Opened {
-                    how: How::Unlocked,
-                    listing: l,
-                    agent_failed,
+            quick,
+        } => {
+            let key = match unlock::key(&credentials) {
+                Ok(key) => key,
+                Err(e) => return Msg::OpenFailed(explain(&e)),
+            };
+            let sealing = key.clone();
+            let opened = open(state, &path, key, &backup, agent);
+            if matches!(opened, Msg::Opened { .. }) {
+                match quick {
+                    Quick::For(hours) => {
+                        if let Err(e) = quick::seal(&path, &sealing, hours) {
+                            waker.send(Msg::Note(explain(&e)));
+                        }
+                    }
+                    Quick::Off => quick::forget(&path),
                 }
             }
-            Err(e) => Msg::OpenFailed(e),
-        },
+            opened
+        }
+        Req::QuickOpen {
+            path,
+            backup,
+            agent,
+            fingerprint,
+        } => {
+            if fingerprint && let Err(e) = crate::service::fprint::verify() {
+                return Msg::OpenFailed(format!("Fingerprint: {e}. Enter the master password."));
+            }
+            match quick::unseal(&path) {
+                Ok(key) => open(state, &path, key, &backup, agent),
+                Err(e) => Msg::OpenFailed(format!("{} Enter the master password.", explain(&e))),
+            }
+        }
         Req::Create {
             path,
             name,
@@ -618,6 +664,7 @@ fn configure(s: &mut Session, c: Configure) -> Msg {
             Ok(key) => key,
             Err(e) => return Msg::Failed(e),
         };
+        quick::forget(s.path());
         if let Err(e) = s.change_key(key) {
             return Msg::Failed(explain(&e));
         }
@@ -724,6 +771,7 @@ fn unlocked(s: &mut Session, req: Req, waker: &Waker, agent: &Agent) -> Msg {
         Req::Open { .. }
         | Req::Create { .. }
         | Req::Lock
+        | Req::QuickOpen { .. }
         | Req::OpenAttachment { .. }
         | Req::Resume
         | Req::Fdo { .. } => Msg::Unchanged,

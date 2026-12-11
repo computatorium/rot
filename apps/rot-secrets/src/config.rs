@@ -166,6 +166,8 @@ pub struct Lock {
     pub on_suspend: bool,
     pub on_quit: bool,
     pub clear_clipboard: bool,
+    pub quick_unlock: String,
+    pub quick_hours: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

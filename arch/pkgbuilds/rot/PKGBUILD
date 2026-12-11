@@ -424,7 +424,8 @@ package_rot-secrets() {
   optdepends=('wl-clipboard: copy from the rot-secrets command line'
               'wtype: auto-type into other windows'
               'yubikey-personalization: YubiKey challenge-response unlock'
-              'openssh: SSH keys and agent'
+              'openssh: generate SSH keys and use the agent from ssh'
+              'fprintd: fingerprint quick unlock'
               'gnupg: OpenPGP keys'
               'orca: screen reader (rot-secrets exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"

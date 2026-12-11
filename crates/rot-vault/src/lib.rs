@@ -12,6 +12,7 @@ pub mod otp;
 pub mod passkey;
 pub mod paths;
 pub mod pwned;
+pub mod quick;
 pub mod refs;
 pub mod search;
 pub mod session;

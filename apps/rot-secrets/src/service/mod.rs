@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod dbus;
+pub mod fprint;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
