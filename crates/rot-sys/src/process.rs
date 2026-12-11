@@ -6,7 +6,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -473,6 +473,62 @@ impl Cmd {
             status,
             stdout,
             stderr,
+            cancelled: cancel.is_cancelled(),
+            timed_out,
+        })
+    }
+
+    pub fn capture_detaching(&self, cancel: &CancelToken) -> Result<Finished> {
+        if cancel.is_cancelled() {
+            bail!("cancelled before starting {}", self.display());
+        }
+        let limit = match self.limit {
+            Limit::Default => Some(DEFAULT_CAPTURE_TIMEOUT),
+            Limit::After(d) => Some(d),
+            Limit::Never => None,
+        };
+        let memory = |name: &str| -> Result<File> {
+            rustix::fs::memfd_create(name, rustix::fs::MemfdFlags::CLOEXEC)
+                .map(File::from)
+                .with_context(|| format!("cannot start {}: memfd_create", self.display()))
+        };
+        let (out, err) = (memory("rot-stdout")?, memory("rot-stderr")?);
+        let mut c = self.build_limited(limit.is_some());
+        c.stdout(Stdio::from(out.try_clone()?))
+            .stderr(Stdio::from(err.try_clone()?));
+        if self.stdin.is_some() || self.stdin_plain.is_some() {
+            c.stdin(Stdio::piped());
+        } else {
+            c.stdin(Stdio::null());
+        }
+        let spawned = spawn_tracked(&mut c);
+        let mut child =
+            spawned.with_context(|| format!("could not start {}", self.program.display()))?;
+        let pgid = (self.own_group || limit.is_some()).then(|| child.id() as i32);
+        if let Some(p) = pgid {
+            cancel.register_group(p);
+        }
+        let watchdog = limit
+            .zip(pgid)
+            .map(|(limit, pgid)| Watchdog::start(limit, pgid));
+        let fed = self.feed_stdin(&mut child);
+        if fed.is_err() {
+            kill_group(&mut child, pgid);
+        }
+        exited_unreaped(&child);
+        let timed_out = watchdog.and_then(Watchdog::finish).and(limit);
+        let status = settle(&mut child, pgid, cancel)?;
+        fed?;
+        let read = |mut f: File| -> Result<Zeroizing<Vec<u8>>> {
+            let mut buf = Zeroizing::new(Vec::new());
+            f.seek(SeekFrom::Start(0))?;
+            f.take(self.max_output as u64).read_to_end(&mut buf)?;
+            Ok(buf)
+        };
+        Ok(Finished {
+            status,
+            stdout: read(out)?,
+            stderr: read(err)?,
             cancelled: cancel.is_cancelled(),
             timed_out,
         })

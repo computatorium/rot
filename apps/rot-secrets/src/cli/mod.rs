@@ -23,12 +23,10 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use rot_core::schema::Schema;
 use rot_core::usage;
-use rot_sys::cancel::CancelToken;
-use rot_sys::process::Cmd;
 use rot_sys::secret::Secret;
 use rot_vault::paths;
 use rot_vault::view::EntrySummary;
@@ -277,14 +275,8 @@ fn find_entry(session: &Session, reference: &str, with_trash: bool) -> Result<Uu
 }
 
 fn copy_secret(text: &str) -> Result<()> {
-    let done = Cmd::tool("wl-copy")?
-        .args(["--paste-once", "--type", "text/plain"])
-        .stdin_secret(Secret::new(text.to_string()))
-        .capture(&CancelToken::new())
+    rot_sys::clipboard::copy_secret_once(Secret::new(text.to_string()))
         .context("copying to the clipboard")?;
-    if !done.success() {
-        return Err(anyhow!(done.describe_failure("wl-copy")));
-    }
     eprintln!("Copied to the clipboard; it can be pasted once.");
     Ok(())
 }

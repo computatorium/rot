@@ -4,13 +4,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use rot_desktop::notify::Notification;
-use rot_sys::cancel::CancelToken;
-use rot_sys::process::Cmd;
 use serde::Serialize;
 
 use crate::media::ImageFormat;
 
-const CLIPBOARD_TIMEOUT: Duration = Duration::from_secs(10);
 const TOAST_WAIT: Duration = Duration::from_secs(60);
 const MAX_NAME_TRIES: u32 = 1000;
 const FILE_MODE: u32 = 0o600;
@@ -137,15 +134,7 @@ fn encode(px: &Pixels, format: ImageFormat, quality: u8, brand: Brand) -> Result
 }
 
 pub fn copy_png(bytes: Vec<u8>, mime: &str) -> Result<()> {
-    let done = Cmd::tool("wl-copy")?
-        .args(["--type", mime])
-        .stdin_bytes(bytes)
-        .timeout(CLIPBOARD_TIMEOUT)
-        .capture(&CancelToken::new())?;
-    if !done.success() {
-        bail!("{}", done.describe_failure("wl-copy"));
-    }
-    Ok(())
+    rot_sys::clipboard::copy(mime, bytes)
 }
 
 pub fn deliver(px: &Pixels, out: &Out) -> Result<Delivered> {

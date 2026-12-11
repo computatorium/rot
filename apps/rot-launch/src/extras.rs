@@ -2,8 +2,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use rot_calculate::Evaluator;
-use rot_sys::cancel::CancelToken;
-use rot_sys::process::Cmd;
 
 use crate::rank::Ranker;
 
@@ -264,15 +262,6 @@ pub fn perform(act: &Act) -> Result<()> {
             Ok(_) => Ok(()),
             Err(e) => bail!("rot-wm: {e}"),
         },
-        Act::Copy(text) => {
-            let f = Cmd::tool("wl-copy")?
-                .stdin_bytes(text.as_bytes())
-                .capture(&CancelToken::new())?;
-            if f.success() {
-                Ok(())
-            } else {
-                bail!(f.describe_failure("wl-copy"))
-            }
-        }
+        Act::Copy(text) => rot_sys::clipboard::copy_text(text),
     }
 }

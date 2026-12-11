@@ -1,4 +1,5 @@
 pub mod cancel;
+pub mod clipboard;
 pub mod fsutil;
 pub mod http;
 pub mod hw;
