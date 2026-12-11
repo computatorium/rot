@@ -40,7 +40,7 @@ use smithay::wayland::dmabuf::DmabufFeedbackBuilder;
 use smithay::wayland::presentation::Refresh;
 use tracing::{debug, error, info, warn};
 
-use super::{Backend, OffHead, SurfaceFeedback, finish_after, refresh_interval, take_feedback};
+use super::{OffHead, SurfaceFeedback, finish_after, refresh_interval, take_feedback};
 use crate::config::{AccelProfile, ClickMethod, Input, ModeSpec, Mouse, Touchpad};
 use crate::outman::ModeInfo;
 use crate::render::{RotElement, RotRenderer};
@@ -237,7 +237,7 @@ fn configure_device(d: &mut libinput::Device, input: &Input) {
     }
 }
 
-pub fn create() -> Result<(Backend, LibSeatSessionNotifier)> {
+pub fn create() -> Result<(Box<UdevData>, LibSeatSessionNotifier)> {
     let (session, notifier) = LibSeatSession::new().map_err(|e| anyhow!("libseat session: {e}"))?;
     let seat = session.seat();
     let primary = primary_gpu(&seat)
@@ -277,7 +277,7 @@ pub fn create() -> Result<(Backend, LibSeatSessionNotifier)> {
         libinput,
         inputs: Vec::new(),
     };
-    Ok((Backend::Udev(Box::new(data)), notifier))
+    Ok((Box::new(data), notifier))
 }
 
 pub fn init(
@@ -286,9 +286,7 @@ pub fn init(
     notifier: LibSeatSessionNotifier,
 ) -> Result<()> {
     let seat = rot.backend.seat_name();
-    let Backend::Udev(u) = &mut rot.backend else {
-        return Ok(());
-    };
+    let u = &mut rot.backend;
     u.libinput
         .udev_assign_seat(&seat)
         .map_err(|()| anyhow!("libinput could not assign seat {seat}"))?;
@@ -296,15 +294,13 @@ pub fn init(
     event_loop
         .handle()
         .insert_source(input, |mut event, _, rot| {
-            if let Backend::Udev(u) = &mut rot.backend {
-                match &mut event {
-                    InputEvent::DeviceAdded { device } => {
-                        configure_device(device, &rot.c.config.raw.input);
-                        u.inputs.push(device.clone());
-                    }
-                    InputEvent::DeviceRemoved { device } => u.inputs.retain(|d| d != device),
-                    _ => {}
+            match &mut event {
+                InputEvent::DeviceAdded { device } => {
+                    configure_device(device, &rot.c.config.raw.input);
+                    rot.backend.inputs.push(device.clone());
                 }
+                InputEvent::DeviceRemoved { device } => rot.backend.inputs.retain(|d| d != device),
+                _ => {}
             }
             rot.process_input_event(event);
         })
@@ -315,11 +311,9 @@ pub fn init(
         .insert_source(notifier, |event, _, rot| match event {
             SessionEvent::PauseSession => {
                 info!("session paused (VT switched away)");
-                if let Backend::Udev(u) = &mut rot.backend {
-                    u.libinput.suspend();
-                    for d in u.devices.values_mut() {
-                        d.drm.pause();
-                    }
+                rot.backend.libinput.suspend();
+                for d in rot.backend.devices.values_mut() {
+                    d.drm.pause();
                 }
             }
             SessionEvent::ActivateSession => resume(rot),
@@ -339,9 +333,7 @@ pub fn init(
             warn!(device = %path.display(), error = %format!("{e:#}"), "skipping DRM device");
         }
     }
-    let Backend::Udev(u) = &mut rot.backend else {
-        return Ok(());
-    };
+    let u = &mut rot.backend;
     if u.gpus.single_renderer(&u.primary).is_err() {
         return Err(crate::guard::RendererFailed.into());
     }
@@ -376,23 +368,20 @@ fn is_primary_dev(dev: libc::dev_t, primary: DrmNode) -> bool {
 
 fn resume(rot: &mut Rot) {
     info!("session resumed");
-    let nodes: Vec<DrmNode> = if let Backend::Udev(u) = &mut rot.backend {
-        if u.libinput.resume().is_err() {
-            error!("libinput resume failed");
+    let u = &mut rot.backend;
+    if u.libinput.resume().is_err() {
+        error!("libinput resume failed");
+    }
+    for d in u.devices.values_mut() {
+        if let Err(e) = d.drm.lock().activate(false) {
+            error!(error = %e, "DRM activate failed");
         }
-        for d in u.devices.values_mut() {
-            if let Err(e) = d.drm.lock().activate(false) {
-                error!(error = %e, "DRM activate failed");
-            }
-            for s in d.surfaces.values_mut() {
-                s.failures = 0;
-                apply_gamma(&d.drm, s);
-            }
+        for s in d.surfaces.values_mut() {
+            s.failures = 0;
+            apply_gamma(&d.drm, s);
         }
-        u.devices.keys().copied().collect()
-    } else {
-        return;
-    };
+    }
+    let nodes: Vec<DrmNode> = u.devices.keys().copied().collect();
 
     for e in &mut rot.c.outputs {
         e.redraw.in_flight = false;
@@ -410,9 +399,7 @@ fn resume(rot: &mut Rot) {
 fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
     let node = DrmNode::from_dev_id(dev)?;
     let Rot { backend, c } = rot;
-    let Backend::Udev(u) = backend else {
-        return Ok(());
-    };
+    let u = backend;
     if u.devices.contains_key(&node) {
         return Ok(());
     }
@@ -554,9 +541,7 @@ fn device_added(rot: &mut Rot, dev: libc::dev_t, path: &Path) -> Result<()> {
 }
 
 fn device_removed(rot: &mut Rot, node: DrmNode) {
-    let Backend::Udev(u) = &mut rot.backend else {
-        return;
-    };
+    let u = &mut rot.backend;
     let Some(dev) = u.devices.remove(&node) else {
         return;
     };
@@ -631,9 +616,7 @@ fn identity(dev: &DrmDevice, conn: connector::Handle) -> crate::edid::Identity {
 }
 
 fn scan_connectors(rot: &mut Rot, node: DrmNode) {
-    let Backend::Udev(u) = &mut rot.backend else {
-        return;
-    };
+    let u = &mut rot.backend;
     let Some(dev) = u.devices.get_mut(&node) else {
         return;
     };
@@ -651,9 +634,7 @@ fn scan_connectors(rot: &mut Rot, node: DrmNode) {
         let conn = info.handle();
         let name = connector_name(&info);
         let connected = info.state() == connector::State::Connected;
-        let Backend::Udev(u) = &mut rot.backend else {
-            return;
-        };
+        let u = &mut rot.backend;
         let Some(dev) = u.devices.get_mut(&node) else {
             return;
         };
@@ -664,9 +645,7 @@ fn scan_connectors(rot: &mut Rot, node: DrmNode) {
             rot.c.output_keys.remove(&name);
         }
         let enabled = rot.c.output_settings(&name).enabled;
-        let Backend::Udev(u) = &mut rot.backend else {
-            return;
-        };
+        let u = &mut rot.backend;
         let Some(dev) = u.devices.get_mut(&node) else {
             return;
         };
@@ -700,18 +679,14 @@ fn connect_logged(rot: &mut Rot, node: DrmNode, info: &connector::Info) {
 }
 
 fn forget_off(rot: &mut Rot, node: DrmNode, conn: connector::Handle) {
-    let Backend::Udev(u) = &mut rot.backend else {
-        return;
-    };
+    let u = &mut rot.backend;
     if let Some(name) = u.devices.get_mut(&node).and_then(|d| d.off.remove(&conn)) {
         rot.c.heads_off.retain(|h| h.name != name);
     }
 }
 
 fn release(rot: &mut Rot, node: DrmNode, crtc: crtc::Handle, keep_off: bool) {
-    let Backend::Udev(u) = &mut rot.backend else {
-        return;
-    };
+    let u = &mut rot.backend;
     let Some(dev) = u.devices.get_mut(&node) else {
         return;
     };
@@ -771,9 +746,7 @@ fn connect(rot: &mut Rot, node: DrmNode, info: &connector::Info) -> Result<()> {
     let name = connector_name(info);
     let settings = rot.c.output_settings(&name);
     let Rot { backend, c } = rot;
-    let Backend::Udev(u) = backend else {
-        return Ok(());
-    };
+    let u = backend;
     let primary = u.primary;
     let UdevData { gpus, devices, .. } = &mut **u;
     let dev = devices.get_mut(&node).context("device gone")?;
@@ -906,9 +879,7 @@ fn connect(rot: &mut Rot, node: DrmNode, info: &connector::Info) -> Result<()> {
 }
 
 pub fn apply_mode(rot: &mut Rot, output: &Output, want: Option<ModeSpec>) -> Result<(), String> {
-    let Backend::Udev(u) = &mut rot.backend else {
-        return Ok(());
-    };
+    let u = &mut rot.backend;
     let primary = u.primary;
     let Some((node, crtc)) = u.locate(output) else {
         return Ok(());
@@ -964,19 +935,14 @@ pub fn apply_mode(rot: &mut Rot, output: &Output, want: Option<ModeSpec>) -> Res
 }
 
 pub fn sync_enabled(rot: &mut Rot) {
-    let nodes: Vec<DrmNode> = match &rot.backend {
-        Backend::Udev(u) => u.devices.keys().copied().collect(),
-        Backend::Winit(_) => return,
-    };
+    let nodes: Vec<DrmNode> = rot.backend.devices.keys().copied().collect();
     for n in nodes {
         scan_connectors(rot, n);
     }
 }
 
 fn vblank(rot: &mut Rot, node: DrmNode, crtc: crtc::Handle, meta: &mut Option<DrmEventMetadata>) {
-    let Backend::Udev(u) = &mut rot.backend else {
-        return;
-    };
+    let u = &mut rot.backend;
     let Some(s) = u
         .devices
         .get_mut(&node)
@@ -1052,7 +1018,7 @@ where
 pub fn render(rot: &mut Rot, output: &Output) {
     let refresh = refresh_interval(output);
     let Rot { backend, c } = rot;
-    let Backend::Udev(u) = backend else { return };
+    let u = backend;
     if !u.session.is_active() {
         return;
     }
@@ -1238,9 +1204,7 @@ fn output_feedback(
 }
 
 pub fn set_power(rot: &mut Rot, on: bool) {
-    let Backend::Udev(u) = &mut rot.backend else {
-        return;
-    };
+    let u = &mut rot.backend;
     for d in u.devices.values_mut() {
         for s in d.surfaces.values_mut() {
             if on {
@@ -1262,9 +1226,7 @@ pub fn set_power(rot: &mut Rot, on: bool) {
 }
 
 pub fn gamma_size(rot: &Rot, output: &Output) -> u32 {
-    let Backend::Udev(u) = &rot.backend else {
-        return 0;
-    };
+    let u = &rot.backend;
     let Some((node, crtc)) = u.locate(output) else {
         return 0;
     };
@@ -1275,9 +1237,7 @@ pub fn gamma_size(rot: &Rot, output: &Output) -> u32 {
 }
 
 pub fn set_gamma(rot: &mut Rot, output: &Output, ramp: Option<Vec<u16>>) -> Result<(), String> {
-    let Backend::Udev(u) = &mut rot.backend else {
-        return Err("no gamma on the nested backend".into());
-    };
+    let u = &mut rot.backend;
     let Some((dev, crtc)) = u.surface_mut(output) else {
         return Err("output not driven".into());
     };

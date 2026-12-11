@@ -75,7 +75,6 @@ features = [
     "backend_libinput",
     "backend_session_libseat",
     "backend_udev",
-    "backend_winit",
     "desktop",
     "renderer_gl",
     "renderer_multi",

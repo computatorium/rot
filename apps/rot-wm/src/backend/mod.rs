@@ -1,10 +1,7 @@
 pub mod udev;
-pub mod winit;
 
 use std::time::Duration;
 
-use smithay::backend::allocator::dmabuf::Dmabuf;
-use smithay::backend::renderer::ImportDma;
 use smithay::backend::renderer::element::RenderElementStates;
 use smithay::desktop::layer_map_for_output;
 use smithay::desktop::utils::{
@@ -13,7 +10,6 @@ use smithay::desktop::utils::{
 };
 use smithay::output::Output;
 use smithay::reexports::calloop::timer::{TimeoutAction, Timer};
-use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use smithay::utils::Transform;
 
 use smithay::wayland::dmabuf::DmabufFeedback;
@@ -47,49 +43,6 @@ pub fn render_at(refresh: Duration, render_delay: Duration) -> Duration {
     }
 }
 
-pub enum Backend {
-    Udev(Box<udev::UdevData>),
-    Winit(Box<winit::WinitData>),
-}
-
-impl Backend {
-    pub fn seat_name(&self) -> String {
-        match self {
-            Backend::Udev(u) => u.seat_name(),
-            Backend::Winit(_) => "seat0".into(),
-        }
-    }
-
-    pub fn change_vt(&mut self, vt: i32) {
-        if let Backend::Udev(u) = self {
-            u.change_vt(vt);
-        }
-    }
-
-    pub fn import_dmabuf(&mut self, dmabuf: &Dmabuf) -> bool {
-        match self {
-            Backend::Udev(u) => u.import_dmabuf(dmabuf),
-            Backend::Winit(w) => w.backend.renderer().import_dmabuf(dmabuf, None).is_ok(),
-        }
-    }
-
-    pub fn with_renderer<T>(
-        &mut self,
-        f: impl FnOnce(&mut smithay::backend::renderer::gles::GlesRenderer) -> T,
-    ) -> Option<T> {
-        match self {
-            Backend::Udev(u) => u.with_renderer(f),
-            Backend::Winit(w) => Some(f(w.backend.renderer())),
-        }
-    }
-
-    pub fn early_import(&mut self, surface: &WlSurface) {
-        if let Backend::Udev(u) = self {
-            u.early_import(surface);
-        }
-    }
-}
-
 pub fn transform(t: OutputTransform) -> Transform {
     match t {
         OutputTransform::Normal => Transform::Normal,
@@ -107,10 +60,7 @@ pub fn render(rot: &mut Rot, output: &Output) {
     if rot.c.dpms_off {
         return;
     }
-    match rot.backend {
-        Backend::Udev(_) => udev::render(rot, output),
-        Backend::Winit(_) => winit::render(rot, output),
-    }
+    udev::render(rot, output);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -191,9 +141,7 @@ pub fn apply_output_settings(
     if let Some(e) = rot.c.outputs.iter_mut().find(|e| &e.output == output) {
         e.vrr = s.vrr;
     }
-    if let Backend::Udev(_) = rot.backend {
-        udev::apply_mode(rot, output, s.mode)?;
-    }
+    udev::apply_mode(rot, output, s.mode)?;
     let cur_scale = output.current_scale().fractional_scale();
     let cur_pos = rot
         .c
@@ -201,11 +149,6 @@ pub fn apply_output_settings(
         .output_geometry(output)
         .map(|g| (g.loc.x, g.loc.y));
 
-    let t = if matches!(rot.backend, Backend::Winit(_)) {
-        output.current_transform()
-    } else {
-        t
-    };
     if cur_scale != scale || output.current_transform() != t || (pos.is_some() && pos != cur_pos) {
         output.change_current_state(
             None,
@@ -222,42 +165,28 @@ pub fn apply_output_settings(
 }
 
 pub fn gamma_size(rot: &Rot, output: &Output) -> u32 {
-    match rot.backend {
-        Backend::Udev(_) => udev::gamma_size(rot, output),
-        Backend::Winit(_) => 0,
-    }
+    udev::gamma_size(rot, output)
 }
 
 pub fn set_gamma(rot: &mut Rot, output: &Output, ramp: Option<Vec<u16>>) -> Result<(), String> {
-    match rot.backend {
-        Backend::Udev(_) => udev::set_gamma(rot, output, ramp),
-        Backend::Winit(_) => Err("no gamma on the nested backend".into()),
-    }
+    udev::set_gamma(rot, output, ramp)
 }
 
 pub fn sync_enabled(rot: &mut Rot) {
-    if let Backend::Udev(_) = rot.backend {
-        udev::sync_enabled(rot);
-    }
+    udev::sync_enabled(rot);
 }
 
 pub fn set_leds(rot: &mut Rot, leds: smithay::input::keyboard::LedState) {
-    if let Backend::Udev(u) = &mut rot.backend {
-        u.set_leds(leds);
-    }
+    rot.backend.set_leds(leds);
 }
 
 pub fn set_power(rot: &mut Rot, on: bool) {
-    if let Backend::Udev(_) = rot.backend {
-        udev::set_power(rot, on);
-    }
+    udev::set_power(rot, on);
 }
 
 pub fn apply_pointer_config(rot: &mut Rot) {
-    if let Backend::Udev(u) = &mut rot.backend {
-        let input = rot.c.config.raw.input.clone();
-        u.configure_devices(&input);
-    }
+    let input = rot.c.config.raw.input.clone();
+    rot.backend.configure_devices(&input);
 }
 
 pub fn take_feedback(
