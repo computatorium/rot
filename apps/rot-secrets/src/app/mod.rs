@@ -507,7 +507,7 @@ impl Secrets {
             "reveal" => self.kr_toggle_reveal(ui),
             "generate" => self.generator(ui, Fill::Copy),
             "lock_all" => {
-                self.vault_lock(ui, "Locked.");
+                self.vault_lock(ui, "Locked.", false);
                 self.kr_lock_all(ui);
             }
             "vault.create" => self.create_open(ui),
@@ -536,7 +536,7 @@ impl Secrets {
     fn quit(&mut self, ui: &mut Ui) {
         self.clear_clip(ui);
         if self.config.lock.on_quit {
-            self.vault_lock(ui, "");
+            self.vault_lock(ui, "", false);
             if self.kr_lock_for_quit(ui) {
                 return;
             }
@@ -550,8 +550,8 @@ impl Secrets {
         }
     }
 
-    pub fn lock_now(&mut self, ui: &mut Ui, why: &str) {
-        self.vault_lock(ui, why);
+    pub fn lock_now(&mut self, ui: &mut Ui, why: &str, forget: bool) {
+        self.vault_lock(ui, why, forget);
     }
 
     pub fn show(&mut self, ui: &mut Ui, show: &crate::resident::Show) {

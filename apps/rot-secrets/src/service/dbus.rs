@@ -446,7 +446,7 @@ impl ServiceIface {
         objects: Vec<OwnedObjectPath>,
     ) -> Result<(Vec<OwnedObjectPath>, OwnedObjectPath)> {
         limited(&objects)?;
-        self.shared.worker.send(Req::Lock);
+        self.shared.worker.send(Req::Lock { forget: false });
         Ok((objects, nothing()))
     }
 

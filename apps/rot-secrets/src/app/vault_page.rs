@@ -270,7 +270,7 @@ pub struct VaultPage {
     pub(super) health: HealthView,
     pub(super) task: Task,
     detail_parent: Id<Container>,
-    worker: Worker,
+    pub(crate) worker: Worker,
     pub phase: Phase,
     pub opening_key_file: Option<PathBuf>,
     listing: Option<Listing>,
@@ -512,8 +512,8 @@ impl Secrets {
                 how,
                 listing,
                 agent_failed,
-            } => self.vault_opened(ui, how, *listing, agent_failed),
-            Msg::Locked => self.vault_lock(ui, "Locked."),
+            } => self.vault_opened(ui, how, *listing, &agent_failed),
+            Msg::Locked => self.vault_lock(ui, "Locked.", false),
             Msg::OpenFailed(text) => {
                 self.vault.phase = Phase::Locked;
                 self.unlock_failed(ui, &text);
@@ -598,7 +598,7 @@ impl Secrets {
         }
     }
 
-    fn vault_opened(&mut self, ui: &mut Ui, how: How, listing: Listing, agent_failed: usize) {
+    fn vault_opened(&mut self, ui: &mut Ui, how: How, listing: Listing, agent_failed: &[String]) {
         self.vault.phase = Phase::Open;
         let path = listing.info.path.display().to_string();
         let key = self
@@ -622,14 +622,16 @@ impl Secrets {
             How::Unlocked => self.say(ui, format!("Unlocked {name}.")),
             How::Resumed => {}
         }
-        if agent_failed > 0 {
-            self.problem(
-                ui,
+        if let Some((first, rest)) = agent_failed.split_first() {
+            let more = if rest.is_empty() {
+                String::new()
+            } else {
                 format!(
-                    "{} could not be loaded into the SSH agent.",
-                    rot_core::fmt::count(agent_failed, "key", "keys")
-                ),
-            );
+                    " {} more could not be loaded either; see Keys.",
+                    rot_core::fmt::count(rest.len(), "key", "keys")
+                )
+            };
+            self.problem(ui, format!("SSH agent: {first}.{more}"));
         }
         self.health_refresh(ui);
         if self.page == Page::Keys {
@@ -953,12 +955,12 @@ impl Secrets {
         self.vault_send(ui, Req::apply(edits, None));
     }
 
-    pub(crate) fn vault_lock(&mut self, ui: &mut Ui, why: &str) {
+    pub(crate) fn vault_lock(&mut self, ui: &mut Ui, why: &str, forget: bool) {
         if self.vault.phase == Phase::Locked {
             return;
         }
         self.vault.phase = Phase::Locked;
-        self.vault_send(ui, Req::Lock);
+        self.vault_send(ui, Req::Lock { forget });
         self.vault.task.cancel(ui);
         self.vault.task.finish(ui);
         self.vault.health.reset(ui);
@@ -1108,7 +1110,7 @@ impl Secrets {
                 None
             }
             Event::Clicked(w) if w == self.vault.lock.id() => {
-                self.vault_lock(ui, "Locked.");
+                self.vault_lock(ui, "Locked.", false);
                 None
             }
             Event::Clicked(w) if w == self.vault.merge.id() => {

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rot_sys::cancel::CancelToken;
 use rot_sys::fsutil;
@@ -16,7 +16,7 @@ use rot_vault::genhistory;
 use rot_vault::health::{HealthOptions, HealthReport};
 use rot_vault::interchange::{self, Format, ImportReport};
 use rot_vault::otp::TotpCode;
-use rot_vault::quick;
+use rot_vault::quick::Held;
 use rot_vault::session::Synced;
 use rot_vault::unlock::{self, Credentials, Security};
 use rot_vault::view::{EntryDetail, EntrySummary, GroupSummary, VaultInfo};
@@ -97,7 +97,6 @@ pub enum Req {
         path: PathBuf,
         backup: String,
         agent: bool,
-        fingerprint: bool,
     },
     Create {
         path: PathBuf,
@@ -106,7 +105,9 @@ pub enum Req {
         tuning: Option<Tuning>,
         backup: String,
     },
-    Lock,
+    Lock {
+        forget: bool,
+    },
     Sync,
     Search {
         seq: u64,
@@ -216,7 +217,7 @@ pub enum Msg {
     Opened {
         how: How,
         listing: Box<Listing>,
-        agent_failed: usize,
+        agent_failed: Vec<String>,
     },
     Changed(Box<Listing>),
     OpenFailed(String),
@@ -264,23 +265,41 @@ pub enum Msg {
     Note(String),
 }
 
+type QuickStatus = Arc<Mutex<Option<(PathBuf, Instant)>>>;
+
 #[derive(Clone)]
 pub struct Worker {
     tx: mpsc::Sender<Req>,
+    quick: QuickStatus,
 }
 
 impl Worker {
-    pub fn start(waker: Waker, hub: Hub, agent: Agent) -> Result<Worker, String> {
+    pub fn start(
+        waker: Waker,
+        hub: Hub,
+        agent: Agent,
+    ) -> Result<Worker, crate::service::ServiceError> {
         let (tx, rx) = mpsc::channel();
+        let quick = QuickStatus::default();
+        let status = quick.clone();
         thread::Builder::new()
             .name("secrets-vault".into())
-            .spawn(move || run(&rx, &waker, &hub, agent))
-            .map_err(|e| format!("cannot start the vault worker: {e}"))?;
-        Ok(Worker { tx })
+            .spawn(move || run(&rx, &waker, &hub, agent, status))
+            .map_err(crate::service::ServiceError::Thread)?;
+        Ok(Worker { tx, quick })
     }
 
     pub fn send(&self, req: Req) -> bool {
         self.tx.send(req).is_ok()
+    }
+
+    pub fn quick_ready(&self, vault: &Path) -> bool {
+        let canonical = vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf());
+        self.quick
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|(held, until)| *held == canonical && Instant::now() < *until)
     }
 
     pub async fn fdo(&self, root: Vec<String>, call: Fdo) -> Reply {
@@ -299,23 +318,42 @@ struct State {
     session: Option<Session>,
     opened: Vec<PathBuf>,
     agent: Agent,
+    quick: Option<Held>,
+    status: QuickStatus,
 }
 
 impl State {
+    fn hold(&mut self, quick: Option<Held>) {
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = quick
+            .as_ref()
+            .map(|h| (h.vault().to_path_buf(), h.until()));
+        self.quick = quick;
+    }
+
+    fn expire(&mut self) {
+        if self.quick.as_ref().is_some_and(Held::expired) {
+            self.hold(None);
+        }
+    }
+
+    fn wait(&self) -> Option<Duration> {
+        self.quick
+            .as_ref()
+            .map(|h| h.until().saturating_duration_since(Instant::now()))
+    }
+
     fn unload_agent(&self) {
         if self.session.is_some() {
             self.agent.vault_closed();
         }
     }
 
-    fn load_agent(&self, s: &Session) -> usize {
-        let mut failed = 0;
-        for key in s.ssh_keys_at_open() {
-            if key.and_then(|k| self.agent.add(k)).is_err() {
-                failed += 1;
-            }
-        }
-        failed
+    fn load_agent(&self, s: &Session) -> Vec<String> {
+        s.ssh_keys_at_open()
+            .into_iter()
+            .filter_map(|key| key.and_then(|k| self.agent.add(k)).err())
+            .map(|e| explain(&e))
+            .collect()
     }
 
     fn forget_opened(&mut self) {
@@ -328,13 +366,29 @@ impl State {
     }
 }
 
-fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub, agent: Agent) {
+fn next(rx: &mpsc::Receiver<Req>, state: &mut State) -> Option<Req> {
+    loop {
+        state.expire();
+        match state.wait() {
+            None => return rx.recv().ok(),
+            Some(wait) => match rx.recv_timeout(wait) {
+                Ok(req) => return Some(req),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            },
+        }
+    }
+}
+
+fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub, agent: Agent, status: QuickStatus) {
     let mut state = State {
         session: None,
         opened: Vec::new(),
         agent,
+        quick: None,
+        status,
     };
-    for req in rx {
+    while let Some(req) = next(rx, &mut state) {
         let was_open = state.session.is_some();
         let changes = req.changes();
         let msg = match req {
@@ -365,6 +419,7 @@ fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub, agent: Agent) {
     }
     state.unload_agent();
     state.forget_opened();
+    state.hold(None);
 }
 
 fn browser_answer(state: &State, call: browser::Call) -> browser::Answer {
@@ -450,7 +505,11 @@ fn open(state: &mut State, path: &Path, key: CompositeKey, backup: &str, agent: 
     let session = unlock::backup(backup).and_then(|backup| Session::open(path, key, backup));
     match session {
         Ok(s) => {
-            let agent_failed = if agent { state.load_agent(&s) } else { 0 };
+            let agent_failed = if agent {
+                state.load_agent(&s)
+            } else {
+                Vec::new()
+            };
             let l = listing(&s);
             state.session = Some(s);
             Msg::Opened {
@@ -578,17 +637,19 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
                 Ok(key) => key,
                 Err(e) => return Msg::OpenFailed(explain(&e)),
             };
-            let sealing = key.clone();
+            let held = match quick {
+                Quick::For(hours) => match Held::hold(&path, &key, hours) {
+                    Ok(held) => Some(held),
+                    Err(e) => {
+                        waker.send(Msg::Note(explain(&e)));
+                        None
+                    }
+                },
+                Quick::Off => None,
+            };
             let opened = open(state, &path, key, &backup, agent);
             if matches!(opened, Msg::Opened { .. }) {
-                match quick {
-                    Quick::For(hours) => {
-                        if let Err(e) = quick::seal(&path, &sealing, hours) {
-                            waker.send(Msg::Note(explain(&e)));
-                        }
-                    }
-                    Quick::Off => quick::forget(&path),
-                }
+                state.hold(held);
             }
             opened
         }
@@ -596,14 +657,22 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             path,
             backup,
             agent,
-            fingerprint,
         } => {
-            if fingerprint && let Err(e) = crate::service::fprint::verify() {
+            let Some(held) = state.quick.as_ref().filter(|h| h.covers(&path)) else {
+                state.hold(None);
+                return Msg::OpenFailed(
+                    "Quick unlock has expired. Enter the master password.".to_string(),
+                );
+            };
+            if let Err(e) = crate::service::fprint::verify() {
                 return Msg::OpenFailed(format!("Fingerprint: {e}. Enter the master password."));
             }
-            match quick::unseal(&path) {
+            match held.key() {
                 Ok(key) => open(state, &path, key, &backup, agent),
-                Err(e) => Msg::OpenFailed(format!("{} Enter the master password.", explain(&e))),
+                Err(e) => {
+                    state.hold(None);
+                    Msg::OpenFailed(format!("{} Enter the master password.", explain(&e)))
+                }
             }
         }
         Req::Create {
@@ -619,22 +688,25 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
                 Msg::Opened {
                     how: How::Created,
                     listing: l,
-                    agent_failed: 0,
+                    agent_failed: Vec::new(),
                 }
             }
             Err(e) => Msg::OpenFailed(e),
         },
-        Req::Lock => {
+        Req::Lock { forget } => {
             state.unload_agent();
             state.session = None;
             state.forget_opened();
+            if forget {
+                state.hold(None);
+            }
             Msg::Locked
         }
         Req::Resume => match state.session.as_ref() {
             Some(s) => Msg::Opened {
                 how: How::Resumed,
                 listing: listing(s),
-                agent_failed: 0,
+                agent_failed: Vec::new(),
             },
             None => Msg::Locked,
         },
@@ -649,7 +721,13 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             None => Msg::Failed("The vault is locked.".to_string()),
         },
         other => match state.session.as_mut() {
-            Some(s) => unlocked(s, other, waker, &state.agent),
+            Some(s) => {
+                if matches!(&other, Req::Configure(c) if c.key.is_some()) {
+                    *state.status.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                    state.quick = None;
+                }
+                unlocked(s, other, waker, &state.agent)
+            }
             None => Msg::Failed("The vault is locked.".to_string()),
         },
     }
@@ -685,7 +763,6 @@ fn configure(s: &mut Session, c: Configure) -> Msg {
             Ok(key) => key,
             Err(e) => return Msg::Failed(e),
         };
-        quick::forget(s.path());
         if let Err(e) = s.change_key(key) {
             return Msg::Failed(explain(&e));
         }
@@ -791,7 +868,7 @@ fn unlocked(s: &mut Session, req: Req, waker: &Waker, agent: &Agent) -> Msg {
         Req::MergeConflicts => merge(s),
         Req::Open { .. }
         | Req::Create { .. }
-        | Req::Lock
+        | Req::Lock { .. }
         | Req::QuickOpen { .. }
         | Req::OpenAttachment { .. }
         | Req::Resume

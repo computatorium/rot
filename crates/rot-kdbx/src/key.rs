@@ -16,7 +16,7 @@ pub trait ChallengeResponse: Send + Sync {
 
 type TransformCache = Option<([u8; 32], Zeroizing<[u8; 32]>)>;
 
-const SEALED_LEN: usize = 65;
+const HASHES_LEN: usize = 65;
 
 #[derive(Default)]
 pub struct CompositeKey {
@@ -69,25 +69,25 @@ impl CompositeKey {
         self
     }
 
-    pub fn sealed(&self) -> Option<Zeroizing<Vec<u8>>> {
+    pub fn hashes(&self) -> Option<Zeroizing<Vec<u8>>> {
         if self.challenge.is_some() || (self.password.is_none() && self.key_file.is_none()) {
             return None;
         }
-        let mut out = Zeroizing::new(Vec::with_capacity(SEALED_LEN));
+        let mut out = Zeroizing::new(Vec::with_capacity(HASHES_LEN));
         out.push(u8::from(self.password.is_some()) | (u8::from(self.key_file.is_some()) << 1));
         out.extend_from_slice(self.password.as_deref().map_or(&[0u8; 32], |p| p));
         out.extend_from_slice(self.key_file.as_deref().map_or(&[0u8; 32], |k| k));
         Some(out)
     }
 
-    pub fn from_sealed(bytes: &[u8]) -> Result<Self> {
+    pub fn from_hashes(bytes: &[u8]) -> Result<Self> {
         let (&flags, rest) = bytes
             .split_first()
-            .filter(|_| bytes.len() == SEALED_LEN)
-            .ok_or(Error::Corrupt("sealed key has the wrong length"))?;
+            .filter(|_| bytes.len() == HASHES_LEN)
+            .ok_or(Error::Corrupt("held key has the wrong length"))?;
         let (password, key_file) = rest
             .split_at_checked(32)
-            .ok_or(Error::Corrupt("sealed key has the wrong length"))?;
+            .ok_or(Error::Corrupt("held key has the wrong length"))?;
         let part = |on: bool, raw: &[u8]| -> Result<Option<Zeroizing<[u8; 32]>>> {
             if !on {
                 return Ok(None);
@@ -102,7 +102,7 @@ impl CompositeKey {
             ..CompositeKey::default()
         };
         if key.is_empty() || flags > 3 {
-            return Err(Error::Corrupt("sealed key is empty"));
+            return Err(Error::Corrupt("held key is empty"));
         }
         Ok(key)
     }

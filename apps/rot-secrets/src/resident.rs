@@ -234,21 +234,21 @@ impl Resident {
         self.activity = Instant::now();
     }
 
-    fn lock(&mut self, host: &mut Host<'_>, why: &str) {
-        if !self.open {
+    fn lock(&mut self, host: &mut Host<'_>, why: &str, forget: bool) {
+        if !self.open && !forget {
             return;
         }
-        if self.window.is_some() {
-            self.app(host, |app, ui| app.lock_now(ui, why));
+        if self.window.is_some() && self.open {
+            self.app(host, |app, ui| app.lock_now(ui, why, forget));
         } else if let Some(w) = &self.worker {
-            w.send(Req::Lock);
+            w.send(Req::Lock { forget });
         }
     }
 
     fn tick(&mut self, host: &mut Host<'_>) {
         let minutes = u64::from(self.config.lock.idle_minutes);
         if minutes > 0 && self.activity.elapsed() >= Duration::from_secs(minutes * 60) {
-            self.lock(host, "Locked after being idle.");
+            self.lock(host, "Locked after being idle.", false);
         }
         if let Some(w) = &self.waker {
             w.send_after(IDLE_TICK, Call::Tick);
@@ -257,17 +257,18 @@ impl Resident {
 
     fn session_event(&mut self, host: &mut Host<'_>, event: SessionEvent) {
         let lock = &self.config.lock;
-        let (why, wanted) = match event {
-            SessionEvent::Sleep(true) => ("Locked before sleep.", lock.on_suspend),
+        match event {
+            SessionEvent::Sleep(true) => {
+                if lock.on_suspend || !self.open {
+                    self.lock(host, "Locked before sleep.", true);
+                }
+            }
             SessionEvent::Lock | SessionEvent::LockedHint(true) => {
-                ("Locked with the screen.", lock.on_screen_lock)
+                if lock.on_screen_lock && self.open {
+                    self.lock(host, "Locked with the screen.", false);
+                }
             }
-            SessionEvent::Sleep(false) | SessionEvent::Unlock | SessionEvent::LockedHint(false) => {
-                return;
-            }
-        };
-        if wanted {
-            self.lock(host, why);
+            SessionEvent::Sleep(false) | SessionEvent::Unlock | SessionEvent::LockedHint(false) => {}
         }
     }
 

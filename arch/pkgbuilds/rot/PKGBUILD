@@ -420,12 +420,12 @@ package_rot-color() {
 
 package_rot-secrets() {
   pkgdesc='Rot Secrets: passwords, keyrings, SSH keys and OpenPGP keys'
-  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font dbus systemd liblcms2.so libheif.so)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font dbus liblcms2.so libheif.so)
   optdepends=('wl-clipboard: copy from the rot-secrets command line'
               'wtype: auto-type into other windows'
               'yubikey-personalization: YubiKey challenge-response unlock'
               'openssh: generate SSH keys and use the agent from ssh'
-              'fprintd: fingerprint quick unlock'
+              'fprintd: unlock with a fingerprint'
               'gnupg: OpenPGP keys'
               'orca: screen reader (rot-secrets exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"

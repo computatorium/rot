@@ -222,7 +222,7 @@ impl Secrets {
         let key = keyform::new_key(r, &slots);
         let tuning = SecurityControls::tuning(r, DEFAULTS);
         if self.vault.phase != Phase::Locked {
-            self.vault_lock(ui, "");
+            self.vault_lock(ui, "", false);
         }
         self.vault.phase = Phase::Opening;
         self.vault.opening_key_file = key.credentials.key_file.clone();

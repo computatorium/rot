@@ -287,7 +287,7 @@ impl Secrets {
 
     pub(crate) fn choose_vault(&mut self, ui: &mut Ui, path: PathBuf) {
         if self.vault.phase != Phase::Locked {
-            self.vault_lock(ui, "");
+            self.vault_lock(ui, "", false);
         }
         self.unlock.path = Some(path);
         self.unlock_show(ui);
@@ -379,10 +379,10 @@ impl Secrets {
                 },
                 backup: self.config.vault.backup.clone(),
                 agent: self.config.ssh.agent_from_vault,
-                quick: if self.config.lock.quick_unlock == "off" {
-                    Quick::Off
-                } else {
+                quick: if self.config.lock.quick_unlock {
                     Quick::For(self.config.lock.quick_hours)
+                } else {
+                    Quick::Off
                 },
             },
         );
@@ -395,35 +395,31 @@ impl Secrets {
         if self.vault.phase == Phase::Opening {
             return;
         }
-        let fingerprint = self.config.lock.quick_unlock == "fingerprint";
         ui.set_hidden(self.unlock.error, true);
         ui.set_hidden(self.unlock.progress, false);
         ui.set_disabled(self.unlock.submit, true);
         ui.set_disabled(self.unlock.quick, true);
         self.vault.phase = Phase::Opening;
-        if fingerprint {
-            ui.update(self.unlock.subtitle, |l| {
-                l.set_text("Touch the fingerprint reader.")
-            });
-        }
+        ui.update(self.unlock.subtitle, |l| {
+            l.set_text("Touch the fingerprint reader.")
+        });
         self.vault_send(
             ui,
             Req::QuickOpen {
                 path,
                 backup: self.config.vault.backup.clone(),
                 agent: self.config.ssh.agent_from_vault,
-                fingerprint,
             },
         );
     }
 
     fn unlock_quick_offer(&mut self, ui: &mut Ui) {
-        let offered = self.config.lock.quick_unlock != "off"
+        let offered = self.config.lock.quick_unlock
             && self
                 .unlock
                 .path
                 .as_deref()
-                .is_some_and(rot_vault::quick::available);
+                .is_some_and(|p| self.vault.worker.quick_ready(p));
         ui.set_hidden(self.unlock.quick, !offered);
         ui.set_disabled(self.unlock.quick, false);
     }
