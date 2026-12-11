@@ -210,3 +210,45 @@ fn safe(name: &str) -> Result<(), String> {
         Ok(())
     }
 }
+
+const SUBMIT_TOOL: &str = "lp";
+
+pub struct Printed(pub Result<String, String>);
+
+pub fn can_submit() -> bool {
+    rot_sys::tools::find(SUBMIT_TOOL).is_some()
+}
+
+pub fn submit(path: &std::path::Path, pages: &str, copies: u32) -> Printed {
+    use rot_sys::cancel::CancelToken;
+    use rot_sys::process::Cmd;
+    let outcome = Cmd::tool(SUBMIT_TOOL)
+        .map_err(|e| format!("{e:#}"))
+        .and_then(|cmd| {
+            let mut cmd = cmd.arg("-n").arg(copies.max(1).to_string());
+            if !pages.trim().is_empty() {
+                cmd = cmd.arg("-P").arg(pages.trim());
+            }
+            cmd.arg(path)
+                .capture(&CancelToken::new())
+                .map_err(|e| format!("{e:#}"))
+        })
+        .and_then(|done| {
+            if done.success() {
+                Ok(done.stdout_str().trim().to_string())
+            } else {
+                Err(done.describe_failure(SUBMIT_TOOL))
+            }
+        });
+    Printed(outcome)
+}
+
+impl Printed {
+    pub fn into_report(self) -> Result<String, String> {
+        match self.0 {
+            Ok(s) if s.is_empty() => Ok("Sent to the printer.".into()),
+            Ok(s) => Ok(s),
+            Err(e) => Err(format!("Not printed: {e}")),
+        }
+    }
+}

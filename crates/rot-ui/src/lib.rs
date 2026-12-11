@@ -17,6 +17,7 @@ pub mod layout;
 mod paint;
 mod popup;
 pub mod prefs;
+mod print;
 mod quick_pick;
 mod recent;
 
@@ -61,6 +62,7 @@ pub use popup::{
     Adjust, IRect, KeyAction, Placement, PopupContent, PopupResult, PopupSpec, Positioner, Side,
     WidgetPopup,
 };
+pub use print::{PRINT_OK, PrintJob, print_dialog};
 pub use quick_pick::{QUICK_KEY, QUICK_OK, QuickItem, QuickPick};
 pub use recent::{RECENT, RecentChoice, recent_choice, recent_item, recent_menu, set_recent};
 pub use ropey;

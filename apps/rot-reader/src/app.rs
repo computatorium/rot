@@ -27,7 +27,6 @@ use crate::engine::{
     self, Body, Field, FieldKind, Handle, Info, OutlineItem, PageEdit, Quarter, Rc4, Reply,
     Request, Target,
 };
-use crate::print;
 use crate::state::{self, Entry, State};
 use crate::view::{ACTIVATED, ADVANCE, Action, Context, Mode, View};
 
@@ -40,9 +39,6 @@ const OK: u32 = 1;
 const KEY_PAGE: &str = "page";
 const KEY_PASSWORD: &str = "password";
 const KEY_TEXT: &str = "text";
-const KEY_RANGE: &str = "range";
-const KEY_COPIES: &str = "copies";
-const MAX_COPIES: f64 = 999.0;
 const NOTE_MARGIN: f32 = 36.0;
 const EXTENSIONS: [&str; 17] = [
     "*.pdf", "*.epub", "*.mobi", "*.fb2", "*.xps", "*.oxps", "*.cbz", "*.svg", "*.html", "*.htm",
@@ -114,7 +110,6 @@ enum Tag {
 enum Msg {
     Apps(Arc<Vec<AppEntry>>),
     Poll(u64),
-    Printed(Result<String, String>),
 }
 
 struct Flat {
@@ -650,7 +645,7 @@ impl Reader {
             page_undo: Vec::new(),
             page_redo: Vec::new(),
             editing: false,
-            can_print: print::available(),
+            can_print: rot_desktop::printers::can_submit(),
             files: FileActions::new(SELF_IDS),
             db: MimeDb::load_system(),
             apps: None,
@@ -701,9 +696,10 @@ impl Reader {
         ui.get(self.canvas).map(|c| f(c.delegate()))
     }
 
-    fn spawn<F>(&mut self, ui: &mut Ui, name: &str, job: F)
+    fn spawn<T, F>(&mut self, ui: &mut Ui, name: &str, job: F)
     where
-        F: FnOnce() -> Msg + Send + 'static,
+        T: std::any::Any + Send,
+        F: FnOnce() -> T + Send + 'static,
     {
         let Some(w) = self.waker.clone() else {
             return;
@@ -1774,21 +1770,11 @@ impl Reader {
         if !self.can_print {
             self.problem(
                 ui,
-                format!(
-                    "No print system found: install CUPS so that {} is available.",
-                    print::TOOL
-                ),
+                "No print system found: install CUPS so that lp is available.",
             );
             return;
         }
-        let spec = DialogSpec::new(
-            "Print",
-            DialogBody::Text("Leave the pages empty to print everything, or enter 1-3,5.".into()),
-        )
-        .text_field(KEY_RANGE, "Pages", "")
-        .number_field(KEY_COPIES, "Copies", 1.0..=MAX_COPIES, 1.0)
-        .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-        .button(DialogButton::new(OK, "Print", ButtonRole::Primary));
+        let spec = rot_ui::print_dialog(true);
         ui.open_dialog_tagged(spec, Tag::Print);
     }
 
@@ -2046,14 +2032,13 @@ impl Reader {
                 }
             }
             Tag::Print => {
-                if result.is(OK) {
-                    let range = result.text(KEY_RANGE).unwrap_or_default().to_string();
-                    let copies = result.number(KEY_COPIES).map_or(1, |n| n as u32);
+                if result.is(rot_ui::PRINT_OK) {
+                    let job = rot_ui::PrintJob::from_result(&result);
                     if let Some(d) = &self.doc {
                         let path = d.path.clone();
                         self.say(ui, "Printing\u{2026}");
                         self.spawn(ui, "print", move || {
-                            Msg::Printed(print::run(&path, &range, copies))
+                            rot_desktop::printers::submit(&path, &job.pages, job.copies)
                         });
                     }
                 }
@@ -2314,21 +2299,18 @@ impl App for Reader {
                     self.sync_files(ui);
                 }
                 Msg::Poll(t) => self.poll(ui, t),
-                Msg::Printed(Ok(s)) => self.say(
-                    ui,
-                    if s.is_empty() {
-                        "Sent to the printer.".into()
-                    } else {
-                        s
-                    },
-                ),
-                Msg::Printed(Err(e)) => self.problem(ui, format!("Not printed: {e}")),
             },
-            Err(other) => {
-                if let Ok(f) = other.downcast::<JobFailed>() {
-                    self.problem(ui, f.to_string());
+            Err(other) => match other.downcast::<rot_desktop::printers::Printed>() {
+                Ok(printed) => match printed.into_report() {
+                    Ok(done) => self.say(ui, done),
+                    Err(e) => self.problem(ui, e),
+                },
+                Err(other) => {
+                    if let Ok(f) = other.downcast::<JobFailed>() {
+                        self.problem(ui, f.to_string());
+                    }
                 }
-            }
+            },
         }
     }
 

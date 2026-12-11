@@ -113,6 +113,7 @@ enum Tag {
     Delete(PathBuf),
     Resize,
     Adjust,
+    Print(PathBuf),
     Save(PathBuf),
 }
 
@@ -1490,6 +1491,23 @@ impl Viewer {
         ui.open_dialog_tagged(spec, Tag::Resize);
     }
 
+    fn print_dialog(&mut self, ui: &mut Ui) {
+        if self.dirty() {
+            self.problem(ui, "Save the picture before printing it.");
+            return;
+        }
+        if !rot_desktop::printers::can_submit() {
+            self.problem(
+                ui,
+                "No print system found: install CUPS so that lp is available.",
+            );
+            return;
+        }
+        if let Some(e) = self.target(ui) {
+            ui.open_dialog_tagged(rot_ui::print_dialog(false), Tag::Print(e.path));
+        }
+    }
+
     fn adjust_dialog(&mut self, ui: &mut Ui) {
         if !self.can_edit(ui) {
             return;
@@ -2066,6 +2084,7 @@ impl Viewer {
             "redo" => self.edit(ui, Step::Redo),
             "save" => self.save(ui),
             "save_as" => self.save_as(ui),
+            "print" => self.print_dialog(ui),
             "open" => self.open_dialog(ui, FileKind::Open),
             "open_folder" => self.open_dialog(ui, FileKind::Folder),
             "refresh" => {
@@ -2152,6 +2171,19 @@ impl Viewer {
                     self.resized(ui, &result);
                 }
             }
+            Tag::Print(path) => {
+                if result.is(rot_ui::PRINT_OK) {
+                    let job = rot_ui::PrintJob::from_result(&result);
+                    self.say(ui, "Printing\u{2026}");
+                    if let Some(w) = self.waker.clone()
+                        && let Err(e) = w.spawn_job("print", move || {
+                            rot_desktop::printers::submit(&path, &job.pages, job.copies)
+                        })
+                    {
+                        self.problem(ui, format!("Cannot start the print worker: {e}."));
+                    }
+                }
+            }
             Tag::Adjust => {
                 if result.is(OK) {
                     self.adjusted(ui, &result);
@@ -2212,6 +2244,7 @@ fn menu_bar(cfg: &Config, recent: &Recent, toolbar: bool) -> MenuBar {
             MenuItem::separator(),
             MenuItem::new("Save", "save"),
             MenuItem::new("Save as\u{2026}", "save_as"),
+            MenuItem::new("Print\u{2026}", "print"),
             MenuItem::separator(),
         ]
         .into_iter()
@@ -2383,11 +2416,17 @@ impl App for Viewer {
                         }
                         ui.update(self.strip, |_| Change::Paint);
                     }
-                    Err(other) => {
-                        if let Ok(f) = other.downcast::<JobFailed>() {
-                            self.problem(ui, f.to_string());
+                    Err(other) => match other.downcast::<rot_desktop::printers::Printed>() {
+                        Ok(printed) => match printed.into_report() {
+                            Ok(done) => self.say(ui, done),
+                            Err(e) => self.problem(ui, e),
+                        },
+                        Err(other) => {
+                            if let Ok(f) = other.downcast::<JobFailed>() {
+                                self.problem(ui, f.to_string());
+                            }
                         }
-                    }
+                    },
                 }
                 return;
             }

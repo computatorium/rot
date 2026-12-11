@@ -336,6 +336,7 @@ impl Editor {
                     .unwrap_or((1, 1));
                 self.dialog(ui, dialogs::goto(line, lines), Pending::Goto);
             }
+            "print" => self.print_dialog(ui),
             "goto_symbol" => self.goto_symbol(ui),
             "quick_open" => self.quick_open(ui),
             "palette" => self.palette(ui),
@@ -665,6 +666,26 @@ impl Editor {
             .placeholder("Symbol name")
             .selected(selected);
         self.dialog(ui, pick.spec(), Pending::Symbol(lines));
+    }
+
+    fn print_dialog(&mut self, ui: &mut Ui) {
+        let Some(p) = self.page() else { return };
+        let Some(path) = p.path.clone() else {
+            self.problem(ui, "Save the document before printing it.");
+            return;
+        };
+        if p.modified {
+            self.problem(ui, "Save the document before printing it.");
+            return;
+        }
+        if !rot_desktop::printers::can_submit() {
+            self.problem(
+                ui,
+                "No print system found: install CUPS so that lp is available.",
+            );
+            return;
+        }
+        self.dialog(ui, rot_ui::print_dialog(true), Pending::Print(path));
     }
 
     fn quick_open(&mut self, ui: &mut Ui) {
@@ -1303,6 +1324,19 @@ impl Editor {
                             self.caret_moved(ui, i);
                         }
                         None => self.problem(ui, "Choose a line number."),
+                    }
+                }
+            }
+            Pending::Print(path) => {
+                if r.is(rot_ui::PRINT_OK) {
+                    let job = rot_ui::PrintJob::from_result(&r);
+                    self.say(ui, "Printing\u{2026}");
+                    if let Some(w) = self.waker.clone()
+                        && let Err(e) = w.spawn_job("print", move || {
+                            rot_desktop::printers::submit(&path, &job.pages, job.copies)
+                        })
+                    {
+                        self.problem(ui, format!("Cannot start the print worker: {e}."));
                     }
                 }
             }

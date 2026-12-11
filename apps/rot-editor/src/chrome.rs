@@ -27,6 +27,7 @@ pub fn menu_bar<'a>(recent: impl IntoIterator<Item = &'a str>, t: Toggles) -> Me
         sep(),
         item("Save", "save"),
         item("Save as\u{2026}", "save_as"),
+        item("Print\u{2026}", "print"),
         item("Save all", "save_all"),
         item("Reload", "reload"),
         sep(),

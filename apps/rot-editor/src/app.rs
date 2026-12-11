@@ -76,6 +76,7 @@ pub enum Pending {
     Open,
     OpenFolder,
     Goto,
+    Print(PathBuf),
     Symbol(Vec<usize>),
     QuickOpen(Vec<PathBuf>),
     Palette(Vec<String>),
@@ -342,6 +343,16 @@ impl Editor {
         };
         let msg = match msg.downcast::<search::Done>() {
             Ok(d) => return self.search_done(ui, *d),
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<rot_desktop::printers::Printed>() {
+            Ok(printed) => {
+                match printed.into_report() {
+                    Ok(done) => self.say(ui, done),
+                    Err(e) => self.problem(ui, e),
+                }
+                return;
+            }
             Err(m) => m,
         };
         if let Ok(f) = msg.downcast::<JobFailed>() {
