@@ -17,6 +17,7 @@ use rot_ui::{
 
 mod commands;
 mod library_ui;
+mod plex;
 mod refresh;
 
 use rot_base::Lru;
@@ -185,6 +186,7 @@ pub struct Media {
     files: FileActions,
     db: MimeDb,
     apps: Option<Arc<Vec<AppEntry>>>,
+    plex: plex::Plex,
 }
 
 fn role(ui: &mut Ui, id: impl Into<WidgetId>, text: TextRole) {
@@ -452,6 +454,7 @@ impl Media {
             files: FileActions::new(SELF_IDS),
             db: MimeDb::load_system(),
             apps: None,
+            plex: plex::Plex::default(),
         };
         app.hwdec = app.cfg.player.hwdec != "no";
         app.bind_keys(ui);
@@ -479,6 +482,7 @@ impl App for Media {
             self.problem(ui, format!("Cannot start the media key service: {e}"));
         }
         self.waker = Some(waker.clone());
+        self.plex_start(ui, &waker);
         let folders = self.cfg.library_folders();
         let _ = waker.spawn_job("apps", || AppsLoaded(Arc::new(rot_desktop::load_apps())));
         let _ = waker.spawn_job("library-cache", || Cached(library::load_cached()));

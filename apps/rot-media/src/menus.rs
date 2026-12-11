@@ -29,6 +29,7 @@ pub fn bar(recent: &Recent) -> MenuBar {
             MenuItem::new("Open…", "open"),
             MenuItem::new("Open folder…", "open_folder"),
             MenuItem::new("Open URL…", "open_url"),
+            MenuItem::new("Plex…", "plex"),
             recent_item(recent.iter()),
             MenuItem::separator(),
             MenuItem::new("Save queue as…", "save_queue"),

@@ -56,7 +56,11 @@ impl Media {
         }
     }
 
-    fn attempt(&mut self, ui: &mut Ui, f: impl FnOnce(&Player) -> Result<(), String>) -> bool {
+    pub(super) fn attempt(
+        &mut self,
+        ui: &mut Ui,
+        f: impl FnOnce(&Player) -> Result<(), String>,
+    ) -> bool {
         let r = match &self.player {
             Some(p) => f(p),
             None => Err("The player is not running.".to_string()),
@@ -153,6 +157,7 @@ impl Media {
                 self.tag(ui, id, Pending::SaveQueue);
             }
             "equalizer" => self.equalizer(ui),
+            "plex" => self.plex_open(ui),
             _ => return false,
         }
         true
@@ -210,6 +215,9 @@ impl Media {
     }
 
     pub(super) fn dialog_event(&mut self, ui: &mut Ui, id: DialogId, e: Event) {
+        if self.plex_dialog_event(ui, id, &e) {
+            return;
+        }
         let sliders = match self.tags.iter().find(|(d, _)| *d == id) {
             Some((_, Pending::Equalizer(s))) => s.clone(),
             _ => return,
@@ -233,6 +241,9 @@ impl Media {
     }
 
     pub(super) fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, r: DialogResult) {
+        if self.plex_dialog_closed(ui, id, &r) {
+            return;
+        }
         if let Some(out) = self.files.dialog_closed(ui, id, &r) {
             return self.file_outcome(ui, out);
         }
@@ -414,6 +425,9 @@ impl Media {
         let msg = match msg.downcast::<Control>() {
             Ok(c) => return self.control(ui, *c),
             Err(m) => m,
+        };
+        let Some(msg) = self.plex_message(ui, msg) else {
+            return;
         };
         if let Ok(f) = msg.downcast::<JobFailed>() {
             self.problem(ui, f.to_string());

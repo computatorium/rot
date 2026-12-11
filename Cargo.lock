@@ -4614,6 +4614,7 @@ dependencies = [
  "rot-core",
  "rot-desktop",
  "rot-playback",
+ "rot-plex",
  "rot-sys",
  "rot-ui",
  "serde",
