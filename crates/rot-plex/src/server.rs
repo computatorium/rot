@@ -8,7 +8,8 @@ use crate::client::Client;
 use crate::discovery::{Connection, Server};
 use crate::error::Result;
 use crate::http::{self, IMAGE_MAX, Method, Request};
-use crate::model::{
+use crate::error::PlexError;
+use crate::model::{Station, 
     Container, Envelope, Library, LibraryKind, MediaKind, Metadata, Page, PlayState, Rating,
     RatingKey,
 };
@@ -238,7 +239,7 @@ impl Session {
     pub fn continue_watching(&self) -> Result<Vec<Metadata>> {
         let c = self.container(
             Method::Get,
-            "/hubs/continueWatching",
+            "/hubs/continueWatching/items",
             &[],
             "reading continue watching",
         )?;
@@ -307,7 +308,7 @@ impl Session {
         if let Some(item) = t.queue_item {
             q.push(("playQueueItemID", item.to_string()));
         }
-        self.fire(Method::Post, "/:/timeline", &q, "reporting progress")
+        self.fire(Method::Get, "/:/timeline", &q, "reporting progress")
     }
 
     fn server_uri(&self, path: &str) -> String {
@@ -345,8 +346,53 @@ impl Session {
         Ok(self.queue(c))
     }
 
+    pub fn stations(&self, seed: &RatingKey) -> Result<Vec<Station>> {
+        let c = self.container(
+            Method::Get,
+            &seed.path(),
+            &[("includeStations", "1".to_owned())],
+            "listing radio stations",
+        )?;
+        Ok(c.metadata.into_iter().flat_map(|m| m.stations).collect())
+    }
+
     pub fn radio(&self, seed: &RatingKey) -> Result<PlayQueue> {
-        self.play_queue(MediaKind::Track, seed, true, true)
+        let stations = self.stations(seed)?;
+        let station = stations
+            .iter()
+            .find(|s| s.title.to_lowercase().contains("radio"))
+            .or_else(|| stations.first())
+            .ok_or(PlexError::NotFound)?;
+        let c = self.container(
+            Method::Post,
+            "/playQueues",
+            &[
+                ("type", "audio".to_owned()),
+                ("uri", self.server_uri(&station.key)),
+                ("repeat", "0".to_owned()),
+            ],
+            "creating a radio queue",
+        )?;
+        Ok(self.queue(c))
+    }
+
+    pub fn select_streams(&self, part: u64, audio: Option<u64>, subtitle: Option<u64>) -> Result<()> {
+        let mut q: Vec<(&str, String)> = Vec::new();
+        if let Some(a) = audio {
+            q.push(("audioStreamID", a.to_string()));
+        }
+        if let Some(s) = subtitle {
+            q.push(("subtitleStreamID", s.to_string()));
+        }
+        if q.is_empty() {
+            return Ok(());
+        }
+        self.fire(
+            Method::Put,
+            &format!("/library/parts/{part}"),
+            &q,
+            "choosing streams",
+        )
     }
 
     pub fn similar(&self, key: &RatingKey, limit: u32) -> Result<Vec<Metadata>> {

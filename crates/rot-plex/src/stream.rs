@@ -150,17 +150,22 @@ impl Session {
             ("path", track.key.path()),
             ("mediaIndex", "0".to_owned()),
             ("partIndex", "0".to_owned()),
-            ("protocol", "http".to_owned()),
+            ("protocol", "hls".to_owned()),
             ("fastSeek", "1".to_owned()),
             ("directPlay", "0".to_owned()),
             ("directStream", "0".to_owned()),
-            ("audioCodec", "mp3".to_owned()),
-            ("audioBitrate", kbps.to_string()),
+            ("session", format!("{}-{}", self.client().id(), track.key)),
             ("maxAudioBitrate", kbps.to_string()),
+            (
+                "X-Plex-Client-Profile-Extra",
+                format!(
+                    "add-transcode-target(type=musicProfile&context=streaming&protocol=hls&container=mpegts&audioCodec=mp3)+add-limitation(scope=musicTranscodeTarget&scopeName=mp3&type=upperBound&name=audio.bitrate&value={kbps})"
+                ),
+            ),
         ];
         query.extend(q);
         Plan {
-            url: self.url("/music/:/transcode/universal/start.mp3", &query),
+            url: self.url("/music/:/transcode/universal/start.m3u8", &query),
             headers: self.headers(),
             delivery: Delivery::Transcode,
             gain_db,
@@ -212,17 +217,23 @@ impl Session {
                 "maxVideoBitrate",
                 quality.kbps.unwrap_or_default().to_string(),
             ),
-            ("subtitles", "auto".to_owned()),
+            (
+                "subtitles",
+                if choice.subtitle.is_some() && external.is_none() {
+                    "burn"
+                } else {
+                    "auto"
+                }
+                .to_owned(),
+            ),
         ];
-        if let Some(a) = choice.audio {
-            query.push(("audioStreamID", a.to_string()));
-        }
-        if let Some(s) = choice.subtitle.filter(|_| external.is_none()) {
-            query.push(("subtitleStreamID", s.to_string()));
-            query.push(("subtitles", "burn".to_owned()));
-        }
         let mut q = identity_query(self);
         q.retain(|(k, _)| *k != "Accept");
+        for (k, v) in &mut q {
+            if *k == "X-Plex-Platform" {
+                *v = "Chrome".to_owned();
+            }
+        }
         query.extend(q);
         Some(Plan {
             url: self.url("/video/:/transcode/universal/start.m3u8", &query),

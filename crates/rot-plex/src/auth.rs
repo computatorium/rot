@@ -23,6 +23,7 @@ pub struct Pin {
     pub code: String,
     pub kind: PinKind,
     pub lifetime_secs: u64,
+    pub expires: std::time::Instant,
 }
 
 pub fn create_pin(client: &Client, kind: PinKind, cancel: &CancelToken) -> Result<Pin> {
@@ -40,6 +41,7 @@ pub fn create_pin(client: &Client, kind: PinKind, cancel: &CancelToken) -> Resul
         code: raw.code,
         kind,
         lifetime_secs: raw.expires_in.unwrap_or(900),
+        expires: std::time::Instant::now() + std::time::Duration::from_secs(raw.expires_in.unwrap_or(900)),
     })
 }
 
@@ -53,6 +55,9 @@ pub fn auth_url(client: &Client, pin: &Pin) -> String {
 }
 
 pub fn poll_pin(client: &Client, pin: &Pin, cancel: &CancelToken) -> Result<Option<Secret>> {
+    if std::time::Instant::now() >= pin.expires {
+        return Err(PlexError::PinExpired);
+    }
     let url = format!("{PINS}/{}?code={}", pin.id, percent_encode(&pin.code));
     let headers = client.headers(None);
     let raw: RawPin = match http::json(

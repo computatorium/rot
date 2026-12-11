@@ -214,6 +214,13 @@ pub struct Media {
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
+pub struct Station {
+    pub key: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct Tag {
     pub tag: String,
 }
@@ -258,6 +265,8 @@ pub struct Metadata {
     pub media: Vec<Media>,
     #[serde(rename = "Genre")]
     pub genres: Vec<Tag>,
+    #[serde(rename = "Station")]
+    pub stations: Vec<Station>,
 }
 
 impl Metadata {
