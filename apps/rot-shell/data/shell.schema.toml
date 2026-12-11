@@ -156,6 +156,21 @@ control = "slider"
 help = "The battery level that shows a warning. A critical level above it is lowered to it."
 
 [[key]]
+path = "battery.charge_limit"
+group = "battery"
+type = "int"
+min = 20
+max = 100
+unit = "%"
+default = 100
+label = "Charge up to"
+keywords = ["battery health", "charge limit", "charge threshold", "longevity", "stop charging"]
+control = "slider"
+step = 5
+presets = [60, 80, 100]
+help = "Stop charging the battery at this level to make it last longer. 100 charges fully. Needs a laptop whose firmware supports it; changing it asks for your password."
+
+[[key]]
 path = "battery.critical"
 group = "battery"
 type = "int"

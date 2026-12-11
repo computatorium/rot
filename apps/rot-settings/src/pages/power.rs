@@ -44,13 +44,21 @@ pub fn page(profiles: &Feed<Profiles>, battery: &Option<Battery>) -> Page {
         }),
     )
     .keywords(["charge", "charging"]);
+    let mut battery_items = vec![battery_item];
+    if !rot_core::charge::supported().is_empty() {
+        battery_items.extend(
+            crate::schemas::find("shell")
+                .map(|s| crate::schemas::items(s, &["battery.charge_limit"]))
+                .unwrap_or_default(),
+        );
+    }
     Page {
         id: ID,
         title: "Power",
         keywords: &["battery", "profile", "sleep", "energy", "screen off"],
         groups: vec![
             Group::new("Profile", vec![profile_item]),
-            Group::new("Battery", vec![battery_item]),
+            Group::new("Battery", battery_items),
             Group::new(
                 "Screen",
                 crate::schemas::find("wm")

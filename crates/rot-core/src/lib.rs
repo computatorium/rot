@@ -3,6 +3,7 @@ pub mod backup;
 pub mod boot;
 pub mod care;
 pub mod catalog;
+pub mod charge;
 pub mod chord;
 pub mod cli;
 pub mod config;

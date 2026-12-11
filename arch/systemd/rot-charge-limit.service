@@ -1,0 +1,10 @@
+[Unit]
+Description=Restore the battery charge limit
+ConditionPathExists=/etc/rot/charge-limit
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/rot/rot-helper charge-restore
+
+[Install]
+WantedBy=multi-user.target

@@ -53,6 +53,10 @@ enum Action {
     PacmanCleanCache {
         keep: u32,
     },
+    ChargeLimit {
+        percent: u8,
+    },
+    ChargeRestore,
     PrinterDiscover,
     PrinterAdd {
         name: String,
@@ -152,6 +156,8 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
         Action::PacmanInstall { packages } => return pacman(&Transaction::install(packages)),
         Action::PacmanRemove { packages } => return pacman(&Transaction::Remove(packages)),
         Action::PacmanCleanCache { keep } => return pacman(&Transaction::CleanCache { keep }),
+        Action::ChargeLimit { percent } => rot_core::charge::apply(percent)?,
+        Action::ChargeRestore => rot_core::charge::restore()?,
         Action::PrinterDiscover => print!("{}", printers::scan()?),
         Action::PrinterAdd { name, uri } => printers::install_queue(&name, &uri)?,
         Action::PrinterRemove { name } => printers::drop_queue(&name)?,

@@ -137,6 +137,7 @@ impl WeekStart {
 pub struct Battery {
     pub warning: u8,
     pub critical: u8,
+    pub charge_limit: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
