@@ -76,6 +76,8 @@ pub enum Pending {
     OpenFolder,
     Goto,
     Symbol(Vec<usize>),
+    QuickOpen(Vec<PathBuf>),
+    Palette(Vec<String>),
     Language,
     Reopen,
     SaveEncoding,

@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use rot_ui::StatusReport;
 use rot_ui::{
-    Case, ClipData, Event, FileDialog, FindOpts, Mark, Matcher, ProgressState, RecentChoice,
-    SortOpts, TextArea, Ui, WidgetId,
+    Case, ClipData, Event, FileDialog, FindOpts, Mark, Matcher, ProgressState, QUICK_KEY,
+    QuickItem, QuickPick, RecentChoice, SortOpts, TextArea, Ui, WidgetId,
 };
 
 use crate::app::{After, Editor, OpenReq, Pending, Target};
@@ -17,9 +17,10 @@ use crate::encoding::{self, Charset};
 use crate::file::Eol;
 use crate::page::Split;
 use crate::search::{self, Query};
-use crate::symbols;
 use crate::syntax::{self, PLAIN};
 use crate::words;
+
+const QUICK_OPEN_LIMIT: usize = 50_000;
 
 const MAX_MARKS: usize = 20_000;
 
@@ -335,6 +336,8 @@ impl Editor {
                 self.dialog(ui, dialogs::goto(line, lines), Pending::Goto);
             }
             "goto_symbol" => self.goto_symbol(ui),
+            "quick_open" => self.quick_open(ui),
+            "palette" => self.palette(ui),
             "find" => self.show_find(ui, false),
             "find_next" => self.find_step(ui, true),
             "find_previous" => self.find_step(ui, false),
@@ -639,25 +642,80 @@ impl Editor {
         let Some(text) = self.read_view(ui, self.active, |t| t.text()) else {
             return;
         };
-        let symbols = symbols::scan(&text);
+        let symbols = self
+            .page()
+            .and_then(|p| p.syntax.as_ref())
+            .map(|syn| self.sets.symbols(syn, &text))
+            .unwrap_or_default();
         if symbols.is_empty() {
-            self.say(
-                ui,
-                "No functions, types or classes were found in this document.",
-            );
+            self.say(ui, "This document has no symbols the language defines.");
             return;
         }
         let cursor = self
             .read_view(ui, self.active, |t| t.line_col().0 + 1)
             .unwrap_or(1);
         let selected = symbols.iter().rposition(|s| s.line <= cursor);
+        let items = symbols
+            .iter()
+            .map(|s| {
+                QuickItem::new(s.name.as_str()).detail(format!(
+                    "{} \u{b7} line {}",
+                    s.kind.label(),
+                    s.line
+                ))
+            })
+            .collect();
         let lines = symbols.iter().map(|s| s.line).collect();
-        let labels = symbols.into_iter().map(|s| s.label).collect();
-        self.dialog(
-            ui,
-            dialogs::choice("Go to symbol", "Symbol", labels, selected),
-            Pending::Symbol(lines),
-        );
+        let pick = QuickPick::new("Go to symbol", items)
+            .placeholder("Symbol name")
+            .selected(selected);
+        self.dialog(ui, pick.spec(), Pending::Symbol(lines));
+    }
+
+    fn quick_open(&mut self, ui: &mut Ui) {
+        let mut files: Vec<PathBuf> = ignore::WalkBuilder::new(&self.folder)
+            .build()
+            .flatten()
+            .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+            .take(QUICK_OPEN_LIMIT)
+            .map(ignore::DirEntry::into_path)
+            .collect();
+        files.sort();
+        if files.is_empty() {
+            self.say(ui, "The folder has no files to open.");
+            return;
+        }
+        let items = files
+            .iter()
+            .map(|p| {
+                let rel = p.strip_prefix(&self.folder).unwrap_or(p);
+                QuickItem::new(rel.to_string_lossy())
+            })
+            .collect();
+        let pick = QuickPick::new("Open file", items)
+            .placeholder("File name")
+            .action("Open");
+        self.dialog(ui, pick.spec(), Pending::QuickOpen(files));
+    }
+
+    fn palette(&mut self, ui: &mut Ui) {
+        let (names, items): (Vec<String>, Vec<QuickItem>) = self
+            .component
+            .schema()
+            .commands()
+            .iter()
+            .filter(|c| !c.label.is_empty() && c.name != "palette")
+            .map(|c| {
+                (
+                    c.name.clone(),
+                    QuickItem::new(c.label.as_str()).detail(c.chord.replace('|', ", ")),
+                )
+            })
+            .unzip();
+        let pick = QuickPick::new("Command palette", items)
+            .placeholder("Command")
+            .action("Run");
+        self.dialog(ui, pick.spec(), Pending::Palette(names));
     }
 
     fn set_language(&mut self, ui: &mut Ui, name: &str) {
@@ -1253,9 +1311,28 @@ impl Editor {
                     }
                 }
             }
+            Pending::QuickOpen(files) => {
+                if r.is(rot_ui::QUICK_OK)
+                    && let Some(path) = r.index(QUICK_KEY).and_then(|i| files.get(i))
+                {
+                    let mut req = OpenReq::new(Target {
+                        path: path.clone(),
+                        ..Target::default()
+                    });
+                    req.create = false;
+                    self.open(ui, req);
+                }
+            }
+            Pending::Palette(names) => {
+                if r.is(rot_ui::QUICK_OK)
+                    && let Some(name) = r.index(QUICK_KEY).and_then(|i| names.get(i))
+                {
+                    self.command(ui, name);
+                }
+            }
             Pending::Symbol(lines) => {
-                if r.is(dialogs::OK)
-                    && let Some(line) = r.index("choice").and_then(|i| lines.get(i))
+                if r.is(rot_ui::QUICK_OK)
+                    && let Some(line) = r.index(QUICK_KEY).and_then(|i| lines.get(i))
                 {
                     let i = self.active;
                     self.place(

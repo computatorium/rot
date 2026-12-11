@@ -6,7 +6,7 @@ use std::sync::{Arc, LazyLock};
 use rot_ui::ropey::Rope;
 use rot_ui::{Highlighter, SynRole};
 use syntect::parsing::{
-    ParseState, Scope, ScopeStack, SyntaxDefinition, SyntaxSet, SyntaxSetBuilder,
+    ParseState, Scope, ScopeStack, ScopeStackOp, SyntaxDefinition, SyntaxSet, SyntaxSetBuilder,
 };
 
 pub const PLAIN: &str = "Plain Text";
@@ -14,6 +14,62 @@ pub const PLAIN: &str = "Plain Text";
 const CHECKPOINT_EVERY: usize = 64;
 const MAX_CATCHUP: usize = 4000;
 const MAX_LINE_BYTES: usize = 20_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SymbolKind {
+    Function,
+    Type,
+    Module,
+    Section,
+}
+
+impl SymbolKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            SymbolKind::Function => "function",
+            SymbolKind::Type => "type",
+            SymbolKind::Module => "module",
+            SymbolKind::Section => "section",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    pub line: usize,
+    pub name: String,
+    pub kind: SymbolKind,
+}
+
+const NOOP: ScopeStackOp = ScopeStackOp::Noop;
+
+static SYMBOL_SCOPES: LazyLock<Vec<(Scope, SymbolKind)>> = LazyLock::new(|| {
+    [
+        ("entity.name.function", SymbolKind::Function),
+        ("entity.name.class", SymbolKind::Type),
+        ("entity.name.struct", SymbolKind::Type),
+        ("entity.name.enum", SymbolKind::Type),
+        ("entity.name.trait", SymbolKind::Type),
+        ("entity.name.type", SymbolKind::Type),
+        ("entity.name.interface", SymbolKind::Type),
+        ("entity.name.impl", SymbolKind::Type),
+        ("entity.name.namespace", SymbolKind::Module),
+        ("entity.name.module", SymbolKind::Module),
+        ("entity.name.section", SymbolKind::Section),
+    ]
+    .into_iter()
+    .filter_map(|(s, k)| Scope::new(s).ok().map(|s| (s, k)))
+    .collect()
+});
+
+fn kind_of(stack: &[Scope]) -> Option<SymbolKind> {
+    stack.iter().rev().find_map(|s| {
+        SYMBOL_SCOPES
+            .iter()
+            .find(|(p, _)| p.is_prefix_of(*s))
+            .map(|(_, k)| *k)
+    })
+}
 
 const TOML_SYNTAX: &str = include_str!("../data/TOML.sublime-syntax");
 
@@ -127,6 +183,54 @@ impl Sets {
             }
         }
         self.by_first_line(first_line)
+    }
+
+    pub fn symbols(&self, syntax: &Syntax, text: &str) -> Vec<Symbol> {
+        let set = self.set(syntax.which);
+        let Some(def) = set.syntaxes().get(syntax.index) else {
+            return Vec::new();
+        };
+        let mut state = ParseState::new(def);
+        let mut stack = ScopeStack::new();
+        let mut found = Vec::new();
+        for (i, line) in text.split_inclusive('\n').enumerate() {
+            if line.len() > MAX_LINE_BYTES {
+                continue;
+            }
+            let Ok(ops) = state.parse_line(line, set) else {
+                break;
+            };
+            let mut name = String::new();
+            let mut kind = None;
+            let mut at = 0;
+            for (pos, op) in ops
+                .iter()
+                .map(|(p, o)| (*p, o))
+                .chain([(line.len(), &NOOP)])
+            {
+                if let Some(k) = kind_of(stack.as_slice())
+                    && let Some(part) = line.get(at..pos)
+                {
+                    kind = Some(k);
+                    name.push_str(part);
+                }
+                at = pos;
+                if stack.apply(op).is_err() {
+                    break;
+                }
+            }
+            let name = name.trim();
+            if let Some(kind) = kind
+                && !name.is_empty()
+            {
+                found.push(Symbol {
+                    line: i + 1,
+                    name: name.to_string(),
+                    kind,
+                });
+            }
+        }
+        found
     }
 
     pub fn highlighter(self: &Arc<Sets>, syntax: &Syntax) -> Option<Box<dyn Highlighter>> {
