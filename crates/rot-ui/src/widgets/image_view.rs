@@ -528,6 +528,7 @@ impl CanvasDelegate for ImageDelegate {
                             return true;
                         }
                         if a.press(p, tol) {
+                            cx.emit(Event::Changed(cx.id));
                             return true;
                         }
                     }
@@ -1012,7 +1013,7 @@ impl ImageView {
         self.canvas.viewport()
     }
 
-    pub fn set_annotating(&mut self, on: bool, style: Style) {
+    pub fn set_annotating(&mut self, on: bool, style: Style) -> bool {
         self.canvas.update(|d| {
             d.drag = None;
             if on {
@@ -1025,7 +1026,8 @@ impl ImageView {
                     d.annot = None;
                 }
             }
-        });
+            true
+        })
     }
 
     pub fn annotating(&self) -> bool {
@@ -1044,7 +1046,7 @@ impl ImageView {
             .map_or(Tool::Select, |a| a.tool)
     }
 
-    pub fn set_tool(&mut self, tool: Tool) {
+    pub fn set_tool(&mut self, tool: Tool) -> bool {
         self.canvas.update(|d| {
             if let Some(a) = &mut d.annot {
                 a.tool = tool;
@@ -1052,7 +1054,8 @@ impl ImageView {
                     a.deselect();
                 }
             }
-        });
+            true
+        })
     }
 
     pub fn style(&self) -> Option<Style> {
@@ -1084,16 +1087,17 @@ impl ImageView {
             .map_or_else(|| Arc::from(Vec::new()), Annotation::marks)
     }
 
-    pub fn set_marks(&mut self, marks: Arc<[Mark]>, style: Style) {
+    pub fn set_marks(&mut self, marks: Arc<[Mark]>, style: Style) -> bool {
         self.canvas.update(|d| {
             if marks.is_empty() && d.annot.as_ref().is_some_and(|a| !a.editing) {
                 d.annot = None;
-                return;
+                return true;
             }
             d.annot
                 .get_or_insert_with(|| Annotation::new(style))
                 .set_marks(marks);
-        });
+            true
+        })
     }
 
     pub fn deselect(&mut self) -> bool {
@@ -1124,12 +1128,13 @@ impl ImageView {
             .update(|d| d.annot.as_mut().and_then(|a| a.set_text(text)))
     }
 
-    pub fn cancel_text(&mut self) {
+    pub fn cancel_text(&mut self) -> bool {
         self.canvas.update(|d| {
             if let Some(a) = &mut d.annot {
                 a.cancel_text();
             }
-        });
+            true
+        })
     }
 }
 

@@ -121,7 +121,7 @@ pub use zeroize::Zeroizing;
 pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};
 
 pub use widgets::{
-    Clock, ColorButton, ColorModel, ColorPart, ColorPicker, DateEdit, DateGrid, DayItem,
+    Clock, ColorButton, ColorModel, FontPicker, ColorPart, ColorPicker, DateEdit, DateGrid, DayItem,
     GridGeometry, MonthView, PickerGeometry, Segment, TimeEdit, TimeModel, WEEKS, alpha_pixels,
     fraction_at, hue_pixels, plane_pixels,
 };

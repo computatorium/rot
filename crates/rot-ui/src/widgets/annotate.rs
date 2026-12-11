@@ -19,6 +19,21 @@ pub struct Style {
     pub redaction: Redaction,
 }
 
+impl Style {
+    pub fn of(&self, m: &Mark) -> Style {
+        let mut out = self.clone();
+        out.stroke = m.stroke;
+        out.size = m.width;
+        match &m.shape {
+            Shape::Rect(_) | Shape::Ellipse(_) => out.fill = m.fill,
+            Shape::Text(t) => out.font = t.font.clone(),
+            Shape::Redact(_, k) => out.redaction = *k,
+            _ => {}
+        }
+        out
+    }
+}
+
 enum Gesture {
     Draw(Pt),
     Move { grab: Pt, orig: Mark },

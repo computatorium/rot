@@ -15,9 +15,10 @@ use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::MimeDb;
 use rot_desktop::thumbs::{self, Size};
 use rot_ui::StatusReport;
+use rot_ui::marks::{Mark, Tool};
 use rot_ui::standard::Configured;
 use rot_ui::{
-    ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Align, App, Backdrop, ButtonRole, Cell,
+    ACTIVATE_DOUBLE, ACTIVATE_MARKS, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, ACTIVATE_TEXT, Align, App, Backdrop, ButtonRole, Cell,
     Change, ClipData, Column, ColumnWidth, Container, DialogBody, DialogButton, DialogId,
     DialogResult, DialogSpec, Empty, Event, FILE_OK, FileActions, FileDialog, FileOutcome, Fit,
     IconGrid, Id, Image, ImageView, JobFailed, KeyPress, Label, Layout, MESSAGE_CONFIRM, Menu,
@@ -28,7 +29,8 @@ use rot_ui::{
 use crate::Start;
 use crate::adjust::{self, Control};
 use crate::config::Config;
-use crate::edit::{self, Effect, Op, Session};
+use crate::edit::{self, Effect, Op, Session, State};
+use crate::markup;
 use crate::folder::{Entry, Folder, Sort, Source, scan};
 use crate::load::{self, Loaded};
 use crate::strip::Strip;
@@ -48,6 +50,8 @@ const UNIT_PX: &str = "px";
 const UNIT_PERCENT: &str = "%";
 const MAX_SIDE: f64 = 100_000.0;
 const KEEP: &str = "keep";
+const TEXT: &str = "text";
+const NUDGE: f32 = 1.0;
 
 const RATIOS: [(&str, Option<(u32, u32)>); 8] = [
     ("Free", None),
@@ -68,7 +72,7 @@ enum Then {
     Quit,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Step {
     Do(Op),
     Undo,
@@ -95,7 +99,7 @@ enum Msg {
     Edited {
         epoch: u64,
         step: Step,
-        result: Result<(Arc<Frame>, Image), String>,
+        result: Result<(State, Image), String>,
     },
     Saved {
         path: PathBuf,
@@ -109,6 +113,7 @@ enum Msg {
 enum Tag {
     Delete(PathBuf),
     Resize,
+    Text,
     Print(PathBuf),
     Save(PathBuf),
 }
@@ -208,6 +213,7 @@ pub struct Viewer {
     info: Id<Table<InfoModel>>,
     info_sep: Id<Separator>,
     adjust: adjust::Panel,
+    markup: markup::Bar,
     info_rows: Rc<RefCell<Vec<(String, String)>>>,
     status: Id<StatusBar>,
 
@@ -346,6 +352,7 @@ impl Viewer {
                 .align(Align::Center),
         );
         let tools = ui.add(bar, toolbar(&cfg), Layout::default());
+        let markup = markup::Bar::build(ui, root);
         let sep = ui.add(root, Separator::horizontal(), Layout::default());
         let body = ui.add(
             root,
@@ -448,6 +455,7 @@ impl Viewer {
             info,
             info_sep,
             adjust,
+            markup,
             info_rows,
             status,
             folder,
@@ -551,7 +559,7 @@ impl Viewer {
             .collect();
         self.rev += 1;
         self.watcher = None;
-        self.session = None;
+        self.end_session(ui);
         self.cache.clear();
         self.thumbs.clear();
         self.inflight.clear();
@@ -727,7 +735,7 @@ impl Viewer {
     }
 
     fn show_entry(&mut self, ui: &mut Ui, e: &Entry) {
-        self.session = None;
+        self.end_session(ui);
         self.set_crop(ui, false);
         self.want = Some(e.path.clone());
         let cached = self.cache.get(&e.cache_key()).cloned();
@@ -951,7 +959,7 @@ impl Viewer {
         match then {
             Then::Nothing => {}
             Then::Goto(i) => {
-                self.session = None;
+                self.end_session(ui);
                 let i = i.min(self.folder.borrow().len().saturating_sub(1));
                 self.show(ui, i);
             }
@@ -1047,6 +1055,8 @@ impl Viewer {
         self.check(ui, "filmstrip", self.strip_on);
         self.check(ui, "info", self.info_on);
         self.check(ui, "crop", self.cropping);
+        let annotating = self.annotating(ui);
+        self.check(ui, "annotate", annotating);
         self.check(ui, "smooth", self.cfg.image.smooth_zoom);
         let (sort, desc) = self.folder.borrow().sort_by();
         for (cmd, s) in [
@@ -1077,6 +1087,7 @@ impl Viewer {
             "flip_h",
             "flip_v",
             "crop",
+            "annotate",
             "resize",
             "adjust",
             "grayscale",
@@ -1390,33 +1401,41 @@ impl Viewer {
             self.say(ui, "There is nothing to undo or redo.");
             return;
         };
-        let (cur, orig) = (session.current.clone(), session.original.clone());
         let ops = session.history.done().to_vec();
-        let redo = session.history.next_redo().copied();
+        let redo = session.history.next_redo().cloned();
         if matches!(step, Step::Undo) && ops.is_empty()
             || matches!(step, Step::Redo) && redo.is_none()
         {
             self.say(ui, "There is nothing to undo or redo.");
             return;
         }
+        let overlay_only = match &step {
+            Step::Do(op) => matches!(op, Op::Annotate(_)),
+            Step::Undo => matches!(ops.last(), Some(Op::Annotate(_))),
+            Step::Redo => matches!(redo, Some(Op::Annotate(_))),
+        };
+        if overlay_only {
+            self.edit_overlay(ui, step);
+            return;
+        }
+        let (state, orig) = (session.state(), session.original.clone());
         self.edit_gen += 1;
         let epoch = self.edit_gen;
         self.edit_busy = true;
-        let work = move || -> Result<(Arc<Frame>, Image), String> {
-            let frame = match step {
-                Step::Do(op) => edit::apply(&cur, op),
-                Step::Undo => {
-                    edit::replay(&orig, ops.get(..ops.len().saturating_sub(1)).unwrap_or(&[]))
-                }
+        let job_step = step.clone();
+        let work = move || -> Result<(State, Image), String> {
+            let next = match job_step {
+                Step::Do(op) => state.step(&op),
+                Step::Undo => edit::replay(&orig, ops.get(..ops.len().saturating_sub(1)).unwrap_or(&[])),
                 Step::Redo => match redo {
-                    Some(op) => edit::apply(&cur, op),
+                    Some(op) => state.step(&op),
                     None => Err(anyhow::anyhow!("nothing to redo")),
                 },
             }
             .map_err(|e| format!("{e:#}"))?;
-            let img = Image::from_rgba(frame.w, frame.h, frame.rgba.clone())
-                .map_err(|e| format!("{e:#}"))?;
-            Ok((Arc::new(frame), img))
+            let f = &next.frame;
+            let img = Image::from_rgba(f.w, f.h, f.rgba.clone()).map_err(|e| format!("{e:#}"))?;
+            Ok((next, img))
         };
         if !self.spawn(ui, "edit", move || Msg::Edited {
             epoch,
@@ -1427,18 +1446,46 @@ impl Viewer {
         }
     }
 
+    fn edit_overlay(&mut self, ui: &mut Ui, step: Step) {
+        let Some(s) = &mut self.session else { return };
+        let label = match step {
+            Step::Do(op) => {
+                if let Op::Annotate(set) = &op {
+                    s.overlay = set.clone();
+                }
+                s.history.record(op);
+                "Annotated"
+            }
+            Step::Undo => {
+                s.history.undo();
+                s.overlay = edit::overlay_after(s.history.done());
+                "Undid the last edit"
+            }
+            Step::Redo => {
+                s.history.redo();
+                s.overlay = edit::overlay_after(s.history.done());
+                "Redid the edit"
+            }
+        };
+        let (marks, style) = (s.overlay.clone(), self.markup.style(ui));
+        ui.update(self.view, |v| v.set_marks(marks, style));
+        self.say(ui, format!("{label}. Ctrl+S saves."));
+        self.sync_menu(ui);
+        self.sync_chrome_text(ui);
+    }
+
     fn edited(
         &mut self,
         ui: &mut Ui,
         epoch: u64,
         step: Step,
-        result: Result<(Arc<Frame>, Image), String>,
+        result: Result<(State, Image), String>,
     ) {
         if epoch != self.edit_gen {
             return;
         }
         self.edit_busy = false;
-        let (frame, img) = match result {
+        let (state, img) = match result {
             Ok(r) => r,
             Err(why) => {
                 self.problem(ui, format!("Edit failed: {why}"));
@@ -1448,8 +1495,9 @@ impl Viewer {
         let Some(s) = &mut self.session else { return };
         let label = match step {
             Step::Do(op) => {
+                let label = op.label().to_string();
                 s.history.record(op);
-                op.label().to_string()
+                label
             }
             Step::Undo => {
                 s.history.undo();
@@ -1460,11 +1508,14 @@ impl Viewer {
                 "Redid the edit".to_string()
             }
         };
-        s.current = frame;
+        s.current = state.frame;
+        s.overlay = state.overlay;
+        let (marks, style) = (s.overlay.clone(), self.markup.style(ui));
         let anchor_fit = self.cfg.fit();
         ui.update(self.view, |v| {
             let a = v.set_fit(anchor_fit);
             let b = v.set_image(Some(img));
+            v.set_marks(marks, style);
             a | b
         });
         self.say(ui, format!("{label}. Ctrl+S saves."));
@@ -1472,6 +1523,147 @@ impl Viewer {
         self.sync_status(ui);
         self.sync_menu(ui);
         self.sync_chrome_text(ui);
+    }
+
+    fn end_session(&mut self, ui: &mut Ui) {
+        self.session = None;
+        self.annotate_off(ui);
+        let style = self.markup.style(ui);
+        ui.update(self.view, |v| v.set_marks(Arc::from(Vec::new()), style));
+    }
+
+    fn annotating(&self, ui: &Ui) -> bool {
+        ui.get(self.view).is_some_and(ImageView::annotating)
+    }
+
+    fn annotate_on(&mut self, ui: &mut Ui) {
+        if !self.can_edit(ui) {
+            return;
+        }
+        if self.cropping {
+            self.set_crop(ui, false);
+        }
+        if self.adjust.is_open() {
+            self.adjust_close(ui);
+        }
+        let (w, h) = ui
+            .get(self.view)
+            .and_then(|v| v.image().map(|i| (i.width(), i.height())))
+            .unwrap_or_default();
+        self.markup.open(ui, markup::default_size(w, h));
+        let style = self.markup.style(ui);
+        ui.update(self.view, |v| v.set_annotating(true, style));
+        self.markup.pick_tool(ui, Tool::Select);
+        self.say(ui, "Pick a tool and drag on the picture. Escape finishes.");
+        self.sync_menu(ui);
+    }
+
+    fn annotate_off(&mut self, ui: &mut Ui) {
+        self.markup.close(ui);
+        let style = self.markup.style(ui);
+        ui.update(self.view, |v| v.set_annotating(false, style));
+        self.sync_menu(ui);
+    }
+
+    fn annotate_toggle(&mut self, ui: &mut Ui) {
+        if self.annotating(ui) {
+            self.annotate_off(ui);
+        } else {
+            self.annotate_on(ui);
+        }
+    }
+
+    fn pick_tool(&mut self, ui: &mut Ui, tool: Tool) {
+        if !self.annotating(ui) {
+            self.annotate_on(ui);
+            if !self.annotating(ui) {
+                return;
+            }
+        }
+        ui.update(self.view, |v| v.set_tool(tool));
+        self.markup.pick_tool(ui, tool);
+        if tool != Tool::Select {
+            let style = self.markup.style(ui);
+            ui.get_mut(self.view).and_then(|v| v.restyle(style));
+        }
+    }
+
+    fn marks_edited(&mut self, ui: &mut Ui, marks: Option<Arc<[Mark]>>) {
+        if let Some(m) = marks {
+            self.edit(ui, Step::Do(Op::Annotate(m)));
+        }
+    }
+
+    fn marks_committed(&mut self, ui: &mut Ui) {
+        let marks = ui.get(self.view).map(ImageView::marks);
+        self.marks_edited(ui, marks);
+    }
+
+    fn marks_restyled(&mut self, ui: &mut Ui) {
+        let style = self.markup.style(ui);
+        let marks = ui.get_mut(self.view).and_then(|v| v.restyle(style));
+        self.marks_edited(ui, marks);
+    }
+
+    fn marks_synced(&mut self, ui: &mut Ui) {
+        let Some((selected, base)) = ui
+            .get(self.view)
+            .map(|v| (v.selected_mark(), v.style()))
+        else {
+            return;
+        };
+        if let (Some(m), Some(base)) = (selected, base) {
+            self.markup.show_style(ui, &base.of(&m));
+        }
+    }
+
+    fn mark_text_dialog(&mut self, ui: &mut Ui) {
+        let Some((text, _)) = ui.get(self.view).and_then(ImageView::text_target) else {
+            return;
+        };
+        let spec = DialogSpec::new("Text", DialogBody::Text("Type the text for the picture.".into()))
+            .text_field(TEXT, "Text", text)
+            .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+            .button(DialogButton::new(OK, "Done", ButtonRole::Primary));
+        ui.open_dialog_tagged(spec, Tag::Text);
+    }
+
+    fn marks_text(&mut self, ui: &mut Ui, result: &DialogResult) {
+        if !result.is(OK) {
+            ui.update(self.view, |v| v.cancel_text());
+            return;
+        }
+        let text = result.text(TEXT).unwrap_or_default().to_string();
+        let marks = ui.get_mut(self.view).and_then(|v| v.set_text(&text));
+        self.marks_edited(ui, marks);
+    }
+
+    fn annotate_command(&mut self, ui: &mut Ui, cmd: &str) -> bool {
+        if let Some(t) = markup::tool_of(cmd) {
+            self.pick_tool(ui, t);
+            return true;
+        }
+        if !self.annotating(ui) {
+            return false;
+        }
+        let selected = ui.get(self.view).and_then(ImageView::selected_mark).is_some();
+        let (dx, dy) = match cmd {
+            "next" => (NUDGE, 0.0),
+            "previous" => (-NUDGE, 0.0),
+            "nudge_down" => (0.0, NUDGE),
+            "nudge_up" => (0.0, -NUDGE),
+            "trash" if selected => {
+                let marks = ui.get_mut(self.view).and_then(ImageView::delete_selected);
+                self.marks_edited(ui, marks);
+                return true;
+            }
+            _ => return false,
+        };
+        if selected {
+            let marks = ui.get_mut(self.view).and_then(|v| v.nudge(dx, dy));
+            self.marks_edited(ui, marks);
+        }
+        selected
     }
 
     fn resize_dialog(&mut self, ui: &mut Ui) {
@@ -1641,7 +1833,7 @@ impl Viewer {
 
     fn write(&mut self, ui: &mut Ui, path: PathBuf, then: Then) {
         let Some(s) = &self.session else { return };
-        let frame = s.current.clone();
+        let state = s.state();
         let source = s.path.clone();
         let ops = s.history.done().to_vec();
         let quality = self.cfg.image.jpeg_quality;
@@ -1650,7 +1842,7 @@ impl Viewer {
         self.spawn(ui, "save", move || Msg::Saved {
             path: target.clone(),
             then,
-            result: edit::save(&source, &target, &ops, &frame, quality)
+            result: edit::save(&source, &target, &ops, &state.flattened(), quality)
                 .map_err(|e| format!("{e:#}")),
         });
     }
@@ -1659,7 +1851,7 @@ impl Viewer {
         match result {
             Err(why) => self.problem(ui, format!("Not saved: {why}")),
             Ok(()) => {
-                self.session = None;
+                self.end_session(ui);
                 self.cache.clear();
                 if let Some(e) = Entry::probe(&path) {
                     self.folder.borrow_mut().upsert(e);
@@ -1816,12 +2008,20 @@ impl Viewer {
             self.say(ui, "There is no picture to copy.");
             return;
         };
+        let marked = self
+            .session
+            .as_ref()
+            .filter(|s| !s.overlay.is_empty())
+            .map(Session::state);
         let data = ClipData::new().with("image/png", move || {
-            rot_ui::Zeroizing::new(edit::png_bytes(
-                &img.to_straight_rgba(),
-                img.width(),
-                img.height(),
-            ))
+            let bytes = match &marked {
+                Some(state) => {
+                    let f = state.flattened();
+                    edit::png_bytes(&f.rgba, f.w, f.h)
+                }
+                None => edit::png_bytes(&img.to_straight_rgba(), img.width(), img.height()),
+            };
+            rot_ui::Zeroizing::new(bytes)
         });
         ui.set_clipboard(data);
         self.say(ui, "Picture copied.");
@@ -1920,13 +2120,13 @@ impl Viewer {
         self.folder.borrow_mut().remove(path);
         let len = self.folder.borrow().len();
         if len == 0 {
-            self.session = None;
+            self.end_session(ui);
             self.clear_view(ui, "No pictures left in this set.");
             self.refresh_views(ui);
             return;
         }
         if was_current {
-            self.session = None;
+            self.end_session(ui);
             self.want = None;
             let i = removed_at.unwrap_or(0).min(len - 1);
             self.show(ui, i);
@@ -2013,7 +2213,11 @@ impl Viewer {
     }
 
     fn command(&mut self, ui: &mut Ui, cmd: &str) {
+        if self.annotate_command(ui, cmd) {
+            return;
+        }
         match cmd {
+            "annotate" => self.annotate_toggle(ui),
             "quit" | "close" => {
                 if self.guard(ui, Then::Quit) {
                     ui.quit();
@@ -2160,7 +2364,7 @@ impl Viewer {
         if let Some((verdict, then)) = self.unsaved.answer(id, &result) {
             match verdict {
                 Some(rot_ui::Verdict::Discard) => {
-                    self.session = None;
+                    self.end_session(ui);
                     if let Some(first) = self
                         .shown
                         .as_ref()
@@ -2206,6 +2410,7 @@ impl Viewer {
                     self.resized(ui, &result);
                 }
             }
+            Tag::Text => self.marks_text(ui, &result),
             Tag::Print(path) => {
                 if result.is(rot_ui::PRINT_OK) {
                     let job = rot_ui::PrintJob::from_result(&result);
@@ -2228,7 +2433,11 @@ impl Viewer {
     }
 
     fn escape(&mut self, ui: &mut Ui) {
-        if self.adjust.is_open() {
+        if self.annotating(ui) {
+            if !ui.update(self.view, |v| v.deselect()) {
+                self.annotate_off(ui);
+            }
+        } else if self.adjust.is_open() {
             self.adjust_close(ui);
         } else if self.cropping {
             self.set_crop(ui, false);
@@ -2300,6 +2509,7 @@ fn menu_bar(cfg: &Config, recent: &Recent, toolbar: bool) -> MenuBar {
             MenuItem::new("Flip horizontally", "flip_h"),
             MenuItem::new("Flip vertically", "flip_v"),
             MenuItem::separator(),
+            MenuItem::new("Annotate", "annotate").checkable(false),
             MenuItem::new("Crop", "crop").checkable(false),
             MenuItem::submenu("Crop ratio", Menu::new(ratios)),
             MenuItem::new("Resize\u{2026}", "resize"),
@@ -2401,6 +2611,10 @@ fn toolbar(_cfg: &Config) -> Toolbar {
         ToolItem::new("crop", "Crop")
             .icon("transform-crop")
             .tooltip("Crop")
+            .toggle(false),
+        ToolItem::new("annotate", "Annotate")
+            .icon("draw-brush")
+            .tooltip("Annotate")
             .toggle(false),
         ToolItem::separator(),
         ToolItem::new("browse", "Browse")
@@ -2541,8 +2755,11 @@ impl App for Viewer {
                 }
                 ACTIVATE_NEXT => self.step(ui, 1),
                 ACTIVATE_PREVIOUS => self.step(ui, -1),
+                ACTIVATE_MARKS => self.marks_committed(ui),
+                ACTIVATE_TEXT => self.mark_text_dialog(ui),
                 _ => {}
             },
+            Event::Changed(w) if self.markup.owns(w) => self.marks_restyled(ui),
             Event::Activated(w, i) if w == self.strip.id() => self.goto(ui, i),
             Event::RowActivated(w, key) if w == self.grid.id() => self.activate_row(ui, key),
             Event::RowSelected(w, _) if w == self.grid.id() => {
@@ -2554,6 +2771,7 @@ impl App for Viewer {
                 }
             }
             Event::Changed(w) if w == self.view.id() => {
+                self.marks_synced(ui);
                 self.sync_status(ui);
                 self.sync_menu(ui);
             }

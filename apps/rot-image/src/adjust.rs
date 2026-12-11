@@ -151,7 +151,7 @@ impl Panel {
         let shown = if adjust.is_neutral() {
             Some(p.original.clone())
         } else {
-            edit::apply(&p.small, Op::Adjust(adjust))
+            edit::apply(&p.small, &Op::Adjust(adjust))
                 .ok()
                 .and_then(|f| Image::from_rgba(f.w, f.h, f.rgba).ok())
         };

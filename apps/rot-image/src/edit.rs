@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 use rot_codec::{EncodeOptions, Format, Frame};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
+use rot_ui::marks::{self, Mark};
 
 pub const ROTATE_RIGHT: u8 = 6;
 pub const ROTATE_LEFT: u8 = 8;
@@ -12,13 +13,14 @@ pub const ROTATE_HALF: u8 = 3;
 pub const FLIP_H: u8 = 2;
 pub const FLIP_V: u8 = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Op {
     Orient(u8),
     Crop { x: u32, y: u32, w: u32, h: u32 },
     Resize { w: u32, h: u32 },
     Adjust(Adjust),
     Effect(Effect),
+    Annotate(Arc<[Mark]>),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -103,7 +105,7 @@ impl Effect {
 }
 
 impl Op {
-    pub fn label(self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             Op::Orient(ROTATE_RIGHT) => "Rotate right",
             Op::Orient(ROTATE_LEFT) => "Rotate left",
@@ -114,12 +116,13 @@ impl Op {
             Op::Resize { .. } => "Resize",
             Op::Adjust(_) => "Adjust colours",
             Op::Effect(t) => t.label(),
+            Op::Annotate(_) => "Annotate",
         }
     }
 }
 
-pub fn apply(f: &Frame, op: Op) -> Result<Frame> {
-    match op {
+pub fn apply(f: &Frame, op: &Op) -> Result<Frame> {
+    match *op {
         Op::Orient(o) => {
             let mut out = f.clone();
             rot_codec::orient(&mut out, o);
@@ -141,6 +144,11 @@ pub fn apply(f: &Frame, op: Op) -> Result<Frame> {
             t.apply(&mut out.rgba);
             Ok(out)
         }
+        Op::Annotate(ref marks) => {
+            let mut out = f.clone();
+            marks::flatten(&mut out, marks);
+            Ok(out)
+        }
         Op::Crop { x, y, w, h } => {
             if w == 0 || h == 0 || x.saturating_add(w) > f.w || y.saturating_add(h) > f.h {
                 bail!("the selection is outside the image");
@@ -160,10 +168,51 @@ pub fn apply(f: &Frame, op: Op) -> Result<Frame> {
     }
 }
 
-pub fn replay(original: &Frame, ops: &[Op]) -> Result<Frame> {
-    let mut cur = original.clone();
+#[derive(Clone)]
+pub struct State {
+    pub frame: Arc<Frame>,
+    pub overlay: Arc<[Mark]>,
+}
+
+impl State {
+    pub fn new(frame: Arc<Frame>) -> State {
+        State {
+            frame,
+            overlay: Arc::from(Vec::new()),
+        }
+    }
+
+    pub fn flattened(&self) -> Arc<Frame> {
+        if self.overlay.is_empty() {
+            return self.frame.clone();
+        }
+        let mut out = (*self.frame).clone();
+        marks::flatten(&mut out, &self.overlay);
+        Arc::new(out)
+    }
+
+    pub fn step(&self, op: &Op) -> Result<State> {
+        match op {
+            Op::Annotate(set) => Ok(State {
+                frame: self.frame.clone(),
+                overlay: set.clone(),
+            }),
+            _ => Ok(State::new(Arc::new(apply(&self.flattened(), op)?))),
+        }
+    }
+}
+
+pub fn overlay_after(ops: &[Op]) -> Arc<[Mark]> {
+    match ops.last() {
+        Some(Op::Annotate(m)) => m.clone(),
+        _ => Arc::from(Vec::new()),
+    }
+}
+
+pub fn replay(original: &Arc<Frame>, ops: &[Op]) -> Result<State> {
+    let mut cur = State::new(original.clone());
     for op in ops {
-        cur = apply(&cur, *op)?;
+        cur = cur.step(op)?;
     }
     Ok(cur)
 }
@@ -172,6 +221,7 @@ pub struct Session {
     pub path: PathBuf,
     pub original: Arc<Frame>,
     pub current: Arc<Frame>,
+    pub overlay: Arc<[Mark]>,
     pub history: rot_core::undo::Undo<Op>,
 }
 
@@ -182,11 +232,19 @@ impl Session {
             path,
             original: frame.clone(),
             current: frame,
+            overlay: Arc::from(Vec::new()),
             history: rot_core::undo::Undo::default(),
         }
     }
 
-    pub fn dirty(&self) -> bool {
+    pub fn state(&self) -> State {
+        State {
+            frame: self.current.clone(),
+            overlay: self.overlay.clone(),
+        }
+    }
+
+pub fn dirty(&self) -> bool {
         self.history.can_undo()
     }
 

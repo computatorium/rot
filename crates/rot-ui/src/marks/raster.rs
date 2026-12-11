@@ -11,6 +11,7 @@ const BAND_PIXELS: usize = 1 << 22;
 const HEAD_LENGTH: f32 = 4.0;
 const HEAD_SPREAD: f32 = 0.45;
 const BLUR_PASSES: usize = 3;
+const REDACT_UNIT: f32 = 4.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Map {
@@ -297,7 +298,7 @@ fn blur_axis(buf: &mut [u8], w: usize, h: usize, r: usize, horizontal: bool) {
 }
 
 fn redact_buf(buf: &mut [u8], w: usize, h: usize, kind: Redaction, size: f32) {
-    let size = size.max(1.0) as usize;
+    let size = (size * REDACT_UNIT).max(1.0) as usize;
     match kind {
         Redaction::Pixelate => pixelate(buf, w, h, size),
         Redaction::Blur => {
