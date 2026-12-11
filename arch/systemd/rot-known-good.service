@@ -1,0 +1,14 @@
+[Unit]
+Description=Record this boot as the last known-good state
+Documentation=man:rot-snapshot(1)
+ConditionPathIsDirectory=/.snapshots
+ConditionPathIsDirectory=/boot/loader/entries
+ConditionPathExists=!/etc/kernel/uki.conf
+ConditionKernelCommandLine=!rot.snapshot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rot --yes snapshot known-good
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=10min

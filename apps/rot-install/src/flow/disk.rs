@@ -9,52 +9,88 @@ use crate::engine::plan_choice;
 
 const UNREADABLE: &str = "The disks could not be read.";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Erase,
+    Alongside,
+    Prepared,
+    AppleFree,
+}
+
+pub struct Planned {
+    pub summary: String,
+    pub warnings: Vec<String>,
+    pub detail: Vec<String>,
+}
+
 pub struct Target {
+    pub kind: Kind,
+    pub disk: String,
     pub title: String,
     pub body: String,
     pub path: String,
     pub usage: Vec<(f32, f32)>,
-    pub summary: String,
-    pub warnings: Vec<String>,
-    pub detail: Vec<String>,
+    pub max_bytes: Option<u64>,
+    pub note: Option<String>,
     pub choice: StorageChoice,
+    pub plan: Result<Planned, String>,
+}
+
+impl Target {
+    pub fn enabled(&self) -> bool {
+        self.plan.is_ok()
+    }
+
+    pub fn refusal(&self) -> Option<&str> {
+        self.plan.as_ref().err().map(String::as_str)
+    }
+
+    pub fn card_body(&self) -> String {
+        match self.refusal() {
+            Some(why) => format!("{}  ·  Not available: {why}", self.body),
+            None => self.body.clone(),
+        }
+    }
+
+    pub fn row(&self) -> String {
+        format!("{}  ·  {}", self.title, self.card_body())
+    }
+
+    pub fn lines(&self) -> Vec<String> {
+        match &self.plan {
+            Ok(p) => {
+                let mut v = vec![p.summary.clone()];
+                v.extend(p.warnings.iter().map(|w| format!("Warning: {w}")));
+                v
+            }
+            Err(why) => vec![format!("Not available: {why}")],
+        }
+    }
 }
 
 pub struct Group {
     pub title: &'static str,
     pub body: &'static str,
-    pub reason: &'static str,
+    pub reason: String,
     pub quiet: bool,
     pub targets: Vec<Target>,
 }
 
 impl Group {
     pub fn enabled(&self) -> bool {
-        !self.targets.is_empty()
+        self.targets.iter().any(Target::enabled)
     }
 
-    pub fn note(&self) -> &'static str {
+    pub fn note(&self) -> &str {
         if self.enabled() {
             self.body
         } else {
-            self.reason
+            &self.reason
         }
     }
 
     pub fn row(&self) -> String {
         format!("{}  ·  {}", self.title, self.note())
-    }
-}
-
-impl Target {
-    pub fn row(&self) -> String {
-        format!("{}  ·  {}", self.title, self.body)
-    }
-
-    pub fn lines(&self) -> Vec<String> {
-        let mut v = vec![self.summary.clone()];
-        v.extend(self.warnings.iter().map(|w| format!("Warning: {w}")));
-        v
     }
 }
 
@@ -66,23 +102,35 @@ pub struct Choices {
 }
 
 impl Choices {
-    pub fn new(groups: Vec<Group>) -> Choices {
+    pub fn new(groups: Vec<Group>, kind: Option<usize>) -> Choices {
         let mut c = Choices {
             groups,
             kind: None,
             disk: None,
         };
-        c.pick_kind(c.groups.iter().position(Group::enabled));
+        let first = c.groups.iter().position(Group::enabled);
+        let keep = kind.filter(|k| c.groups.get(*k).is_some_and(Group::enabled));
+        c.pick_kind(keep.or(first));
         c
     }
 
     pub fn pick_kind(&mut self, i: Option<usize>) {
         self.kind = i.filter(|i| self.groups.get(*i).is_some_and(Group::enabled));
-        self.disk = self.group().filter(|g| g.targets.len() == 1).map(|_| 0);
+        self.disk = self.group().and_then(|g| {
+            let mut usable = g.targets.iter().enumerate().filter(|(_, t)| t.enabled());
+            match (usable.next(), usable.next()) {
+                (Some((i, _)), None) => Some(i),
+                _ => None,
+            }
+        });
     }
 
     pub fn pick_disk(&mut self, i: usize) {
-        if self.group().is_some_and(|g| i < g.targets.len()) {
+        if self
+            .group()
+            .and_then(|g| g.targets.get(i))
+            .is_some_and(Target::enabled)
+        {
             self.disk = Some(i);
         }
     }
@@ -92,7 +140,10 @@ impl Choices {
     }
 
     pub fn target(&self) -> Option<&Target> {
-        self.group()?.targets.get(self.disk?)
+        self.group()?
+            .targets
+            .get(self.disk?)
+            .filter(|t| t.enabled())
     }
 }
 
@@ -117,51 +168,28 @@ struct Site<'a> {
 }
 
 impl Site<'_> {
-    fn target(
-        &self,
-        disk: &Disk,
-        body: String,
-        path: String,
-        choice: StorageChoice,
-    ) -> Option<Target> {
-        let plan = plan_choice(&choice, self.ids, self.snap).ok()?;
-        Some(Target {
+    fn target(&self, kind: Kind, disk: &Disk, body: String, choice: StorageChoice) -> Target {
+        let plan = plan_choice(&choice, self.ids, self.snap).map(|p| Planned {
+            summary: p.summary(),
+            warnings: p.warnings.clone(),
+            detail: p.describe(),
+        });
+        Target {
+            kind,
+            disk: disk.dev.path.clone(),
             title: disk.name(),
             body,
-            path,
+            path: disk.dev.path.clone(),
             usage: usage(disk),
-            summary: plan.summary(),
-            warnings: plan.warnings.clone(),
-            detail: plan.describe(),
+            max_bytes: None,
+            note: None,
             choice,
-        })
-    }
-}
-
-fn group(
-    quiet: bool,
-    title: &'static str,
-    body: &'static str,
-    reason: &'static str,
-    targets: Vec<Target>,
-) -> Group {
-    Group {
-        title,
-        body,
-        reason,
-        quiet,
-        targets,
-    }
-}
-
-pub fn groups(snap: Option<&Snapshot>, ids: &Ids) -> Vec<Group> {
-    let Some(snap) = snap else {
-        let mut unreadable = layout(Vec::new(), Vec::new(), Vec::new());
-        for g in &mut unreadable {
-            g.reason = UNREADABLE;
+            plan,
         }
-        return unreadable;
-    };
+    }
+}
+
+pub fn options(snap: &Snapshot, ids: &Ids) -> Vec<Target> {
     let site = Site { snap, ids };
     let disks: Vec<&Disk> = snap
         .storage
@@ -169,65 +197,63 @@ pub fn groups(snap: Option<&Snapshot>, ids: &Ids) -> Vec<Group> {
         .iter()
         .filter(|d| d.installable())
         .collect();
+    let mut out = Vec::new();
     if snap.platform == Platform::AppleSilicon {
-        let mut targets = Vec::new();
         for d in &disks {
             let Ok(regions) = rot_storage::plan::apple_regions(d) else {
                 continue;
             };
             for r in regions {
+                let bytes = r.sectors() * d.log_sec();
                 let choice = StorageChoice::new(Mode::AppleFree {
                     region_start: Some(r.start),
                 });
-                let body = format!("{} free", fmt::bytes(r.sectors() * d.log_sec()));
-                targets.extend(site.target(d, body, d.dev.path.clone(), choice));
+                let mut t = site.target(
+                    Kind::AppleFree,
+                    d,
+                    format!("{} free", fmt::bytes(bytes)),
+                    choice,
+                );
+                t.max_bytes = Some(bytes);
+                t.note = Some("space prepared by the Asahi installer".into());
+                out.push(t);
             }
         }
-        return vec![group(
-            false,
-            "Use space prepared by the Asahi installer",
-            "Installs Rot in the free space you set aside earlier.",
-            "No space prepared by the Asahi installer was found.",
-            targets,
-        )];
+        return out;
     }
-    let erase = disks
-        .iter()
-        .filter_map(|d| {
-            let choice = StorageChoice::new(Mode::Erase {
-                disk: d.stable_id(),
-            });
-            site.target(d, fmt::bytes(d.dev.size), d.dev.path.clone(), choice)
-        })
-        .collect();
-    let sp = alongside::spaces(snap);
-    let beside = sp
-        .spaces
-        .iter()
-        .filter_map(|s| {
-            let d = snap.storage.disk(&s.disk)?;
-            let how = match &s.shrink {
-                Some(k) if !k.label.is_empty() => format!(" by shrinking {}", k.label),
-                Some(_) => " by shrinking a partition".into(),
-                None => String::new(),
-            };
-            let body = format!(
-                "{}  ·  {} available{how}",
-                fmt::bytes(d.dev.size),
-                fmt::bytes(s.max)
-            );
-            let choice = StorageChoice::new(Mode::Alongside {
-                disk: s.disk_id.clone(),
-                target: s.target.clone(),
-            });
-            site.target(d, body, s.disk.clone(), choice)
-        })
-        .collect();
+    for d in &disks {
+        let choice = StorageChoice::new(Mode::Erase {
+            disk: d.stable_id(),
+        });
+        out.push(site.target(Kind::Erase, d, fmt::bytes(d.dev.size), choice));
+    }
+    for s in alongside::spaces(snap).spaces {
+        let Some(d) = snap.storage.disk(&s.disk) else {
+            continue;
+        };
+        let how = match &s.shrink {
+            Some(k) if !k.label.is_empty() => format!(" by shrinking {}", k.label),
+            Some(_) => " by shrinking a partition".into(),
+            None => String::new(),
+        };
+        let body = format!(
+            "{}  ·  {} available{how}",
+            fmt::bytes(d.dev.size),
+            fmt::bytes(s.max)
+        );
+        let choice = StorageChoice::new(Mode::Alongside {
+            disk: s.disk_id.clone(),
+            target: s.target.clone(),
+        });
+        let mut t = site.target(Kind::Alongside, d, body, choice);
+        t.max_bytes = Some(s.max);
+        t.note = Some(s.reason.clone());
+        out.push(t);
+    }
     let parts: Vec<(&Disk, _)> = disks
         .iter()
         .flat_map(|d| d.parts.iter().map(move |p| (*d, p)))
         .collect();
-    let mut prepared = Vec::new();
     for (_, esp) in parts.iter().filter(|(_, p)| p.is_esp_type()) {
         for (d, root) in parts
             .iter()
@@ -240,43 +266,115 @@ pub fn groups(snap: Option<&Snapshot>, ids: &Ids) -> Vec<Group> {
             choice.esp = EspChoice::Reuse {
                 partuuid: eu.clone(),
             };
-            let Some(mut t) = site.target(
-                d,
-                fmt::bytes(root.size),
-                format!("{} with {}", root.path, esp.path),
-                choice,
-            ) else {
-                continue;
-            };
-            t.title = root.display_label();
-            prepared.push(t);
+            let mut t = site.target(Kind::Prepared, d, fmt::bytes(root.size), choice);
+            if t.enabled() {
+                t.title = root.display_label();
+                t.path = format!("{} with {}", root.path, esp.path);
+                out.push(t);
+            }
         }
     }
-    layout(erase, beside, prepared)
+    out
 }
 
-fn layout(erase: Vec<Target>, beside: Vec<Target>, prepared: Vec<Target>) -> Vec<Group> {
+fn refusals(targets: &[Target], fallback: &str) -> String {
+    let why: Vec<String> = targets
+        .iter()
+        .filter_map(|t| t.refusal().map(|r| format!("{}: {r}", t.path)))
+        .collect();
+    if why.is_empty() {
+        fallback.to_string()
+    } else {
+        why.join("\n")
+    }
+}
+
+fn group(
+    quiet: bool,
+    title: &'static str,
+    body: &'static str,
+    reason: &str,
+    targets: Vec<Target>,
+) -> Group {
+    Group {
+        title,
+        body,
+        reason: refusals(&targets, reason),
+        quiet,
+        targets,
+    }
+}
+
+pub fn groups(snap: Option<&Snapshot>, ids: &Ids) -> Vec<Group> {
+    let Some(snap) = snap else {
+        return vec![
+            group(false, ERASE.0, ERASE.1, UNREADABLE, Vec::new()),
+            group(false, ALONGSIDE.0, ALONGSIDE.1, UNREADABLE, Vec::new()),
+            group(true, PREPARED.0, PREPARED.1, UNREADABLE, Vec::new()),
+        ];
+    };
+    let mut all = options(snap, ids);
+    let mut take = |k: Kind| -> Vec<Target> {
+        let (these, rest) = std::mem::take(&mut all)
+            .into_iter()
+            .partition(|t| t.kind == k);
+        all = rest;
+        these
+    };
+    if snap.platform == Platform::AppleSilicon {
+        return vec![group(
+            false,
+            "Use space prepared by the Asahi installer",
+            "Installs Rot in the free space you set aside earlier.",
+            "No space prepared by the Asahi installer was found.",
+            take(Kind::AppleFree),
+        )];
+    }
+    let unusable: Vec<String> = alongside::spaces(snap)
+        .unusable
+        .iter()
+        .map(|u| format!("{}: {}", u.name, u.why))
+        .collect();
+    let mut beside = group(
+        false,
+        ALONGSIDE.0,
+        ALONGSIDE.1,
+        "There is no free space and no partition that can be shrunk.",
+        take(Kind::Alongside),
+    );
+    if !beside.enabled() && !unusable.is_empty() {
+        beside.reason = unusable.join("\n");
+    }
     vec![
         group(
             false,
-            "Erase disk and install Rot",
-            "Deletes everything on the chosen disk.",
-            "No disk is available for installation.",
-            erase,
+            ERASE.0,
+            ERASE.1,
+            "No disk is connected that Rot can install on (at least 1 GiB, writable).",
+            take(Kind::Erase),
         ),
-        group(
-            false,
-            "Install alongside another system",
-            "Keeps your existing systems. Uses free space, or shrinks a Windows or Linux partition to make room.",
-            "There is no free space and no partition that can be shrunk.",
-            beside,
-        ),
+        beside,
         group(
             true,
-            "Use prepared partitions",
-            "For advanced users. Installs into a partition you created beforehand.",
+            PREPARED.0,
+            PREPARED.1,
             "Needs a boot partition and a separate partition prepared in advance.",
-            prepared,
+            take(Kind::Prepared),
         ),
     ]
 }
+
+const ERASE: (&str, &str) = (
+    "Erase disk and install Rot",
+    "Deletes everything on the chosen disk.",
+);
+
+const ALONGSIDE: (&str, &str) = (
+    "Install alongside another system",
+    "Keeps your existing systems. Uses free space, or shrinks a Windows or Linux partition to make room.",
+);
+
+const PREPARED: (&str, &str) = (
+    "Use prepared partitions",
+    "For advanced users. Installs into a partition you created beforehand.",
+);

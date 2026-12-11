@@ -4,6 +4,7 @@ use rot_sys::fsutil;
 use serde::Serialize;
 
 use crate::files::{self, Kernel};
+use crate::recovery;
 
 const EFIVARS: &str = "/sys/firmware/efi/efivars";
 const EFI_GLOBAL: &str = "8be4df61-93ca-11d2-aa0d-00e098032b8c";
@@ -149,10 +150,14 @@ pub fn sign_ops(kernels: &[Kernel]) -> Vec<Op> {
 }
 
 pub fn retire_entries(kernels: &[Kernel]) -> Op {
-    let mut argv: Vec<String> = vec!["rm".into(), "-f".into(), "--".into()];
+    let mut argv: Vec<String> = vec!["rm".into(), "-rf".into(), "--".into()];
+    for name in [recovery::RESCUE_ENTRY, recovery::KNOWN_GOOD_ENTRY] {
+        argv.push(format!("{}/{name}", recovery::ENTRIES));
+    }
+    argv.push(recovery::KNOWN_GOOD_DIR.into());
     for k in kernels {
         for fallback in [false, true] {
-            argv.push(format!("/boot/loader/entries/{}", k.entry_name(fallback)));
+            argv.push(format!("{}/{}", recovery::ENTRIES, k.entry_name(fallback)));
             argv.push(format!(
                 "/boot/{}{}.img",
                 k.initramfs,

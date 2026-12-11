@@ -15,6 +15,14 @@ pub const SNAPSHOTS_SUBVOL: &str = "@snapshots";
 
 pub const BEFORE_PREFIX: &str = "@rot-before-rollback-";
 
+pub const BOOTED_ARG: &str = "rot.snapshot";
+
+pub fn booted_snapshot(cmdline: &str) -> Option<u32> {
+    cmdline
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix(BOOTED_ARG)?.strip_prefix('=')?.parse().ok())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub number: u32,
@@ -175,6 +183,8 @@ pub struct Facts {
     pub device: String,
 
     pub running: bool,
+
+    pub booted: Option<u32>,
     pub snapshots: Vec<Entry>,
 
     pub boot: Option<BootMount>,
@@ -184,8 +194,17 @@ pub struct Facts {
 
 fn check_layout<'a>(
     root: Option<&'a MountInfo>,
-    snaps: Option<&MountInfo>,
+    snaps: Option<&'a MountInfo>,
+    booted: Option<u32>,
 ) -> Result<&'a MountInfo, String> {
+    if let Some(n) = booted {
+        return match snaps {
+            Some(s) if s.fstype == "btrfs" && s.fs_root == format!("/{SNAPSHOTS_SUBVOL}") => Ok(s),
+            _ => Err(format!(
+                "this system runs from snapshot {n}, but /.snapshots is not the {SNAPSHOTS_SUBVOL} subvolume"
+            )),
+        };
+    }
     let Some(root) = root else {
         return Err("/ is not in the mount table".into());
     };
@@ -238,8 +257,15 @@ impl Facts {
             rot_sys::fsutil::read_capped(std::path::Path::new("/proc/self/mountinfo"), 8 << 20)
                 .context("reading /proc/self/mountinfo")?;
         let mounts = parse_mountinfo(&text);
-        let root = check_layout(mount_at(&mounts, "/"), mount_at(&mounts, "/.snapshots"))
-            .map_err(|why| anyhow::anyhow!("Rollback is not possible here: {why}."))?;
+        let cmdline = rot_sys::fsutil::read_capped(std::path::Path::new("/proc/cmdline"), 1 << 16)
+            .context("reading /proc/cmdline")?;
+        let booted = booted_snapshot(&cmdline);
+        let root = check_layout(
+            mount_at(&mounts, "/"),
+            mount_at(&mounts, "/.snapshots"),
+            booted,
+        )
+        .map_err(|why| anyhow::anyhow!("Rollback is not possible here: {why}."))?;
         let boot = mount_at(&mounts, "/boot")
             .filter(|b| b.source != root.source)
             .map(|b| BootMount {
@@ -258,6 +284,7 @@ impl Facts {
         Ok(Facts {
             device: root.source.clone(),
             running: true,
+            booted,
             snapshots,
             boot,
             kernels,
@@ -291,6 +318,7 @@ impl Facts {
         Ok(Facts {
             device: device.into(),
             running: false,
+            booted: None,
             snapshots,
             boot,
             kernels,

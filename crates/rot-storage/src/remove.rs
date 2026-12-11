@@ -17,6 +17,8 @@ pub const REMOVAL_SCHEMA: u32 = 1;
 
 pub const ESP_MOUNT: &str = "/run/rot-remove/esp";
 
+pub const EFI_ENTRY_PREFIX: &str = "efi-boot-entry:";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EfiEntry {
     pub number: String,
@@ -432,7 +434,7 @@ pub fn plan_removal(
             "No partition the receipt names exists on this machine with the recorded identity (disk, partition table, position, size and file system), so nothing can be removed safely.".into(),
         ));
     }
-    let unconfirmed = receipt
+    let mut unconfirmed: Vec<String> = receipt
         .partitions
         .iter()
         .filter(|rp| !confirmed.contains(&rp.partuuid.to_ascii_lowercase()))
@@ -451,24 +453,47 @@ pub fn plan_removal(
         .filter(|p| p.delete)
         .map(|p| p.partuuid.to_ascii_lowercase())
         .collect();
-    let shared_esp = esp_files
+    let rot_esp = receipt
+        .esp
         .as_ref()
-        .map(|e| e.check.partuuid.to_ascii_lowercase());
-    let efi_entries = if snap.firmware == Firmware::Uefi {
+        .map(|e| e.partuuid.to_ascii_lowercase());
+    let labels: Vec<&str> = receipt
+        .boot_entries
+        .iter()
+        .filter_map(|e| e.strip_prefix(EFI_ENTRY_PREFIX))
+        .collect();
+    let efi_entries: Vec<EfiEntry> = if snap.firmware == Firmware::Uefi {
         efi.iter()
-            .filter(|e| match &e.partuuid {
-                Some(u) if deleted.contains(u) => true,
-                Some(u) if Some(u) == shared_esp.as_ref() => e
+            .filter(|e| {
+                let rot_loader = e
                     .path
                     .as_deref()
-                    .is_some_and(|p| p.to_ascii_lowercase().starts_with("\\efi\\rot\\")),
-                _ => false,
+                    .is_some_and(|p| p.to_ascii_lowercase().starts_with("\\efi\\rot\\"));
+                let on_rot_esp = e.partuuid.is_some() && e.partuuid == rot_esp;
+                let deleted_target = e.partuuid.as_ref().is_some_and(|u| deleted.contains(u));
+                deleted_target
+                    || (rot_loader && on_rot_esp)
+                    || (rot_loader && e.partuuid.is_none() && labels.contains(&e.label.as_str()))
             })
             .cloned()
             .collect()
     } else {
         Vec::new()
     };
+    for label in labels {
+        if efi_entries.iter().any(|e| e.label == label) {
+            continue;
+        }
+        unconfirmed.push(if snap.firmware == Firmware::Uefi {
+            format!(
+                "the firmware boot entry \"{label}\": this computer's firmware does not list it (it was made on another computer, or the firmware reset its entries)"
+            )
+        } else {
+            format!(
+                "the firmware boot entry \"{label}\": this system was not started through UEFI, so the firmware's entries cannot be read; start the installation medium through UEFI to remove it"
+            )
+        });
+    }
     let bios_boot_code = if snap.firmware == Firmware::Bios {
         partitions
             .iter()

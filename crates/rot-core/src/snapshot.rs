@@ -20,7 +20,12 @@ fn base(config: &str) -> Result<Vec<String>> {
     Ok(vec!["snapper".into(), "-c".into(), config.into()])
 }
 
-pub fn create_step(config: &str, description: &str) -> Result<Step> {
+fn create(
+    config: &str,
+    description: &str,
+    cleanup: Option<&str>,
+    userdata: Option<&str>,
+) -> Result<Vec<String>> {
     if description.chars().any(char::is_control) || description.len() > 200 {
         bail!("the description must be one line of at most 200 bytes");
     }
@@ -29,13 +34,36 @@ pub fn create_step(config: &str, description: &str) -> Result<Step> {
         "create".into(),
         "--type".into(),
         "single".into(),
-        "--cleanup-algorithm".into(),
-        "number".into(),
         "--print-number".into(),
         "--description".into(),
         description.into(),
     ]);
-    Ok(Step::new("Create a snapshot", a).root())
+    if let Some(c) = cleanup {
+        a.extend(["--cleanup-algorithm".into(), c.into()]);
+    }
+    if let Some(u) = userdata {
+        if u.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            bail!("snapshot userdata must be KEY=VALUE pairs without spaces");
+        }
+        a.extend(["--userdata".into(), u.into()]);
+    }
+    Ok(a)
+}
+
+pub fn create_step(config: &str, description: &str) -> Result<Step> {
+    Ok(Step::new(
+        "Create a snapshot",
+        create(config, description, Some("number"), None)?,
+    )
+    .root())
+}
+
+pub fn known_good_step(config: &str, userdata: &str) -> Result<Step> {
+    Ok(Step::new(
+        "Snapshot this boot as the last known-good state",
+        create(config, "last known-good boot (rot)", None, Some(userdata))?,
+    )
+    .root())
 }
 
 pub fn delete_step(config: &str, numbers: &[u32], existing: &[u32]) -> Result<Step> {

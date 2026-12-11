@@ -8,6 +8,8 @@ use rot_storage::{Step, write_file_step};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 
+use crate::recovery;
+
 pub const KEYRING: &str = "rot-keyring";
 
 const TUIGREET_PACKAGE: &str = "greetd-tuigreet";
@@ -30,6 +32,8 @@ pub struct Facts {
     pub enabled_units: Vec<String>,
 
     pub keys: Vec<String>,
+
+    pub recovery: Vec<Step>,
 }
 
 fn greeter_of(conf: &str) -> Option<Greeter> {
@@ -122,6 +126,7 @@ impl Facts {
             })
             .map(str::to_string)
             .collect();
+        let snapshots = rot_storage::snapshot::list(Path::new("/.snapshots")).unwrap_or_default();
         Ok(Facts {
             rot_packages,
             installed,
@@ -130,6 +135,7 @@ impl Facts {
             greetd_owners,
             enabled_units,
             keys,
+            recovery: recovery::removal_steps(&snapshots),
         })
     }
 }
@@ -232,6 +238,13 @@ pub fn plan(f: &Facts, stamp: &str) -> Result<LayerPlan> {
             ["disable", u.as_str()],
             "Only configuration was changed so far (backups next to the files). Retry.",
         ));
+    }
+    if !f.recovery.is_empty() {
+        lines.push(format!(
+            "Delete Rot's last known-good boot entry, its kernel copy in {} and the known-good snapshots.",
+            recovery::KNOWN_GOOD_DIR
+        ));
+        steps.extend(f.recovery.iter().cloned());
     }
     let mut args = vec![
         "-Rs".to_string(),

@@ -10,7 +10,6 @@ license=(GPL-3.0-or-later)
 makedepends=(cargo python librsvg libinput seatd mesa libxkbcommon systemd-libs libdrm fontconfig wayland libheif lcms2 clang pkgconf mpv libglvnd)
 options=(!lto !debug !strip)
 source=("$pkgbase-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
 
 prepare() {
   cd "$pkgbase-$pkgver"
@@ -78,7 +77,7 @@ package_rot-cli() {
   install -Dm644 completions/rot.bash "$pkgdir/usr/share/bash-completion/completions/rot"
   install -Dm644 completions/rot.zsh "$pkgdir/usr/share/zsh/site-functions/_rot"
   install -Dm644 completions/rot.fish "$pkgdir/usr/share/fish/vendor_completions.d/rot.fish"
-  install -Dm644 arch/systemd/rot-update-check.{service,timer} -t "$pkgdir/usr/lib/systemd/system"
+  install -Dm644 arch/systemd/rot-{update-check,known-good}.{service,timer} -t "$pkgdir/usr/lib/systemd/system"
   install -Dm644 arch/systemd/rot-charge-limit.service -t "$pkgdir/usr/lib/systemd/system"
   install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
   ln -s ../rot-charge-limit.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/rot-charge-limit.service"

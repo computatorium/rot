@@ -99,6 +99,17 @@ def cross_package_env(arch: str) -> tuple[dict[str, str], list[str]]:
     prebuilt = {"ROT_PREBUILT_DIR": str(TARGET / CROSS_TRIPLE), "ROT_NATIVE_ROT": str(TARGET / "release" / "rot")}
     return prebuilt, ["--config", str(conf), "--nodeps"]
 
+CHECKSUMS = re.compile(r"^(?:ck|md5|sha1|sha224|sha256|sha384|sha512|b2)sums(?:_\w+)?=", re.M)
+
+def with_checksum(pkgbuild: Path, digest: str) -> str:
+    text = pkgbuild.read_text()
+    if CHECKSUMS.search(text):
+        die(f"{pkgbuild}: remove its checksum array; `rot-dev packages` writes the sha256 of the source it builds")
+    staged, n = re.subn(r"^(source=\(.*?\))$", rf"\1\nsha256sums=('{digest}')", text, count=1, flags=re.M | re.S)
+    if n != 1:
+        die(f"{pkgbuild}: no source=(...) line to verify")
+    return staged
+
 def cmd_packages(args: argparse.Namespace) -> None:
     require_unprivileged()
     with exclusive("packages"):
@@ -120,9 +131,7 @@ def build_packages(args: argparse.Namespace) -> None:
         work.mkdir(parents=True)
         tarball = work / f"{base}-{ver}.tar.gz"
         run(["git", "-C", ROOT, "archive", "--format=tar.gz", f"--prefix={base}-{ver}/", "-o", tarball, "HEAD"])
-        digest = hashlib.sha256(tarball.read_bytes()).hexdigest()
-        text = re.sub(r"^sha256sums=.*$", f"sha256sums=('{digest}')", pkgbuild.read_text(), flags=re.M)
-        (work / "PKGBUILD").write_text(text)
+        (work / "PKGBUILD").write_text(with_checksum(pkgbuild, hashlib.sha256(tarball.read_bytes()).hexdigest()))
 
         for extra in pkgdir.iterdir():
             if extra.is_file() and extra.name != "PKGBUILD":
@@ -604,13 +613,13 @@ class Vm:
                     "-device", f"virtio-blk-pci,drive=d{i},serial={self.serial_of(d)},bootindex={first_index + i}"]
         return out
 
-    def firmware(self, bios: bool, vars_name: str, fresh: bool) -> list[str]:
+    def firmware(self, bios: bool) -> list[str]:
         if bios:
             return []
         if not OVMF_CODE.is_file():
             die("UEFI firmware missing: install edk2-ovmf")
-        vars_file = self.path(vars_name)
-        if fresh or not vars_file.is_file():
+        vars_file = self.path("vars.fd")
+        if not vars_file.is_file():
             shutil.copyfile(OVMF_VARS, vars_file)
         return ["-drive", f"if=pflash,format=raw,readonly=on,file={OVMF_CODE}",
                 "-drive", f"if=pflash,format=raw,file={vars_file}"]
@@ -761,7 +770,7 @@ class Vm:
 
         drives = ["-drive", f"file={self.path('disk.qcow2')},if=none,id=sys",
                   "-device", "virtio-blk-pci,drive=sys,bootindex=0", *self.disk_args(self.disks(), 1)]
-        self.start([*self.firmware(bios, "vars.fd", False), *self.seed(), *drives], ssh=True)
+        self.start([*self.firmware(bios), *self.seed(), *drives], ssh=True)
         self.wait_ssh()
 
     def boot_iso(self, iso: Path, bios: bool) -> None:
@@ -771,7 +780,7 @@ class Vm:
         self.dir.mkdir(parents=True, exist_ok=True)
         cd = ["-drive", f"file={iso},media=cdrom,if=none,id=cd,readonly=on",
               "-device", "virtio-scsi-pci", "-device", "scsi-cd,drive=cd,bootindex=0"]
-        self.start([*self.firmware(bios, "vars.fd", True), *cd, *self.disk_args(self.disks(), 1),
+        self.start([*self.firmware(bios), *cd, *self.disk_args(self.disks(), 1),
                     *SERIAL_CREDENTIALS], ssh=False)
         note(f"booting {iso.name}; drive it with `vm console`, `vm serial`, `vm keys` and `vm shot` "
              f"(serial log: {self.path('serial.log')})")
@@ -779,8 +788,7 @@ class Vm:
     def boot_disk(self, disk: Path, bios: bool) -> None:
         if not disk.is_file():
             die(f"{disk} does not exist")
-        vars_name = f"vars-{disk.stem}.fd"
-        self.start([*self.firmware(bios, vars_name, False), *self.disk_args([disk], 0), *SERIAL_CREDENTIALS],
+        self.start([*self.firmware(bios), *self.disk_args([disk], 0), *SERIAL_CREDENTIALS],
                    ssh=False)
         note(f"booting {disk.name}; serial log: {self.path('serial.log')}")
 
@@ -984,7 +992,7 @@ def cmd_vm(args: argparse.Namespace) -> None:
             vm.down()
         case "reset":
             vm.down()
-            for f in [vm.path("disk.qcow2"), *vm.disks(), *vm.dir.glob("vars*.fd")]:
+            for f in [vm.path("disk.qcow2"), *vm.disks(), vm.path("vars.fd")]:
                 f.unlink(missing_ok=True)
         case _:
             die(f"unknown vm action {args.action}")
@@ -1145,6 +1153,8 @@ def packaging_problems(pkgbuild: str, catalog: dict[str, Any], ui_apps: set[str]
             problems.append(f"package_{name}() is missing from the PKGBUILD")
         elif not re.search(rf"^\s*_rot_ui_app {re.escape(name)} ", body.group(1), re.M):
             problems.append(f"package_{name}() does not call _rot_ui_app {name} <Name>")
+    if CHECKSUMS.search(pkgbuild):
+        problems.append("the PKGBUILD has a checksum array; `rot-dev packages` writes the real sha256 of the source it builds")
     problems += codec_link_problems(pkgbuild)
     return problems
 

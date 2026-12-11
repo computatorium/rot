@@ -6,12 +6,14 @@ use rot_core::catalog::{Catalog, Repository, Selection, Source};
 use rot_core::greeter::{self, Greeter};
 use rot_storage::plan::{BootLocation, Plan, Role};
 use rot_storage::receipt::RECEIPT_PATH;
+use rot_storage::remove::EFI_ENTRY_PREFIX;
 use rot_storage::{
     DeviceCheck, Filesystem, Firmware, LUKS_SECRET, Receipt, Step, Swap, write_file_step,
 };
 
 use crate::config::{Facts, InstallConfig};
 use crate::files::{self, ConfRepo, FsEntry, Kernel, RootSpec};
+use crate::recovery;
 use crate::secure::{self, Op};
 
 pub const USER_SECRET: &str = "user";
@@ -889,11 +891,21 @@ impl<'a> Install<'a> {
                     for (k, fallback) in self.boot_entries() {
                         v.push(r.note(
                             r.write(
-                                &format!("/boot/loader/entries/{}", k.entry_name(fallback)),
+                                &format!("{}/{}", recovery::ENTRIES, k.entry_name(fallback)),
                                 &files::loader_entry(k, cmdline, fallback),
                                 0o644,
                             ),
                             "the boot menu lacks this entry",
+                        ));
+                    }
+                    if let Some(k) = self.kernels.first() {
+                        v.push(r.note(
+                            r.write(
+                                &format!("{}/{}", recovery::ENTRIES, recovery::RESCUE_ENTRY),
+                                &recovery::rescue_entry(k, cmdline),
+                                0o644,
+                            ),
+                            "the boot menu has no rescue mode entry",
                         ));
                     }
                 }
@@ -908,7 +920,10 @@ impl<'a> Install<'a> {
                     ),
                 };
                 let gc = files::grub_cmdline(cmdline);
-                let mut vars = vec![("GRUB_CMDLINE_LINUX", gc.as_str())];
+                let mut vars = vec![
+                    ("GRUB_CMDLINE_LINUX", gc.as_str()),
+                    ("GRUB_DISABLE_RECOVERY", "false"),
+                ];
 
                 if self.plan.luks.is_some() && self.plan.boot == BootLocation::RootFs {
                     vars.push(("GRUB_ENABLE_CRYPTODISK", "y"));
@@ -1030,7 +1045,7 @@ impl<'a> Install<'a> {
     pub fn receipt(&self) -> Result<Receipt> {
         let i = &self.inputs;
         let mut rc = Receipt::from_plan(self.plan, i.rot_version, i.created);
-        let entries: Vec<String> = self
+        let mut entries: Vec<String> = self
             .boot_entries()
             .into_iter()
             .map(|(k, fb)| {
@@ -1041,6 +1056,9 @@ impl<'a> Install<'a> {
                 }
             })
             .collect();
+        if !self.unified() && !self.boot.is_grub() {
+            entries.push(recovery::RESCUE_ENTRY.into());
+        }
         let mut esp_paths = Vec::new();
         match &self.boot {
             Bootloader::SystemdBoot => {
@@ -1057,7 +1075,7 @@ impl<'a> Install<'a> {
                     .iter()
                     .map(|e| format!("systemd-boot:{e}"))
                     .collect();
-                rc.boot_entries.push("efi-boot-entry:Rot".into());
+                rc.boot_entries.push(format!("{EFI_ENTRY_PREFIX}Rot"));
                 esp_paths.push(format!("EFI/rot/systemd-boot{}.efi", self.efi_arch()));
                 if self.plan.esp_loader_conf {
                     esp_paths.push("loader/loader.conf".into());
@@ -1071,7 +1089,7 @@ impl<'a> Install<'a> {
             } => {
                 rc.boot_entries = vec![
                     "grub:/boot/grub/grub.cfg".into(),
-                    "efi-boot-entry:rot".into(),
+                    format!("{EFI_ENTRY_PREFIX}rot"),
                 ];
                 esp_paths.push(format!("EFI/rot/grub{}.efi", self.efi_arch()));
             }

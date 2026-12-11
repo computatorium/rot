@@ -1,7 +1,7 @@
 use super::App;
 use super::widgets::{Menu, block, dim, text};
 use crate::flow::Screen;
-use crate::flow::disk::Group;
+use crate::flow::disk::{Group, Target};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -27,7 +27,14 @@ pub fn enter(app: &mut App) {
                 .menu
                 .settle(n, |i| groups.get(i).is_some_and(Group::enabled));
         }
-        _ => app.disk.menu.cursor = app.picks.disk.unwrap_or(0),
+        _ => {
+            app.disk.menu.cursor = app.picks.disk.unwrap_or(0);
+            let targets = app.picks.group().map(|g| g.targets.as_slice());
+            let targets = targets.unwrap_or_default();
+            app.disk.menu.settle(targets.len(), |i| {
+                targets.get(i).is_some_and(Target::enabled)
+            });
+        }
     }
 }
 
@@ -51,7 +58,7 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
             .picks
             .groups
             .get(app.disk.menu.cursor)
-            .map(|g| vec![Line::raw(g.note())])
+            .map(|g| g.note().lines().map(|l| Line::raw(l.to_string())).collect())
             .unwrap_or_default();
         ("Installation type", rows, lines)
     } else {
@@ -59,7 +66,13 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
         let rows = targets
             .unwrap_or_default()
             .iter()
-            .map(|t| Line::raw(t.row()))
+            .map(|t| {
+                if t.enabled() {
+                    Line::raw(t.row())
+                } else {
+                    Line::styled(t.row(), dim())
+                }
+            })
             .collect();
         let lines = targets
             .and_then(|t| t.get(app.disk.menu.cursor))
@@ -85,7 +98,14 @@ pub fn key(app: &mut App, k: KeyEvent) {
         app.picks.group().map_or(0, |g| g.targets.len())
     };
     let groups = &app.picks.groups;
-    let ok = |i: usize| !kind || groups.get(i).is_some_and(Group::enabled);
+    let targets = app.picks.group().map(|g| g.targets.as_slice());
+    let ok = |i: usize| {
+        if kind {
+            groups.get(i).is_some_and(Group::enabled)
+        } else {
+            targets.and_then(|t| t.get(i)).is_some_and(Target::enabled)
+        }
+    };
     if app.disk.menu.key(&k, n, ok) {
         return;
     }

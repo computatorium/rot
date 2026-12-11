@@ -1,7 +1,8 @@
 use rot_core::fmt;
-use rot_storage::{Mode, Snapshot, alongside};
-use rot_sys::hw::system::Platform;
+use rot_storage::{Ids, Mode, Snapshot, alongside};
 use serde::Serialize;
+
+use crate::flow::disk::{self, Kind};
 
 #[derive(Serialize)]
 pub struct Part {
@@ -23,6 +24,8 @@ pub struct Target {
     pub max_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -48,70 +51,48 @@ pub struct Report {
     pub firmware: &'static str,
 }
 
-pub fn report(snap: &Snapshot) -> Report {
-    let spaces = alongside::spaces(snap);
+pub fn report(snap: &Snapshot, ids: &Ids) -> Report {
+    let options = disk::options(snap, ids);
     let disks = snap
         .storage
         .disks
         .iter()
         .filter(|d| d.installable())
-        .map(|d| {
-            let id = d.stable_id();
-            let mut targets = vec![Target {
-                mode: Mode::Erase { disk: id.clone() },
-                max_bytes: None,
-                note: None,
-            }];
-            for s in spaces.spaces.iter().filter(|s| s.disk_id == id) {
-                targets.push(Target {
-                    mode: Mode::Alongside {
-                        disk: s.disk_id.clone(),
-                        target: s.target.clone(),
-                    },
-                    max_bytes: Some(s.max),
-                    note: Some(s.reason.to_string()),
-                });
-            }
-            if snap.platform == Platform::AppleSilicon
-                && let Ok(regions) = rot_storage::plan::apple_regions(d)
-            {
-                for r in regions {
-                    targets.push(Target {
-                        mode: Mode::AppleFree {
-                            region_start: Some(r.start),
-                        },
-                        max_bytes: Some(r.sectors() * d.log_sec()),
-                        note: Some("space prepared by the Asahi installer".into()),
-                    });
-                }
-            }
-            Disk {
-                stable_id: id,
-                path: d.dev.path.clone(),
-                model: d.dev.model.clone(),
-                serial: d.dev.serial.clone(),
-                size_bytes: d.dev.size,
-                boot_medium: snap.boot_disk.as_deref() == Some(d.dev.kname.as_str()),
-                parts: d
-                    .parts
-                    .iter()
-                    .map(|p| Part {
-                        path: p.path.clone(),
-                        size_bytes: p.size,
-                        partuuid: p.partuuid.clone(),
-                        fstype: p.fstype.clone(),
-                        label: p.label.clone().or_else(|| p.partlabel.clone()),
-                        description: p.describe(),
-                    })
-                    .collect(),
-                targets,
-                identity: d.identity_line(),
-            }
+        .map(|d| Disk {
+            stable_id: d.stable_id(),
+            path: d.dev.path.clone(),
+            model: d.dev.model.clone(),
+            serial: d.dev.serial.clone(),
+            size_bytes: d.dev.size,
+            boot_medium: snap.boot_disk.as_deref() == Some(d.dev.kname.as_str()),
+            parts: d
+                .parts
+                .iter()
+                .map(|p| Part {
+                    path: p.path.clone(),
+                    size_bytes: p.size,
+                    partuuid: p.partuuid.clone(),
+                    fstype: p.fstype.clone(),
+                    label: p.label.clone().or_else(|| p.partlabel.clone()),
+                    description: p.describe(),
+                })
+                .collect(),
+            targets: options
+                .iter()
+                .filter(|t| t.disk == d.dev.path && t.kind != Kind::Prepared)
+                .map(|t| Target {
+                    mode: t.choice.mode.clone(),
+                    max_bytes: t.max_bytes,
+                    note: t.note.clone(),
+                    refused: t.refusal().map(str::to_string),
+                })
+                .collect(),
+            identity: d.identity_line(),
         })
         .collect();
     Report {
         disks,
-        unusable: spaces
+        unusable: alongside::spaces(snap)
             .unusable
             .iter()
             .map(|u| (u.what.clone(), u.why.to_string()))
@@ -169,6 +150,9 @@ pub fn print(r: &Report, root: bool) {
                 _ => String::new(),
             };
             println!("  mode  {what}\n        mode = {}", inline(&t.mode));
+            if let Some(why) = &t.refused {
+                println!("        not possible now: {why}");
+            }
         }
     }
     for (what, why) in &r.unusable {
