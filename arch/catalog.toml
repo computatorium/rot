@@ -450,17 +450,27 @@ only = { blender = ["pc"], obs-studio = ["pc"] }
 id = "gaming"
 name = "Gaming"
 category = "leisure"
-description = "Steam, Proton, Lutris, GameMode and MangoHud. Steam needs the multilib repository."
+description = "Steam with Proton, Wine, GameMode, MangoHud and gamescope, plus the Vulkan loaders and 32-bit audio they need. Steam needs the multilib repository."
 platforms = ["pc"]
 requires_multilib = true
-packages = ["steam", "lutris", "gamemode", "lib32-gamemode", "mangohud", "lib32-mangohud", "gamescope", "wine", "winetricks", "lib32-pipewire"]
+packages = ["steam", "gamemode", "lib32-gamemode", "mangohud", "lib32-mangohud", "gamescope", "wine", "winetricks", "protontricks", "vulkan-icd-loader", "lib32-vulkan-icd-loader", "vulkan-tools", "lib32-pipewire", "lib32-libpulse", "lib32-alsa-plugins", "ttf-liberation"]
+
+[[group]]
+id = "gaming-launchers"
+name = "Game launchers"
+category = "leisure"
+description = "Lutris for Wine and emulator libraries, Heroic for Epic, GOG and Amazon, ProtonUp-Qt for Proton builds and GOverlay to configure MangoHud."
+platforms = ["pc"]
+requires_multilib = true
+packages = ["lutris", "goverlay"]
+aur = ["heroic-games-launcher-bin", "protonup-qt"]
 
 [[group]]
 id = "game-controllers"
 name = "Game controllers"
 category = "leisure"
-description = "Controller support and remapping."
-packages = ["antimicrox"]
+description = "Controller udev rules for Xbox, PlayStation, Switch and Steam controllers, an input tester and remapping."
+packages = ["antimicrox", "evtest"]
 aur = ["game-devices-udev"]
 
 [[group]]
@@ -790,9 +800,9 @@ groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "
 [[profile]]
 id = "gaming"
 name = "Gaming"
-description = "Standard plus Steam, Proton, Lutris and 32-bit graphics."
+description = "Standard plus Steam, Proton, game launchers, controller support and 32-bit graphics."
 desktop = "rot"
-groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "security", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility", "graphics-mesa-32", "gaming", "gaming-asahi", "game-controllers", "communication"]
+groups = ["base", "kernel", "kernel-lts", "kernel-arm64", "firmware", "asahi", "rot-cli", "rot-installer", "network", "tuning", "services", "shell", "firewall", "security", "mirrors", "microcode", "console-tools", "storage-tools", "snapshots", "zram", "audio", "bluetooth", "desktop-base", "toolkits", "rot-apps", "graphics-mesa", "graphics-pc", "foot", "firefox", "multimedia", "printing", "firmware-updates", "aur-helper", "fonts-international", "accessibility", "graphics-mesa-32", "gaming", "gaming-launchers", "gaming-asahi", "game-controllers", "communication"]
 
 [[profile]]
 id = "custom"

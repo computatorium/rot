@@ -246,6 +246,47 @@ impl Component {
     }
 }
 
+pub struct Standard<'a> {
+    pub component: &'a Component,
+    pub keys: &'a KeyMap,
+    pub menu: crate::widget::Id<MenuBar>,
+    pub about: crate::About,
+}
+
+pub trait Configured: crate::StatusReport {
+    fn standard(&self) -> Standard<'_>;
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &LayerTexts);
+
+    fn bind_keys(&mut self, ui: &mut Ui) {
+        let std = self.standard();
+        if let Some(msg) = problem_line(&std.component.bind(ui, std.keys)) {
+            self.problem(ui, msg);
+        }
+    }
+
+    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
+        if let Some(e) = self.standard().component.open_preferences(ui, focus) {
+            self.problem(ui, e);
+        }
+    }
+
+    fn reconfigure(&mut self, ui: &mut Ui, texts: LayerTexts) {
+        if self.standard().component.owns(&texts) {
+            self.apply_config(ui, &texts);
+        }
+    }
+
+    fn handle_standard(&mut self, ui: &mut Ui, command: &str) -> bool {
+        if command == "preferences" {
+            self.preferences(ui, None);
+            return true;
+        }
+        let std = self.standard();
+        std.component.handle_help(ui, std.menu, &std.about, command)
+    }
+}
+
 pub fn problem_line(problems: &[Diagnostic]) -> Option<String> {
     if problems.is_empty() {
         return None;

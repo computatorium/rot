@@ -1,3 +1,4 @@
+use rot_ui::StatusReport;
 use std::collections::HashSet;
 
 use rot_ui::{Align, Column, ColumnWidth, Container, Id, Label, Layout, Space, Table, Tone, Ui};

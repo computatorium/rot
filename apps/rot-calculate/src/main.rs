@@ -9,8 +9,8 @@ use std::process::ExitCode;
 use rot_calculate::{config, engine, rates};
 
 use anyhow::{Result, anyhow};
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
 Usage: rot-calculate [EXPRESSION...] [--preferences [KEY]]
@@ -90,11 +90,10 @@ fn main() -> ExitCode {
 
 fn run(preferences: Option<Option<String>>) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
-    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Calculate", "org.rot.Calculate", 760, 560),
+            WindowSpec::sized(ui, "Calculate", "org.rot.Calculate", WindowSize::Compact),
             app::Calculator::build(ui, loaded, component, preferences),
         )
     })?;

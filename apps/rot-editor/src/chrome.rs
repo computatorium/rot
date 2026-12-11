@@ -27,6 +27,7 @@ pub fn menu_bar<'a>(recent: impl IntoIterator<Item = &'a str>, t: Toggles) -> Me
         sep(),
         item("Save", "save"),
         item("Save as\u{2026}", "save_as"),
+        item("Print\u{2026}", "print"),
         item("Save all", "save_all"),
         item("Reload", "reload"),
         sep(),
@@ -90,6 +91,9 @@ pub fn menu_bar<'a>(recent: impl IntoIterator<Item = &'a str>, t: Toggles) -> Me
         item("Find in files\u{2026}", "find_in_files"),
         sep(),
         item("Go to line\u{2026}", "goto_line"),
+        item("Go to symbol\u{2026}", "goto_symbol"),
+        item("Open file in folder\u{2026}", "quick_open"),
+        item("Command palette\u{2026}", "palette"),
     ];
     let document = vec![
         item("Language\u{2026}", "language"),

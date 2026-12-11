@@ -14,6 +14,8 @@ use rot_core::watch::{self, Batch, Guard};
 use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::MimeDb;
 use rot_desktop::thumbs::{self, Size};
+use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::{
     ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Align, App, Backdrop, ButtonRole, Cell,
     Change, ClipData, Column, ColumnWidth, Container, DialogBody, DialogButton, DialogId,
@@ -24,8 +26,9 @@ use rot_ui::{
 };
 
 use crate::Start;
+use crate::adjust::{self, Control};
 use crate::config::Config;
-use crate::edit::{self, Op, Session};
+use crate::edit::{self, Effect, Op, Session};
 use crate::folder::{Entry, Folder, Sort, Source, scan};
 use crate::load::{self, Loaded};
 use crate::strip::Strip;
@@ -104,9 +107,9 @@ enum Msg {
 }
 
 enum Tag {
-    Unsaved(Then),
     Delete(PathBuf),
     Resize,
+    Print(PathBuf),
     Save(PathBuf),
 }
 
@@ -204,6 +207,7 @@ pub struct Viewer {
     grid: Id<IconGrid<GridModel>>,
     info: Id<Table<InfoModel>>,
     info_sep: Id<Separator>,
+    adjust: adjust::Panel,
     info_rows: Rc<RefCell<Vec<(String, String)>>>,
     status: Id<StatusBar>,
 
@@ -227,6 +231,7 @@ pub struct Viewer {
     info_on: bool,
 
     session: Option<Session>,
+    unsaved: rot_ui::DirtyGuard<Then>,
     edit_gen: u64,
     edit_busy: bool,
     ratio: usize,
@@ -286,6 +291,22 @@ fn size_in(value: Option<f64>, percent: bool, of: u32) -> Option<u32> {
         v
     };
     Some((rot_base::round_step(px, 1.0) as u32).max(1))
+}
+
+struct Wallpaper(Result<(), String>);
+
+fn apply_wallpaper(path: &std::path::Path) -> Result<(), String> {
+    let done = rot_sys::process::Cmd::tool("rot")
+        .map_err(|e| format!("{e:#}"))?
+        .args(["config", "--component", "wm", "set", "background.image"])
+        .arg(path)
+        .capture(&rot_sys::cancel::CancelToken::new())
+        .map_err(|e| format!("{e:#}"))?;
+    if done.success() {
+        Ok(())
+    } else {
+        Err(done.describe_failure("Setting the desktop picture"))
+    }
 }
 
 impl Viewer {
@@ -400,6 +421,7 @@ impl Viewer {
             ),
             Layout::default().width(m.dialog_normal * 1.5),
         );
+        let adjust = adjust::Panel::build(ui, body.id());
         let status = ui.add(root, StatusBar::new(), Layout::default());
         ui.accept_drops(root, &["text/uri-list"]);
         let strip_on = cfg.image.filmstrip;
@@ -425,6 +447,7 @@ impl Viewer {
             grid,
             info,
             info_sep,
+            adjust,
             info_rows,
             status,
             folder,
@@ -449,6 +472,7 @@ impl Viewer {
             edit_busy: false,
             ratio: 0,
             cropping: false,
+            unsaved: rot_ui::DirtyGuard::new(),
             file_dialog: None,
             cfg,
             component,
@@ -481,28 +505,6 @@ impl Viewer {
             let d = v.set_fit(fit);
             a | b | c | d
         });
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
-    }
-
-    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
-    }
-
-    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn spawn<F>(&mut self, ui: &mut Ui, name: &str, job: F) -> bool
@@ -715,6 +717,9 @@ impl Viewer {
     }
 
     fn show(&mut self, ui: &mut Ui, i: usize) {
+        if self.adjust.is_open() {
+            self.adjust_close(ui);
+        }
         if let Some(e) = self.entry_at(i) {
             self.idx = Some(i);
             self.show_entry(ui, &e);
@@ -973,8 +978,7 @@ impl Viewer {
             .as_ref()
             .map(Session::summary)
             .unwrap_or_default();
-        let spec = rot_ui::confirm_discard(&[format!("{name} ({edits})")]);
-        ui.open_dialog_tagged(spec, Tag::Unsaved(then));
+        self.unsaved.ask(ui, &[format!("{name} ({edits})")], then);
         false
     }
 
@@ -1074,6 +1078,10 @@ impl Viewer {
             "flip_v",
             "crop",
             "resize",
+            "adjust",
+            "grayscale",
+            "sepia",
+            "invert",
         ] {
             self.enable(ui, cmd, editable);
         }
@@ -1500,6 +1508,65 @@ impl Viewer {
         .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
         .button(DialogButton::new(OK, "Resize", ButtonRole::Primary));
         ui.open_dialog_tagged(spec, Tag::Resize);
+    }
+
+    fn print_dialog(&mut self, ui: &mut Ui) {
+        if self.dirty() {
+            self.problem(ui, "Save the picture before printing it.");
+            return;
+        }
+        if !rot_desktop::printers::can_submit() {
+            self.problem(
+                ui,
+                "No print system found: install CUPS so that lp is available.",
+            );
+            return;
+        }
+        if let Some(e) = self.target(ui) {
+            ui.open_dialog_tagged(rot_ui::print_dialog(false), Tag::Print(e.path));
+        }
+    }
+
+    fn set_wallpaper(&mut self, ui: &mut Ui) {
+        let Some(e) = self.target(ui) else {
+            self.say(ui, "There is no picture to use.");
+            return;
+        };
+        if let Some(w) = self.waker.clone() {
+            let path = e.path;
+            if let Err(err) = w.spawn_job("wallpaper", move || Wallpaper(apply_wallpaper(&path))) {
+                self.problem(ui, format!("Cannot start the worker: {err}."));
+            }
+        }
+    }
+
+    fn adjust_open(&mut self, ui: &mut Ui) {
+        if self.adjust.is_open() {
+            self.adjust_close(ui);
+        } else if self.can_edit(ui) {
+            self.adjust.open(ui, self.view);
+        }
+    }
+
+    fn adjust_close(&mut self, ui: &mut Ui) {
+        self.adjust.close(ui, self.view);
+    }
+
+    fn adjust_event(&mut self, ui: &mut Ui, control: Control) {
+        match control {
+            Control::Slider => self.adjust.show_preview(ui, self.view),
+            Control::Reset => self.adjust.reset(ui, self.view),
+            Control::Cancel => self.adjust_close(ui),
+            Control::Apply => {
+                let values = self.adjust.values(ui);
+                self.adjust_close(ui);
+                if values.is_neutral() {
+                    self.say(ui, "The colours did not change.");
+                } else {
+                    self.edit(ui, Step::Do(Op::Adjust(values)));
+                }
+            }
+        }
     }
 
     fn resized(&mut self, ui: &mut Ui, r: &DialogResult) {
@@ -2038,10 +2105,16 @@ impl Viewer {
                 }
             }
             "resize" => self.resize_dialog(ui),
+            "adjust" => self.adjust_open(ui),
+            "grayscale" => self.edit(ui, Step::Do(Op::Effect(Effect::Grayscale))),
+            "sepia" => self.edit(ui, Step::Do(Op::Effect(Effect::Sepia))),
+            "invert" => self.edit(ui, Step::Do(Op::Effect(Effect::Invert))),
             "undo" => self.edit(ui, Step::Undo),
             "redo" => self.edit(ui, Step::Redo),
             "save" => self.save(ui),
             "save_as" => self.save_as(ui),
+            "print" => self.print_dialog(ui),
+            "set_wallpaper" => self.set_wallpaper(ui),
             "open" => self.open_dialog(ui, FileKind::Open),
             "open_folder" => self.open_dialog(ui, FileKind::Folder),
             "refresh" => {
@@ -2055,13 +2128,7 @@ impl Viewer {
             "copy" => self.copy_image(ui),
             "open_map" => self.open_map(ui),
             "delete" => self.delete_target(ui),
-            "preferences" => self.preferences(ui, None),
-            c if self.component.handle_help(
-                ui,
-                self.menu,
-                &rot_ui::about!("Image", "image-x-generic"),
-                c,
-            ) => {}
+            c if self.handle_standard(ui, c) => {}
             c if let Some(choice) = rot_ui::recent_choice(c) => self.recent_choice(ui, choice),
             "sort.name" => self.sort(ui, Some(Sort::Name), None),
             "sort.modified" => self.sort(ui, Some(Sort::Modified), None),
@@ -2090,6 +2157,30 @@ impl Viewer {
     }
 
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, result: DialogResult) {
+        if let Some((verdict, then)) = self.unsaved.answer(id, &result) {
+            match verdict {
+                Some(rot_ui::Verdict::Discard) => {
+                    self.session = None;
+                    if let Some(first) = self
+                        .shown
+                        .as_ref()
+                        .and_then(|s| s.loaded.images.first().cloned())
+                    {
+                        ui.update(self.view, |v| v.set_image(Some(first)));
+                    }
+                    self.sync_all(ui);
+                    self.run_then(ui, then);
+                }
+                Some(rot_ui::Verdict::Save) => {
+                    if let Some(s) = &self.session {
+                        let path = s.path.clone();
+                        self.write(ui, path, then);
+                    }
+                }
+                None => {}
+            }
+            return;
+        }
         if let Some((fid, kind)) = self.file_dialog
             && fid == id
         {
@@ -2105,25 +2196,6 @@ impl Viewer {
             return;
         };
         match tag {
-            Tag::Unsaved(then) => {
-                if result.is(rot_ui::DISCARD_DISCARD) {
-                    self.session = None;
-                    if let Some(first) = self
-                        .shown
-                        .as_ref()
-                        .and_then(|s| s.loaded.images.first().cloned())
-                    {
-                        ui.update(self.view, |v| v.set_image(Some(first)));
-                    }
-                    self.sync_all(ui);
-                    self.run_then(ui, then);
-                } else if result.is(rot_ui::DISCARD_SAVE)
-                    && let Some(s) = &self.session
-                {
-                    let path = s.path.clone();
-                    self.write(ui, path, then);
-                }
-            }
             Tag::Delete(path) => {
                 if result.is(MESSAGE_CONFIRM) {
                     self.do_delete(ui, &path);
@@ -2132,6 +2204,19 @@ impl Viewer {
             Tag::Resize => {
                 if result.is(OK) {
                     self.resized(ui, &result);
+                }
+            }
+            Tag::Print(path) => {
+                if result.is(rot_ui::PRINT_OK) {
+                    let job = rot_ui::PrintJob::from_result(&result);
+                    self.say(ui, "Printing\u{2026}");
+                    if let Some(w) = self.waker.clone()
+                        && let Err(e) = w.spawn_job("print", move || {
+                            rot_desktop::printers::submit(&path, &job.pages, job.copies)
+                        })
+                    {
+                        self.problem(ui, format!("Cannot start the print worker: {e}."));
+                    }
                 }
             }
             Tag::Save(path) => {
@@ -2143,7 +2228,9 @@ impl Viewer {
     }
 
     fn escape(&mut self, ui: &mut Ui) {
-        if self.cropping {
+        if self.adjust.is_open() {
+            self.adjust_close(ui);
+        } else if self.cropping {
             self.set_crop(ui, false);
         } else if self.slideshow {
             self.slide_stop(ui);
@@ -2159,38 +2246,6 @@ impl Viewer {
         if let Some(i) = row {
             self.set_browser(ui, false);
             self.goto(ui, i);
-        }
-    }
-
-    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let problem = problem_line(&loaded.problems);
-        let old = std::mem::replace(&mut self.cfg, loaded.value);
-        self.bind_keys(ui);
-        if old.image.cache_mb != self.cfg.image.cache_mb {
-            self.cache = Lru::new(self.cfg.cache_bytes());
-        }
-        if old.image.filmstrip != self.cfg.image.filmstrip {
-            self.strip_on = self.cfg.image.filmstrip;
-        }
-        if old.image.info != self.cfg.image.info {
-            self.info_on = self.cfg.image.info;
-        }
-        if (old.image.sort.as_str(), old.image.sort_desc)
-            != (self.cfg.image.sort.as_str(), self.cfg.image.sort_desc)
-        {
-            self.sort(
-                ui,
-                Some(Sort::parse(&self.cfg.image.sort)),
-                Some(self.cfg.image.sort_desc),
-            );
-        }
-        self.apply_view_config(ui);
-        self.sync_layout(ui);
-        self.sync_menu(ui);
-        match problem {
-            Some(p) => self.problem(ui, p),
-            None => self.say(ui, "Preferences reloaded."),
         }
     }
 
@@ -2221,6 +2276,8 @@ fn menu_bar(cfg: &Config, recent: &Recent, toolbar: bool) -> MenuBar {
             MenuItem::separator(),
             MenuItem::new("Save", "save"),
             MenuItem::new("Save as\u{2026}", "save_as"),
+            MenuItem::new("Print\u{2026}", "print"),
+            MenuItem::new("Set as desktop picture", "set_wallpaper"),
             MenuItem::separator(),
         ]
         .into_iter()
@@ -2246,6 +2303,16 @@ fn menu_bar(cfg: &Config, recent: &Recent, toolbar: bool) -> MenuBar {
             MenuItem::new("Crop", "crop").checkable(false),
             MenuItem::submenu("Crop ratio", Menu::new(ratios)),
             MenuItem::new("Resize\u{2026}", "resize"),
+            MenuItem::separator(),
+            MenuItem::new("Adjust colours\u{2026}", "adjust"),
+            MenuItem::submenu(
+                "Colour effect",
+                Menu::new(vec![
+                    MenuItem::new("Grayscale", "grayscale"),
+                    MenuItem::new("Sepia", "sepia"),
+                    MenuItem::new("Invert colours", "invert"),
+                ]),
+            ),
         ],
         view: vec![
             MenuItem::new("Fit to window", "zoom_fit").radio(1, cfg.fit() == Fit::Window),
@@ -2382,11 +2449,23 @@ impl App for Viewer {
                         }
                         ui.update(self.strip, |_| Change::Paint);
                     }
-                    Err(other) => {
-                        if let Ok(f) = other.downcast::<JobFailed>() {
-                            self.problem(ui, f.to_string());
-                        }
-                    }
+                    Err(other) => match other.downcast::<Wallpaper>() {
+                        Ok(done) => match done.0 {
+                            Ok(()) => self.say(ui, "Desktop picture changed."),
+                            Err(e) => self.problem(ui, e),
+                        },
+                        Err(other) => match other.downcast::<rot_desktop::printers::Printed>() {
+                            Ok(printed) => match printed.into_report() {
+                                Ok(done) => self.say(ui, done),
+                                Err(e) => self.problem(ui, e),
+                            },
+                            Err(other) => {
+                                if let Ok(f) = other.downcast::<JobFailed>() {
+                                    self.problem(ui, f.to_string());
+                                }
+                            }
+                        },
+                    },
                 }
                 return;
             }
@@ -2428,9 +2507,7 @@ impl App for Viewer {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.config_reloaded(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn key(&mut self, _ui: &mut Ui, _k: &KeyPress) -> bool {
@@ -2471,6 +2548,11 @@ impl App for Viewer {
             Event::RowSelected(w, _) if w == self.grid.id() => {
                 self.sync_menu(ui);
             }
+            Event::Changed(w) | Event::Clicked(w) if self.adjust.control(w).is_some() => {
+                if let Some(c) = self.adjust.control(w) {
+                    self.adjust_event(ui, c);
+                }
+            }
             Event::Changed(w) if w == self.view.id() => {
                 self.sync_status(ui);
                 self.sync_menu(ui);
@@ -2480,6 +2562,55 @@ impl App for Viewer {
             }
             Event::Dropped(_, data, _) => self.dropped(ui, &data),
             _ => {}
+        }
+    }
+}
+
+impl StatusReport for Viewer {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Viewer {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: rot_ui::about!("Image", "image-x-generic"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        self.bind_keys(ui);
+        if old.image.cache_mb != self.cfg.image.cache_mb {
+            self.cache = Lru::new(self.cfg.cache_bytes());
+        }
+        if old.image.filmstrip != self.cfg.image.filmstrip {
+            self.strip_on = self.cfg.image.filmstrip;
+        }
+        if old.image.info != self.cfg.image.info {
+            self.info_on = self.cfg.image.info;
+        }
+        if (old.image.sort.as_str(), old.image.sort_desc)
+            != (self.cfg.image.sort.as_str(), self.cfg.image.sort_desc)
+        {
+            self.sort(
+                ui,
+                Some(Sort::parse(&self.cfg.image.sort)),
+                Some(self.cfg.image.sort_desc),
+            );
+        }
+        self.apply_view_config(ui);
+        self.sync_layout(ui);
+        self.sync_menu(ui);
+        match problem {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
         }
     }
 }

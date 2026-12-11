@@ -3,7 +3,8 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 
 use crate::geom::{Bounds, PxRect, px};
 use crate::theme::Tone;
-use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
+use crate::ui::Ui;
+use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Id, Input, PaintCx, Role, Widget};
 
 use super::progress::{Sweep, paint_bar};
 use super::{control_frame_ring, text_origin, within};
@@ -43,6 +44,13 @@ pub struct StatusBar {
     cancel_b: Option<Bounds>,
     cancel_hover: bool,
     cancel_pressed: bool,
+    expiry: Option<Expiry>,
+}
+
+#[derive(Clone, Copy)]
+enum Expiry {
+    After(std::time::Duration),
+    Armed(crate::TimerId),
 }
 
 impl Default for StatusBar {
@@ -62,6 +70,7 @@ impl StatusBar {
             cancel_b: None,
             cancel_hover: false,
             cancel_pressed: false,
+            expiry: None,
         }
     }
     pub fn message(&self) -> Option<(&str, Tone)> {
@@ -69,12 +78,25 @@ impl StatusBar {
     }
 
     pub fn set_message(&mut self, text: impl Into<String>, tone: Tone) -> bool {
+        self.expiry = None;
         let m = Some((text.into(), tone));
         let changed = m != self.message;
         self.message = m;
         changed
     }
+    pub fn set_message_for(
+        &mut self,
+        text: impl Into<String>,
+        tone: Tone,
+        lifetime: std::time::Duration,
+    ) -> bool {
+        self.expiry = Some(Expiry::After(lifetime));
+        self.message = Some((text.into(), tone));
+        true
+    }
+
     pub fn clear_message(&mut self) -> bool {
+        self.expiry = None;
         self.message.take().is_some()
     }
 
@@ -145,6 +167,17 @@ impl StatusBar {
 impl Widget for StatusBar {
     fn changed(&mut self, cx: &mut Cx<'_>) {
         self.sweep.changed(self.sweeping(), cx);
+        if let Some(Expiry::After(lifetime)) = self.expiry {
+            self.expiry = Some(Expiry::Armed(cx.set_timer(lifetime)));
+        }
+    }
+
+    fn timer(&mut self, cx: &mut Cx<'_>, id: crate::TimerId) {
+        if matches!(self.expiry, Some(Expiry::Armed(armed)) if armed == id) {
+            self.expiry = None;
+            self.message = None;
+            cx.repaint();
+        }
     }
 
     fn frame(&mut self, cx: &mut Cx<'_>, t: FrameTime) {
@@ -318,4 +351,30 @@ impl Widget for StatusBar {
             ..Access::default()
         }
     }
+}
+
+const SAY_LIFETIME: std::time::Duration = std::time::Duration::from_secs(6);
+
+const PROBLEM_LIFETIME: std::time::Duration = std::time::Duration::from_secs(12);
+
+pub trait StatusReport {
+    fn status_bar(&self) -> Id<StatusBar>;
+
+    fn say(&self, ui: &mut Ui, text: impl Into<String>) {
+        let text = one_line(&text.into());
+        ui.update(self.status_bar(), |s| {
+            s.set_message_for(text, Tone::Normal, SAY_LIFETIME)
+        });
+    }
+
+    fn problem(&self, ui: &mut Ui, text: impl Into<String>) {
+        let text = one_line(&text.into());
+        ui.update(self.status_bar(), |s| {
+            s.set_message_for(text, Tone::Urgent, PROBLEM_LIFETIME)
+        });
+    }
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

@@ -20,8 +20,8 @@ mod views;
 mod watch;
 
 use anyhow::Result;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 const USAGE: &str = "\
 Usage: rot-explorer [--preferences [KEY]] [FOLDER | FILE | trash:]
@@ -58,11 +58,10 @@ fn main() {
 
 fn run(start: Option<std::ffi::OsString>, preferences: Option<Option<String>>) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)?;
-    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Explorer", "org.rot.Explorer", 1000, 640),
+            WindowSpec::sized(ui, "Explorer", "org.rot.Explorer", WindowSize::Standard),
             app::Explorer::build(ui, loaded, component, start.as_deref(), preferences),
         )
     })?;

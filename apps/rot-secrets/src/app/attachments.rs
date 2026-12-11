@@ -1,3 +1,4 @@
+use rot_ui::StatusReport;
 use rot_ui::{
     Align, Button, ButtonStyle, DialogResult, FILE_OK, FileDialog, Id, Label, Layout, Space, Tone,
     Ui, WidgetId,

@@ -248,6 +248,27 @@ label = "Go to line"
 menu = "Edit"
 
 [[command]]
+name = "quick_open"
+chord = "Ctrl+Alt+P"
+scope = "global"
+label = "Open file in folder"
+menu = "Edit"
+
+[[command]]
+name = "palette"
+chord = "Ctrl+Shift+P"
+scope = "global"
+label = "Command palette"
+menu = "Edit"
+
+[[command]]
+name = "goto_symbol"
+chord = "Ctrl+Alt+O"
+scope = "global"
+label = "Go to symbol"
+menu = "Edit"
+
+[[command]]
 name = "toggle_comment"
 chord = "Ctrl+/"
 scope = "global"

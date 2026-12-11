@@ -335,6 +335,41 @@ label = "Resize"
 menu = "Edit"
 
 [[command]]
+name = "adjust"
+chord = ""
+scope = "focused"
+label = "Adjust colours"
+menu = "Edit"
+
+[[command]]
+name = "grayscale"
+chord = ""
+scope = "focused"
+label = "Grayscale"
+menu = "Edit"
+
+[[command]]
+name = "set_wallpaper"
+chord = ""
+scope = "focused"
+label = "Set as desktop picture"
+menu = "File"
+
+[[command]]
+name = "sepia"
+chord = ""
+scope = "focused"
+label = "Sepia"
+menu = "Edit"
+
+[[command]]
+name = "invert"
+chord = ""
+scope = "focused"
+label = "Invert colours"
+menu = "Edit"
+
+[[command]]
 name = "open_folder"
 chord = "Ctrl+Shift+O"
 scope = "global"

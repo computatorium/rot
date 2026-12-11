@@ -12,8 +12,8 @@ use std::process::ExitCode;
 
 use anyhow::{Result, bail};
 use rot_theme::Rgba;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
 Usage: rot-color [COLOR] [--preferences [KEY]]
@@ -89,7 +89,7 @@ fn run(initial: Option<Rgba>, preferences: Option<Option<String>>) -> Result<()>
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Color", "org.rot.Color", 760, 720),
+            WindowSpec::sized(ui, "Color", "org.rot.Color", WindowSize::Compact),
             app::ColorApp::build(ui, loaded, component, initial, preferences),
         )
     })?;

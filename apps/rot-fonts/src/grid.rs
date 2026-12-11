@@ -118,6 +118,11 @@ impl CanvasDelegate for Grid {
         self.offset_y = offset.1;
         self.view_h = cx.bounds.h();
         let colors = cx.theme.tokens.colors.clone();
+        let (tint, on_tint) = if cx.focused && cx.window_focused {
+            (colors.selection, colors.selection_text)
+        } else {
+            (cx.theme.tokens.selection_quiet, colors.text)
+        };
         let scale = cx.scale;
         let origin = (cx.bounds.x0 - offset.0, cx.bounds.y0 - offset.1);
         let to_px = |b: Bounds| rot_base::snap(b.translate(origin.0, origin.1), scale);
@@ -142,7 +147,7 @@ impl CanvasDelegate for Grid {
                 let cell = to_px(Bounds::new(x, y, x + self.cell, y + self.cell));
                 let selected = self.selected == Some(i);
                 if selected {
-                    cx.painter.fill(cell, colors.selection);
+                    cx.painter.fill(cell, tint);
                 }
                 let mut right = cell;
                 right.x0 = right.x1 - line;
@@ -154,11 +159,7 @@ impl CanvasDelegate for Grid {
                 let gx = x + (self.cell - l.width()).max(0.0) / 2.0;
                 let gy = y + (self.cell - l.height()).max(0.0) / 2.0;
                 let p = to_px(Bounds::new(gx, gy, gx + l.width(), gy + l.height()));
-                let ink = if selected {
-                    colors.selection_text
-                } else {
-                    colors.text
-                };
+                let ink = if selected { on_tint } else { colors.text };
                 cx.painter.text(cx.text, &l, p.x0 as f32, p.y0 as f32, ink);
             }
         }

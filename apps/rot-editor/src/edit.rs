@@ -1,12 +1,14 @@
+use rot_ui::standard::Configured;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use rot_ui::StatusReport;
 use rot_ui::{
-    Case, ClipData, Event, FileDialog, FindOpts, Mark, Matcher, ProgressState, RecentChoice,
-    SortOpts, TextArea, Ui, WidgetId,
+    Case, ClipData, Event, FileDialog, FindOpts, Mark, Matcher, ProgressState, QUICK_KEY,
+    QuickItem, QuickPick, RecentChoice, SortOpts, TextArea, Ui, WidgetId,
 };
 
 use crate::app::{After, Editor, OpenReq, Pending, Target};
@@ -18,6 +20,8 @@ use crate::page::Split;
 use crate::search::{self, Query};
 use crate::syntax::{self, PLAIN};
 use crate::words;
+
+const QUICK_OPEN_LIMIT: usize = 50_000;
 
 const MAX_MARKS: usize = 20_000;
 
@@ -332,6 +336,10 @@ impl Editor {
                     .unwrap_or((1, 1));
                 self.dialog(ui, dialogs::goto(line, lines), Pending::Goto);
             }
+            "print" => self.print_dialog(ui),
+            "goto_symbol" => self.goto_symbol(ui),
+            "quick_open" => self.quick_open(ui),
+            "palette" => self.palette(ui),
             "find" => self.show_find(ui, false),
             "find_next" => self.find_step(ui, true),
             "find_previous" => self.find_step(ui, false),
@@ -428,13 +436,7 @@ impl Editor {
                 self.apply_options(ui, i);
                 self.refresh_status(ui);
             }
-            "preferences" => self.preferences(ui, None),
-            c if self.component.handle_help(
-                ui,
-                self.menu,
-                &rot_ui::about!("Editor", "accessories-text-editor"),
-                c,
-            ) => {}
+            c if self.handle_standard(ui, c) => {}
             _ => {}
         }
     }
@@ -630,6 +632,106 @@ impl Editor {
             dialogs::choice("Language", "Syntax highlighting", items, sel),
             Pending::Language,
         );
+    }
+
+    fn goto_symbol(&mut self, ui: &mut Ui) {
+        let Some(text) = self.read_view(ui, self.active, |t| t.text()) else {
+            return;
+        };
+        let symbols = self
+            .page()
+            .and_then(|p| p.syntax.as_ref())
+            .map(|syn| self.sets.symbols(syn, &text))
+            .unwrap_or_default();
+        if symbols.is_empty() {
+            self.say(ui, "This document has no symbols the language defines.");
+            return;
+        }
+        let cursor = self
+            .read_view(ui, self.active, |t| t.line_col().0 + 1)
+            .unwrap_or(1);
+        let selected = symbols.iter().rposition(|s| s.line <= cursor);
+        let items = symbols
+            .iter()
+            .map(|s| {
+                QuickItem::new(s.name.as_str()).detail(format!(
+                    "{} \u{b7} line {}",
+                    s.kind.label(),
+                    s.line
+                ))
+            })
+            .collect();
+        let lines = symbols.iter().map(|s| s.line).collect();
+        let pick = QuickPick::new("Go to symbol", items)
+            .placeholder("Symbol name")
+            .selected(selected);
+        self.dialog(ui, pick.spec(), Pending::Symbol(lines));
+    }
+
+    fn print_dialog(&mut self, ui: &mut Ui) {
+        let Some(p) = self.page() else { return };
+        let Some(path) = p.path.clone() else {
+            self.problem(ui, "Save the document before printing it.");
+            return;
+        };
+        if p.modified {
+            self.problem(ui, "Save the document before printing it.");
+            return;
+        }
+        if !rot_desktop::printers::can_submit() {
+            self.problem(
+                ui,
+                "No print system found: install CUPS so that lp is available.",
+            );
+            return;
+        }
+        self.dialog(ui, rot_ui::print_dialog(true), Pending::Print(path));
+    }
+
+    fn quick_open(&mut self, ui: &mut Ui) {
+        let mut files: Vec<PathBuf> = ignore::WalkBuilder::new(&self.folder)
+            .build()
+            .flatten()
+            .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
+            .take(QUICK_OPEN_LIMIT)
+            .map(ignore::DirEntry::into_path)
+            .collect();
+        files.sort();
+        if files.is_empty() {
+            self.say(ui, "The folder has no files to open.");
+            return;
+        }
+        let items = files
+            .iter()
+            .map(|p| {
+                let rel = p.strip_prefix(&self.folder).unwrap_or(p);
+                QuickItem::new(rel.to_string_lossy())
+            })
+            .collect();
+        let pick = QuickPick::new("Open file", items)
+            .placeholder("File name")
+            .action("Open");
+        self.dialog(ui, pick.spec(), Pending::QuickOpen(files));
+    }
+
+    fn palette(&mut self, ui: &mut Ui) {
+        let (names, items): (Vec<String>, Vec<QuickItem>) = self
+            .component
+            .schema()
+            .commands()
+            .iter()
+            .filter(|c| !c.label.is_empty() && c.name != "palette")
+            .map(|c| {
+                (
+                    c.name.clone(),
+                    QuickItem::new(c.label.as_str()).detail(c.chord.replace('|', ", ")),
+                )
+            })
+            .unzip();
+        let pick = QuickPick::new("Command palette", items)
+            .placeholder("Command")
+            .action("Run");
+        self.dialog(ui, pick.spec(), Pending::Palette(names));
     }
 
     fn set_language(&mut self, ui: &mut Ui, name: &str) {
@@ -1101,13 +1203,6 @@ impl Editor {
 
     pub fn dialog_result(&mut self, ui: &mut Ui, p: Pending, r: rot_ui::DialogResult) {
         match p {
-            Pending::Unsaved { dirty, then } => {
-                if r.is(rot_ui::DISCARD_SAVE) {
-                    self.start_chain(ui, dirty, then);
-                } else if r.is(rot_ui::DISCARD_DISCARD) {
-                    self.run_after(ui, then);
-                }
-            }
             Pending::SaveAs { id, encoding } => {
                 let path = r
                     .is(rot_ui::FILE_OK)
@@ -1225,6 +1320,56 @@ impl Editor {
                     }
                 }
             }
+            Pending::Print(path) => {
+                if r.is(rot_ui::PRINT_OK) {
+                    let job = rot_ui::PrintJob::from_result(&r);
+                    self.say(ui, "Printing\u{2026}");
+                    if let Some(w) = self.waker.clone()
+                        && let Err(e) = w.spawn_job("print", move || {
+                            rot_desktop::printers::submit(&path, &job.pages, job.copies)
+                        })
+                    {
+                        self.problem(ui, format!("Cannot start the print worker: {e}."));
+                    }
+                }
+            }
+            Pending::QuickOpen(files) => {
+                if r.is(rot_ui::QUICK_OK)
+                    && let Some(path) = r.index(QUICK_KEY).and_then(|i| files.get(i))
+                {
+                    let mut req = OpenReq::new(Target {
+                        path: path.clone(),
+                        ..Target::default()
+                    });
+                    req.create = false;
+                    self.open(ui, req);
+                }
+            }
+            Pending::Palette(names) => {
+                if r.is(rot_ui::QUICK_OK)
+                    && let Some(name) = r.index(QUICK_KEY).and_then(|i| names.get(i))
+                {
+                    self.command(ui, name);
+                }
+            }
+            Pending::Symbol(lines) => {
+                if r.is(rot_ui::QUICK_OK)
+                    && let Some(line) = r.index(QUICK_KEY).and_then(|i| lines.get(i))
+                {
+                    let i = self.active;
+                    self.place(
+                        ui,
+                        i,
+                        &Target {
+                            path: PathBuf::new(),
+                            line: Some(*line),
+                            col: None,
+                            top: None,
+                        },
+                    );
+                    self.caret_moved(ui, i);
+                }
+            }
             Pending::Language => {
                 if r.is(dialogs::OK)
                     && let Some(i) = r.index("choice")
@@ -1303,12 +1448,6 @@ impl Editor {
                     );
                 }
             }
-        }
-    }
-
-    pub fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
         }
     }
 

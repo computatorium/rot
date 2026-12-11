@@ -18,8 +18,8 @@ mod words;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
 Usage: rot-editor [--preferences [KEY]] [FILE[:LINE[:COL]] | +LINE FILE]...
@@ -106,7 +106,6 @@ fn main() {
 
 fn run(targets: Vec<app::Target>, preferences: Option<Option<String>>) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, config::MIGRATIONS)?;
-    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     rot_desktop::sources::provide_languages(|| {
         syntax::sets()
             .names()
@@ -117,7 +116,7 @@ fn run(targets: Vec<app::Target>, preferences: Option<Option<String>>) -> Result
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Editor", "org.rot.Editor", 1000, 680),
+            WindowSpec::sized(ui, "Editor", "org.rot.Editor", WindowSize::Standard),
             app::Editor::build(ui, loaded, component, targets, preferences),
         )
     })?;

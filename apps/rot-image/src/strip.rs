@@ -61,9 +61,14 @@ impl Widget for Strip {
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
         let m = cx.theme.metrics;
-        let (sunken, selection, raised) = {
+        let (sunken, raised) = {
             let c = &cx.theme.tokens.colors;
-            (c.sunken, c.selection, c.raised)
+            (c.sunken, c.raised)
+        };
+        let selection = if cx.focused && cx.window_focused {
+            cx.theme.tokens.colors.selection
+        } else {
+            cx.theme.tokens.selection_quiet
         };
         let s = cx.scale;
         cx.painter.fill(cx.px, sunken);

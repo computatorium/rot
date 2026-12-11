@@ -1,4 +1,6 @@
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, ClipData, Container, DialogId, DialogResult, Event, FILE_OK, FileDialog,
@@ -256,22 +258,6 @@ impl Calculator {
             c.problem(ui, p);
         }
         c
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
-    }
-
-    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn with_text<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut TextArea) -> R) -> Option<R> {
@@ -653,8 +639,7 @@ impl Calculator {
                 self.save(ui);
                 ui.quit();
             }
-            c if self.component.handle_help(ui, self.menu, &ABOUT, c) => {}
-            "preferences" => self.open_preferences(ui, None),
+            c if self.handle_standard(ui, c) => {}
             "new" => self.clear(ui),
             "export_history" => self.export_dialog(ui),
             "refresh" => self.evaluate(ui),
@@ -707,12 +692,6 @@ impl Calculator {
         }
     }
 
-    fn open_preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
-    }
-
     fn save(&mut self, ui: &mut Ui) {
         let text = ui.get(self.editor).map(TextArea::text).unwrap_or_default();
         if let Err(e) = store::save_sheet(&text) {
@@ -739,27 +718,13 @@ impl Calculator {
         });
         ui.set_focus(Some(self.editor.id()));
     }
-
-    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let problem = problem_line(&loaded.problems);
-        self.cfg = loaded.value;
-        self.calc = self.cfg.calc.clone();
-        self.mode = Mode::parse(&self.calc.mode);
-        self.bind_keys(ui);
-        self.fill_history(ui);
-        self.rebuild(ui);
-        if let Some(p) = problem {
-            self.problem(ui, p);
-        }
-    }
 }
 
 impl App for Calculator {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         self.waker = Some(waker);
         if let Some(focus) = self.preferences.take() {
-            self.open_preferences(ui, focus.as_deref());
+            self.preferences(ui, focus.as_deref());
         }
     }
 
@@ -775,9 +740,7 @@ impl App for Calculator {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.config_reloaded(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
@@ -798,6 +761,37 @@ impl App for Calculator {
                 }
             }
             _ => {}
+        }
+    }
+}
+
+impl StatusReport for Calculator {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Calculator {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: ABOUT,
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        self.cfg = loaded.value;
+        self.calc = self.cfg.calc.clone();
+        self.mode = Mode::parse(&self.calc.mode);
+        self.bind_keys(ui);
+        self.fill_history(ui);
+        self.rebuild(ui);
+        if let Some(p) = problem {
+            self.problem(ui, p);
         }
     }
 }

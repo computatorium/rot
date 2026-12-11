@@ -239,6 +239,41 @@ label = "Smaller text"
 menu = "View"
 
 [[command]]
+name = "page_earlier"
+chord = "Ctrl+Shift+Up"
+scope = "global"
+label = "Move page earlier"
+menu = "Edit"
+
+[[command]]
+name = "page_later"
+chord = "Ctrl+Shift+Down"
+scope = "global"
+label = "Move page later"
+menu = "Edit"
+
+[[command]]
+name = "page_turn_left"
+chord = "Ctrl+Shift+Left"
+scope = "global"
+label = "Turn page left"
+menu = "Edit"
+
+[[command]]
+name = "page_turn_right"
+chord = "Ctrl+Shift+Right"
+scope = "global"
+label = "Turn page right"
+menu = "Edit"
+
+[[command]]
+name = "page_delete"
+chord = "Ctrl+Delete"
+scope = "global"
+label = "Delete pages"
+menu = "Edit"
+
+[[command]]
 name = "bookmark"
 chord = "Ctrl+D"
 scope = "global"

@@ -7,6 +7,6 @@ Exec=rot-media %U
 Icon=multimedia-player
 Terminal=false
 Categories=AudioVideo;Audio;Video;Player;
-MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/mpeg;video/ogg;video/x-flv;video/x-ms-wmv;video/3gpp;video/mp2t;audio/mpeg;audio/flac;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/mp4;audio/aac;audio/x-wav;audio/x-flac;audio/x-ms-wma;audio/x-matroska;audio/webm;audio/x-mpegurl;application/vnd.apple.mpegurl;audio/x-scpls;application/ogg;audio/wav;audio/vnd.wave;audio/x-m4a;audio/mp3;audio/x-mp3;audio/x-aiff;audio/x-opus+ogg;video/x-m4v;
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/vnd.avi;video/avi;video/msvideo;video/quicktime;video/mpeg;video/ogg;video/x-flv;video/x-ms-wmv;video/3gpp;video/mp2t;audio/mpeg;audio/flac;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/mp4;audio/aac;audio/x-wav;audio/x-flac;audio/x-ms-wma;audio/x-matroska;audio/webm;audio/x-mpegurl;application/vnd.apple.mpegurl;audio/x-scpls;application/ogg;audio/wav;audio/vnd.wave;audio/x-m4a;audio/mp3;audio/x-mp3;audio/x-aiff;audio/x-opus+ogg;video/x-m4v;
 Keywords=video;audio;music;movie;player;mpv;
 StartupNotify=false

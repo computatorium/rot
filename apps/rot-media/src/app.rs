@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 
 use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::MimeDb;
+use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::{
     Align, App, Column, Container, DialogId, Event, FileActions, Icon, IconGrid, Id, Label, Layout,
     List, ListRow, Menu, MenuBar, MenuItem, Message, NativeSurface, SearchField, Separator, Slider,
@@ -488,12 +490,32 @@ impl App for Media {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.reload_config(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
         self.handle(ui, e);
+    }
+}
+
+impl rot_ui::standard::Configured for Media {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.ids.bar,
+            about: rot_ui::about!("Media", "multimedia-player"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        self.bind_keys(ui);
+        self.apply_player_config(ui, &old);
+        if let Some(p) = problem {
+            self.problem(ui, p);
+        }
     }
 }

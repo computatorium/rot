@@ -1,3 +1,4 @@
+use rot_ui::StatusReport;
 use std::time::{Duration, Instant};
 
 use rot_sys::secret::Secret;

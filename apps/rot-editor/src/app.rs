@@ -4,10 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
+use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::{
     Align, App, Column, ColumnWidth, Container, DialogId, DialogResult, Empty, Event, Id,
     JobFailed, Layout, List, MenuBar, Message, Separator, SplitPane, StatusBar, Table, Tabs,
-    TextArea, Tone, Toolbar, Tree, TreeData, Ui, Waker,
+    TextArea, Toolbar, Tree, TreeData, Ui, Waker,
 };
 
 use crate::chrome::{self, Toggles};
@@ -65,7 +67,6 @@ pub struct Chain {
 }
 
 pub enum Pending {
-    Unsaved { dirty: Vec<u64>, then: After },
     SaveAs { id: u64, encoding: bool },
     Overwrite(u64),
     Lossy(u64),
@@ -74,6 +75,10 @@ pub enum Pending {
     Open,
     OpenFolder,
     Goto,
+    Print(PathBuf),
+    Symbol(Vec<usize>),
+    QuickOpen(Vec<PathBuf>),
+    Palette(Vec<String>),
     Language,
     Reopen,
     SaveEncoding,
@@ -113,6 +118,7 @@ pub struct Editor {
     pub watch_tx: Option<Sender<PathBuf>>,
     pub watched: HashSet<PathBuf>,
     pub dialogs: Vec<(DialogId, Pending)>,
+    pub unsaved: rot_ui::DirtyGuard<(Vec<u64>, After)>,
     pub chain: Option<Chain>,
     pub folder: PathBuf,
     pub view: View,
@@ -252,6 +258,7 @@ impl Editor {
             watch_tx: None,
             watched: HashSet::new(),
             dialogs: Vec::new(),
+            unsaved: rot_ui::DirtyGuard::new(),
             chain: None,
             folder,
             view,
@@ -273,22 +280,6 @@ impl Editor {
             ed.preferences(ui, focus.as_deref());
         }
         ed
-    }
-
-    pub fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
-    }
-
-    pub fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    pub fn problem(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     pub fn index_of(&self, id: u64) -> Option<usize> {
@@ -355,12 +346,30 @@ impl Editor {
             Ok(d) => return self.search_done(ui, *d),
             Err(m) => m,
         };
+        let msg = match msg.downcast::<rot_desktop::printers::Printed>() {
+            Ok(printed) => {
+                match printed.into_report() {
+                    Ok(done) => self.say(ui, done),
+                    Err(e) => self.problem(ui, e),
+                }
+                return;
+            }
+            Err(m) => m,
+        };
         if let Ok(f) = msg.downcast::<JobFailed>() {
             self.problem(ui, f.to_string());
         }
     }
 
     pub fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, r: DialogResult) {
+        if let Some((verdict, (dirty, then))) = self.unsaved.answer(id, &r) {
+            match verdict {
+                Some(rot_ui::Verdict::Save) => self.start_chain(ui, dirty, then),
+                Some(rot_ui::Verdict::Discard) => self.run_after(ui, then),
+                None => {}
+            }
+            return;
+        }
         let Some(p) = self.find_pending(id) else {
             return;
         };
@@ -394,12 +403,58 @@ impl App for Editor {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.reload_config(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
         self.handle(ui, e);
+    }
+}
+
+impl StatusReport for Editor {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Editor {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: rot_ui::about!("Editor", "accessories-text-editor"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<crate::config::Config>(texts);
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        let (o, n) = (&old.editor, &self.cfg.editor);
+        if o.wrap != n.wrap {
+            self.view.wrap = n.wrap;
+            self.view.wrap_touched = true;
+        }
+        if o.line_numbers != n.line_numbers {
+            self.view.line_numbers = n.line_numbers;
+        }
+        if o.show_whitespace != n.show_whitespace {
+            self.view.whitespace = n.show_whitespace;
+        }
+        if o.side_panel != n.side_panel {
+            self.view.side = n.side_panel;
+            let collapsed = !self.view.side;
+            ui.update(self.side, |s| s.set_collapsed(collapsed));
+        }
+        match rot_ui::standard::problem_line(&loaded.problems) {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
+        }
+        self.bind_keys(ui);
+        for i in 0..self.pages.len() {
+            self.apply_options(ui, i);
+            self.apply_highlighter(ui, i);
+        }
+        self.refresh_status(ui);
     }
 }

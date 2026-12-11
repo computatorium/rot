@@ -10,8 +10,8 @@ mod units;
 mod zones;
 
 use anyhow::Result;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
 Usage: rot-clock [PAGE]
@@ -68,11 +68,10 @@ fn main() {
 
 fn run(page: Option<String>, preferences: Option<Option<String>>) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
-    rot_ui::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Clock", "org.rot.Clock", 800, 560),
+            WindowSpec::sized(ui, "Clock", "org.rot.Clock", WindowSize::Compact),
             app::Clock::build(ui, loaded, component, page, preferences),
         )
     })?;

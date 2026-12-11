@@ -4,6 +4,7 @@ mod about;
 mod anim;
 mod clipboard;
 mod dialog;
+mod dirty_guard;
 mod edit;
 pub mod env;
 pub mod fields;
@@ -17,6 +18,8 @@ pub mod layout;
 mod paint;
 mod popup;
 pub mod prefs;
+mod print;
+mod quick_pick;
 mod recent;
 
 mod report;
@@ -44,6 +47,7 @@ pub use dialog::{
     DialogButton, DialogId, DialogOut, DialogResult, DialogSpec, DialogState, DialogWidth,
     MESSAGE_CANCEL, MESSAGE_CONFIRM, MessageDialog, Value, confirm_discard,
 };
+pub use dirty_guard::{DirtyGuard, Verdict};
 pub use edit::{EditKind, History, Step, TextEdit, wipe};
 pub use env::Env;
 pub use file_actions::{
@@ -60,6 +64,8 @@ pub use popup::{
     Adjust, IRect, KeyAction, Placement, PopupContent, PopupResult, PopupSpec, Positioner, Side,
     WidgetPopup,
 };
+pub use print::{PRINT_OK, PrintJob, print_dialog};
+pub use quick_pick::{QUICK_KEY, QUICK_OK, QuickItem, QuickPick};
 pub use recent::{RECENT, RecentChoice, recent_choice, recent_item, recent_menu, set_recent};
 pub use ropey;
 pub use rot_core::uri::uri_list_paths;
@@ -83,7 +89,7 @@ pub use video::{NativeSurface, VideoSurface};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
     Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,
-    WindowSpec, Wire, check_display, run, run_multi,
+    WindowSize, WindowSpec, Wire, check_display, run, run_multi,
 };
 pub use widget::{
     Access, Avail, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Change, Chrome,
@@ -97,10 +103,10 @@ pub use widgets::{
     LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey,
     NavOut, Pane, PointerArea, PointerEvent, Progress, ProgressState, RadioGroup, Ring,
     SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack, Slider, SortDir,
-    Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, Switch, Table, TableModel, Tabs, TagInput,
-    TextInput, ToolItem, ToolStrip, Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode,
-    fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width,
-    snap_to_step, split_mnemonic, thumb_pos, visible_rows,
+    Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, StatusReport, Switch, Table, TableModel,
+    Tabs, TagInput, TextInput, ToolItem, ToolStrip, Toolbar, TooltipPanel, Tree, TreeCells,
+    TreeData, TreeNode, fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row,
+    resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
 pub use zeroize::Zeroizing;
 pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};

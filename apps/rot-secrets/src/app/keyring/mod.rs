@@ -1,6 +1,7 @@
 pub mod model;
 pub mod service;
 
+use rot_ui::StatusReport;
 use std::collections::BTreeMap;
 use std::time::Duration;
 

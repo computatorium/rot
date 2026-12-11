@@ -1,4 +1,5 @@
 use rot_sys::secret::Secret;
+use rot_ui::StatusReport;
 use rot_ui::{
     Button, ButtonRole, Column, ColumnWidth, DialogButton, DialogLogic, DialogResult, DialogSpec,
     DialogWidth, Event, Finish, Id, Label, Layout, LogicOut, MessageDialog, Table, Tone, Ui, Value,

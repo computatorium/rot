@@ -8,8 +8,8 @@ mod telemetry;
 mod units;
 
 use anyhow::Result;
-use rot_ui::WindowSpec;
 use rot_ui::standard;
+use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
 Usage: rot-monitor [TAB] [--preferences [KEY]]
@@ -48,7 +48,7 @@ fn run(tab: Option<String>, preferences: Option<Option<String>>) -> Result<()> {
     rot_ui::check_display()?;
     rot_ui::run(read, |ui, loaded, component| {
         (
-            WindowSpec::toplevel("Monitor", "org.rot.Monitor", 1000, 640),
+            WindowSpec::sized(ui, "Monitor", "org.rot.Monitor", WindowSize::Standard),
             app::Monitor::build(ui, loaded, component, tab, preferences),
         )
     })?;

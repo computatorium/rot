@@ -25,10 +25,11 @@ use std::time::Instant;
 
 use rot_core::config::{LayerTexts, Loaded};
 use rot_desktop::session::SessionEvent;
+use rot_ui::StatusReport;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ClipData, Container, DialogId, DialogResult, Event, Id, JobFailed, Layout,
-    MESSAGE_CONFIRM, MenuItem, MenuSpec, Message, Space, StatusBar, Tone, Ui, Waker,
+    MESSAGE_CONFIRM, MenuItem, MenuSpec, Message, Space, StatusBar, Ui, Waker,
 };
 use rot_vault::Uuid;
 use rot_vault::edit::VaultSettings;
@@ -46,9 +47,6 @@ use self::vault_settings::{SettingsState, Want};
 use crate::clip;
 use crate::config::Config;
 use crate::gen_dialog;
-
-const STATUS_SECS: u64 = 6;
-const PROBLEM_SECS: u64 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -131,7 +129,6 @@ pub enum Local {
     TotpWarn(u64),
     TotpDue(u64),
     Idle,
-    StatusExpired(u64),
     ForceQuit,
     Session(SessionEvent),
 }
@@ -157,7 +154,6 @@ pub struct Secrets {
     pub(crate) activity: Instant,
     clip: Option<ClipData>,
     clip_token: u64,
-    status_token: u64,
     pub(crate) tags: Vec<(DialogId, Pending)>,
     gen_fill: Option<Fill>,
     initial: Option<PathBuf>,
@@ -309,7 +305,6 @@ impl Secrets {
             activity: Instant::now(),
             clip: None,
             clip_token: 0,
-            status_token: 0,
             tags: Vec::new(),
             gen_fill: None,
             initial,
@@ -326,31 +321,8 @@ impl Secrets {
         s
     }
 
-    pub(crate) fn say(&mut self, ui: &mut Ui, t: impl Into<String>) {
-        let t = t.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-        self.status_expires(STATUS_SECS);
-    }
-
     pub(crate) fn status_clear(&mut self, ui: &mut Ui) {
-        self.status_token += 1;
         ui.update(self.status, |s| s.clear_message());
-    }
-
-    pub(crate) fn problem(&mut self, ui: &mut Ui, t: impl Into<String>) {
-        let t = t.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
-        self.status_expires(PROBLEM_SECS);
-    }
-
-    fn status_expires(&mut self, secs: u64) {
-        self.status_token += 1;
-        if let Some(w) = &self.waker {
-            w.send_after(
-                std::time::Duration::from_secs(secs),
-                Local::StatusExpired(self.status_token),
-            );
-        }
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
@@ -776,13 +748,15 @@ impl Secrets {
             Local::TotpWarn(t) => self.detail_totp_warn(ui, t),
             Local::TotpDue(t) => self.detail_totp_due(ui, t),
             Local::Idle => self.idle_check(ui),
-            Local::StatusExpired(t) if t == self.status_token => {
-                ui.update(self.status, |s| s.clear_message());
-            }
-            Local::StatusExpired(_) => {}
             Local::ForceQuit => ui.quit(),
             Local::Session(e) => self.session_event(ui, e),
             Local::ClearClip(_) => {}
         }
+    }
+}
+
+impl rot_ui::StatusReport for Secrets {
+    fn status_bar(&self) -> rot_ui::Id<rot_ui::StatusBar> {
+        self.status
     }
 }

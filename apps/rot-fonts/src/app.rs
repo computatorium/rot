@@ -2,6 +2,8 @@ use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::watch::{self, Guard};
+use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, Canvas, ClipData, Column, ColumnWidth, ComboBox, Container, DialogId,
@@ -442,22 +444,6 @@ impl Fonts {
         if let Err(e) = rot_desktop::launch::launch(&argv, None) {
             self.problem(ui, format!("cannot open Software: {e:#}"));
         }
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
-    }
-
-    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn preview_file(&mut self, ui: &mut Ui, path: &std::path::Path) -> Result<String, String> {
@@ -1375,22 +1361,10 @@ impl Fonts {
         self.refresh_preview(ui);
     }
 
-    fn open_preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
-    }
-
     fn command(&mut self, ui: &mut Ui, c: &str) {
         match c {
             "quit" | "close" => ui.quit(),
-            c if self.component.handle_help(
-                ui,
-                self.menu,
-                &rot_ui::about!("Fonts", "preferences-desktop-font"),
-                c,
-            ) => {}
-            "preferences" => self.open_preferences(ui, None),
+            c if self.handle_standard(ui, c) => {}
             "refresh" => self.refresh_families(ui),
             "install" => self.install_command(ui),
             "remove" => self.remove_command(ui),
@@ -1433,25 +1407,6 @@ impl Fonts {
             _ => {}
         }
     }
-
-    fn config_reloaded(&mut self, ui: &mut Ui, texts: &LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let problem = problem_line(&loaded.problems);
-        let old = std::mem::replace(&mut self.cfg, loaded.value);
-        self.bind_keys(ui);
-        if old.fonts.disabled != self.cfg.fonts.disabled && !self.entries.is_empty() {
-            let paths = self.reject_paths(&self.cfg.fonts.disabled);
-            match install::write_rejects(&paths) {
-                Ok(()) => self.cache(ui),
-                Err(e) => self.problem(ui, format!("{e:#}")),
-            }
-        }
-        self.fill_table(ui);
-        self.refresh_grid(ui);
-        if let Some(p) = problem {
-            self.problem(ui, p);
-        }
-    }
 }
 
 fn tag_bytes(tag: &str) -> [u8; 4] {
@@ -1480,7 +1435,7 @@ impl App for Fonts {
         self.waker = Some(waker);
         self.start_scan();
         if let Some(focus) = self.preferences.take() {
-            self.open_preferences(ui, focus.as_deref());
+            self.preferences(ui, focus.as_deref());
         }
     }
 
@@ -1514,9 +1469,7 @@ impl App for Fonts {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.config_reloaded(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
@@ -1581,6 +1534,42 @@ fn disambiguate(faces: &mut [Face]) {
             && let Some(name) = f.path.file_name().and_then(|n| n.to_str())
         {
             f.style = format!("{} ({name}#{})", f.style, f.index);
+        }
+    }
+}
+
+impl StatusReport for Fonts {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Fonts {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: rot_ui::about!("Fonts", "preferences-desktop-font"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        self.bind_keys(ui);
+        if old.fonts.disabled != self.cfg.fonts.disabled && !self.entries.is_empty() {
+            let paths = self.reject_paths(&self.cfg.fonts.disabled);
+            match install::write_rejects(&paths) {
+                Ok(()) => self.cache(ui),
+                Err(e) => self.problem(ui, format!("{e:#}")),
+            }
+        }
+        self.fill_table(ui);
+        self.refresh_grid(ui);
+        if let Some(p) = problem {
+            self.problem(ui, p);
         }
     }
 }

@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use rot_ui::StatusReport;
 use rot_ui::{FileDialog, ListRow, MessageDialog, TextAreaOptions, Ui};
 
 use crate::app::{After, Chain, Editor, OpenReq, Pending, Target};
@@ -759,11 +760,7 @@ impl Editor {
             .filter_map(|id| self.index_of(*id).and_then(|i| self.pages.get(i)))
             .map(|p| p.name())
             .collect();
-        self.dialog(
-            ui,
-            rot_ui::confirm_discard(&names),
-            Pending::Unsaved { dirty, then },
-        );
+        self.unsaved.ask(ui, &names, (dirty, then));
     }
 
     pub fn run_after(&mut self, ui: &mut Ui, then: After) {
@@ -926,36 +923,5 @@ impl Editor {
     pub fn path_of_key(&self, ui: &Ui, key: u64) -> Option<PathBuf> {
         ui.get(self.files)
             .and_then(|t| t.model().cells().path(key).map(Path::to_path_buf))
-    }
-
-    pub fn reload_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
-        let loaded = self.component.reload::<crate::config::Config>(texts);
-        let old = std::mem::replace(&mut self.cfg, loaded.value);
-        let (o, n) = (&old.editor, &self.cfg.editor);
-        if o.wrap != n.wrap {
-            self.view.wrap = n.wrap;
-            self.view.wrap_touched = true;
-        }
-        if o.line_numbers != n.line_numbers {
-            self.view.line_numbers = n.line_numbers;
-        }
-        if o.show_whitespace != n.show_whitespace {
-            self.view.whitespace = n.show_whitespace;
-        }
-        if o.side_panel != n.side_panel {
-            self.view.side = n.side_panel;
-            let collapsed = !self.view.side;
-            ui.update(self.side, |s| s.set_collapsed(collapsed));
-        }
-        match rot_ui::standard::problem_line(&loaded.problems) {
-            Some(p) => self.problem(ui, p),
-            None => self.say(ui, "Preferences reloaded."),
-        }
-        self.bind_keys(ui);
-        for i in 0..self.pages.len() {
-            self.apply_options(ui, i);
-            self.apply_highlighter(ui, i);
-        }
-        self.refresh_status(ui);
     }
 }

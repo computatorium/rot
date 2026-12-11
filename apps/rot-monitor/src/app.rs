@@ -3,6 +3,8 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::{
     Align, App, Button, ButtonRole, Checkbox, Column, ColumnWidth, ComboBox, Container, DialogBody,
     DialogButton, DialogId, DialogResult, DialogSpec, Event, Field, Finder, Id, JobFailed, Label,
@@ -544,28 +546,6 @@ impl Monitor {
             max_prio: 7,
             ended: None,
         }
-    }
-
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
-    }
-
-    fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
-    }
-
-    fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn update_summary(&mut self, ui: &mut Ui) {
@@ -1374,13 +1354,7 @@ impl Monitor {
             }
             "copy" => self.copy_selection(ui),
             "select_all" => self.select_all(ui),
-            "preferences" => self.preferences(ui, None),
-            c if self.component.handle_help(
-                ui,
-                self.menu,
-                &rot_ui::about!("Monitor", "utilities-system-monitor"),
-                c,
-            ) => {}
+            c if self.handle_standard(ui, c) => {}
             "tree" => {
                 let on = ui
                     .get(self.menu)
@@ -1457,32 +1431,6 @@ impl Monitor {
             self.ss.sort = (col, dir);
             ui.update(self.ss.table, |t| t.set_sort(Some((col, dir))));
             self.refresh_units(ui);
-        }
-    }
-
-    fn reload_config(&mut self, ui: &mut Ui, texts: &LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let old = std::mem::replace(&mut self.cfg, loaded.value);
-        match problem_line(&loaded.problems) {
-            Some(p) => self.problem(ui, p),
-            None => self.say(ui, "Preferences reloaded."),
-        }
-        self.bind_keys(ui);
-        let new = self.cfg.clone();
-        if new.monitor.refresh_secs != old.monitor.refresh_secs {
-            self.set_interval(ui, new.monitor.refresh_secs);
-        }
-        if new.processes.tree != old.processes.tree {
-            self.set_tree(ui, new.processes.tree);
-        }
-        if new.processes.pss != old.processes.pss
-            && let Some(t) = &mut self.telemetry
-        {
-            t.set_pss(new.processes.pss);
-            t.now();
-        }
-        if new.logs.buffer != old.logs.buffer {
-            self.resize_logs(ui, new.logs.buffer);
         }
     }
 
@@ -1564,9 +1512,7 @@ impl App for Monitor {
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: LayerTexts) {
-        if self.component.owns(&texts) {
-            self.reload_config(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
@@ -1615,6 +1561,49 @@ impl App for Monitor {
             Event::Clicked(w) if w == self.ls.pause => self.toggle_pause(ui),
             Event::Clicked(w) if w == self.ls.clear => self.clear_log(ui),
             _ => {}
+        }
+    }
+}
+
+impl StatusReport for Monitor {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Monitor {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: rot_ui::about!("Monitor", "utilities-system-monitor"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        match problem_line(&loaded.problems) {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
+        }
+        self.bind_keys(ui);
+        let new = self.cfg.clone();
+        if new.monitor.refresh_secs != old.monitor.refresh_secs {
+            self.set_interval(ui, new.monitor.refresh_secs);
+        }
+        if new.processes.tree != old.processes.tree {
+            self.set_tree(ui, new.processes.tree);
+        }
+        if new.processes.pss != old.processes.pss
+            && let Some(t) = &mut self.telemetry
+        {
+            t.set_pss(new.processes.pss);
+            t.now();
+        }
+        if new.logs.buffer != old.logs.buffer {
+            self.resize_logs(ui, new.logs.buffer);
         }
     }
 }

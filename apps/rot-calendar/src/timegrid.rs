@@ -411,6 +411,11 @@ impl CanvasDelegate for TimeGrid {
         let n = self.days.len();
         let total_h = top + hh * 24.0;
         let bg = colors.surface;
+        let day_tint = if cx.focused && cx.window_focused {
+            cx.theme.tokens.selection_soft
+        } else {
+            cx.theme.tokens.selection_quiet
+        };
 
         cx.painter
             .fill(to_px(Bounds::new(0.0, 0.0, self.width, total_h)), bg);
@@ -418,7 +423,7 @@ impl CanvasDelegate for TimeGrid {
             let x0 = gutter + cw * i as f32;
             let col = Bounds::new(x0, 0.0, x0 + cw, total_h);
             if *d == self.selected {
-                cx.painter.fill(to_px(col), alpha(colors.selection, 40));
+                cx.painter.fill(to_px(col), day_tint);
             }
             let mut v = to_px(Bounds::new(x0, 0.0, x0, total_h));
             v.x1 = v.x0 + line;

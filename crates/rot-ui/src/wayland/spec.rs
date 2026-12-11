@@ -77,7 +77,30 @@ pub struct WindowSpec {
     pub kind: SurfaceKind,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowSize {
+    Compact,
+    Standard,
+    Wide,
+    Large,
+}
+
+impl WindowSize {
+    fn extent(self, m: &crate::Metrics) -> (u32, u32) {
+        let (w, h) = m.windows.get(self as usize).copied().unwrap_or_default();
+        (rot_base::px(w, 1.0) as u32, rot_base::px(h, 1.0) as u32)
+    }
+}
+
 impl WindowSpec {
+    pub fn sized(ui: &crate::Ui, title: &str, app_id: &str, size: WindowSize) -> WindowSpec {
+        let slug = app_slug(app_id);
+        let (width, height) = rot_core::viewstate::ViewState::load(&slug)
+            .window
+            .unwrap_or_else(|| size.extent(&ui.theme().metrics));
+        WindowSpec::toplevel(title, app_id, width, height)
+    }
+
     pub fn toplevel(title: &str, app_id: &str, width: u32, height: u32) -> WindowSpec {
         WindowSpec {
             title: title.into(),
@@ -117,4 +140,12 @@ pub(super) fn apply_layer(l: &LayerSurface, ls: &LayerSpec) {
         KeyboardMode::OnDemand => KeyboardInteractivity::OnDemand,
     });
     l.set_exclusive_zone(ls.exclusive_zone);
+}
+
+pub(super) fn app_slug(app_id: &str) -> String {
+    app_id
+        .rsplit('.')
+        .next()
+        .unwrap_or(app_id)
+        .to_ascii_lowercase()
 }

@@ -9,22 +9,24 @@ use rot_base::{Lru, round_step};
 use rot_core::fmt;
 use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::MimeDb;
+use rot_ui::StatusReport;
+use rot_ui::standard::Configured;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Change, ClipData, Column, ColumnWidth, ComboBox,
     Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, FILE_OK,
     FileActions, FileDialog, FileOutcome, FindBar, Fit, IconGrid, Id, Image, JobFailed, KeyPress,
-    Label, Layout, List, ListRow, Menu, MenuBar, MenuItem, MenuSpec, Message, Separator, Space,
-    SpinBox, SplitPane, StatusBar, Table, TableModel, Tabs, Tone, ToolItem, Toolbar, ToolbarView,
-    TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
+    Label, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec, Message,
+    Separator, Space, SpinBox, SplitPane, StatusBar, Table, TableModel, Tabs, Tone, ToolItem,
+    Toolbar, ToolbarView, TreeCells, TreeData, TreeNode, Ui, Waker, WidgetId,
 };
 
 use crate::Start;
 use crate::config::{self, Config};
 use crate::engine::{
-    self, Body, Field, FieldKind, Handle, Info, OutlineItem, Rc4, Reply, Request, Target,
+    self, Body, Field, FieldKind, Handle, Info, OutlineItem, PageEdit, Quarter, Rc4, Reply,
+    Request, Target,
 };
-use crate::print;
 use crate::state::{self, Entry, State};
 use crate::view::{ACTIVATED, ADVANCE, Action, Context, Mode, View};
 
@@ -37,9 +39,6 @@ const OK: u32 = 1;
 const KEY_PAGE: &str = "page";
 const KEY_PASSWORD: &str = "password";
 const KEY_TEXT: &str = "text";
-const KEY_RANGE: &str = "range";
-const KEY_COPIES: &str = "copies";
-const MAX_COPIES: f64 = 999.0;
 const NOTE_MARGIN: f32 = 36.0;
 const EXTENSIONS: [&str; 17] = [
     "*.pdf", "*.epub", "*.mobi", "*.fb2", "*.xps", "*.oxps", "*.cbz", "*.svg", "*.html", "*.htm",
@@ -98,19 +97,18 @@ enum Then {
 }
 
 enum Tag {
-    Unsaved(Then),
     Goto,
     Print,
     Password,
     Field { page: usize, field: Field },
     Mark { page: usize, index: usize },
+    DeletePages(Vec<usize>),
     Note { page: usize, at: (f32, f32) },
 }
 
 enum Msg {
     Apps(Arc<Vec<AppEntry>>),
     Poll(u64),
-    Printed(Result<String, String>),
 }
 
 struct Flat {
@@ -257,6 +255,20 @@ struct Open {
     pending: Option<Stamp>,
 }
 
+#[derive(Clone)]
+struct PageState {
+    page: usize,
+    bookmarks: Vec<usize>,
+    history: Vec<usize>,
+    forward: Vec<usize>,
+}
+
+enum PageCommand {
+    Earlier,
+    Later,
+    Turn(Quarter),
+}
+
 struct Searching {
     id: u64,
     hits: BTreeMap<usize, Vec<Rc4>>,
@@ -312,12 +324,16 @@ pub struct Reader {
     last_page: usize,
     last_level: f32,
     last_link: Option<Target>,
+    unsaved: rot_ui::DirtyGuard<Then>,
     file_dialog: Option<DialogId>,
     save_dialog: Option<DialogId>,
     toolbar_view: ToolbarView,
     after_save: Option<Then>,
     ctx: Option<Context>,
     bookmarks: Vec<usize>,
+    page_undo: Vec<PageState>,
+    page_redo: Vec<PageState>,
+    editing: bool,
     can_print: bool,
     files: FileActions,
     db: MimeDb,
@@ -361,7 +377,7 @@ fn menu_bar(state: &State, cfg: &Config, toolbar: bool) -> MenuBar {
             MenuItem::new("Open\u{2026}", "open"),
             rot_ui::recent_item(state.docs.iter().map(|e| e.path.as_str())),
             MenuItem::separator(),
-            MenuItem::new("Save annotations", "save"),
+            MenuItem::new("Save changes", "save"),
             MenuItem::new("Save as\u{2026}", "save_as"),
             MenuItem::new("Refresh", "refresh"),
             MenuItem::new("Print\u{2026}", "print"),
@@ -372,6 +388,9 @@ fn menu_bar(state: &State, cfg: &Config, toolbar: bool) -> MenuBar {
         .chain(FileActions::items())
         .collect(),
         edit: vec![
+            MenuItem::new("Undo page change", "undo"),
+            MenuItem::new("Redo page change", "redo"),
+            MenuItem::separator(),
             MenuItem::new("Copy", "copy"),
             MenuItem::new("Select all", "select_all"),
             MenuItem::separator(),
@@ -382,6 +401,17 @@ fn menu_bar(state: &State, cfg: &Config, toolbar: bool) -> MenuBar {
             MenuItem::new("Highlight selection", "highlight"),
             MenuItem::new("Add note\u{2026}", "add_note"),
             MenuItem::new("Delete annotation", "delete_mark"),
+            MenuItem::separator(),
+            MenuItem::submenu(
+                "Page",
+                Menu::new(vec![
+                    MenuItem::new("Move earlier", "page_earlier"),
+                    MenuItem::new("Move later", "page_later"),
+                    MenuItem::new("Turn left", "page_turn_left"),
+                    MenuItem::new("Turn right", "page_turn_right"),
+                    MenuItem::new("Delete\u{2026}", "page_delete"),
+                ]),
+            ),
         ],
         view: vec![
             MenuItem::new("Fit width", "fit_width").radio(1, fit == Some(Fit::Width)),
@@ -528,7 +558,7 @@ impl Reader {
         let grid = ui.add(
             side_tabs,
             IconGrid::new(ThumbModel(thumbs.clone()))
-                .multi(false)
+                .multi(true)
                 .icon_size(m.icon_xl2),
             Layout::default().grow(1.0),
         );
@@ -606,13 +636,17 @@ impl Reader {
             last_page: 0,
             last_level: 0.0,
             last_link: None,
+            unsaved: rot_ui::DirtyGuard::new(),
             file_dialog: None,
             save_dialog: None,
             toolbar_view,
             after_save: None,
             ctx: None,
             bookmarks: Vec::new(),
-            can_print: print::available(),
+            page_undo: Vec::new(),
+            page_redo: Vec::new(),
+            editing: false,
+            can_print: rot_desktop::printers::can_submit(),
             files: FileActions::new(SELF_IDS),
             db: MimeDb::load_system(),
             apps: None,
@@ -650,22 +684,6 @@ impl Reader {
         });
     }
 
-    fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
-    }
-
-    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
-    }
-
     fn with_view<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut View) -> R) -> Option<R> {
         let mut out = None;
         ui.update(self.canvas, |c| {
@@ -679,9 +697,10 @@ impl Reader {
         ui.get(self.canvas).map(|c| f(c.delegate()))
     }
 
-    fn spawn<F>(&mut self, ui: &mut Ui, name: &str, job: F)
+    fn spawn<T, F>(&mut self, ui: &mut Ui, name: &str, job: F)
     where
-        F: FnOnce() -> Msg + Send + 'static,
+        T: std::any::Any + Send,
+        F: FnOnce() -> T + Send + 'static,
     {
         let Some(w) = self.waker.clone() else {
             return;
@@ -713,6 +732,153 @@ impl Reader {
             .as_ref()
             .and_then(|d| d.info.as_ref())
             .is_some_and(|i| i.pdf)
+    }
+
+    fn page_state(&self, ui: &Ui) -> PageState {
+        PageState {
+            page: self.current(ui),
+            bookmarks: self.bookmarks.clone(),
+            history: self.history.clone(),
+            forward: self.forward.clone(),
+        }
+    }
+
+    fn restore_state(&mut self, ui: &mut Ui, state: PageState) {
+        self.restore = Some(state.page);
+        self.bookmarks = state.bookmarks;
+        self.history = state.history;
+        self.forward = state.forward;
+        self.sync_bookmarks(ui);
+    }
+
+    fn selected_pages(&self, ui: &Ui) -> Vec<usize> {
+        let mut pages: Vec<usize> = ui
+            .get(self.grid)
+            .map(|g| g.selected_keys().into_iter().map(|k| k as usize).collect())
+            .unwrap_or_default();
+        if pages.is_empty() {
+            pages.push(self.current(ui));
+        }
+        pages.sort_unstable();
+        pages
+    }
+
+    fn page_command(&mut self, ui: &mut Ui, command: PageCommand) {
+        let selected = self.selected_pages(ui);
+        let edit = match command {
+            PageCommand::Earlier => selected
+                .first()
+                .filter(|p| **p > 0)
+                .map(|p| PageEdit::Move {
+                    from: *p,
+                    to: p - 1,
+                }),
+            PageCommand::Later => {
+                selected
+                    .last()
+                    .filter(|p| **p + 1 < self.pages())
+                    .map(|p| PageEdit::Move {
+                        from: *p,
+                        to: p + 1,
+                    })
+            }
+            PageCommand::Turn(toward) => Some(PageEdit::Turn {
+                pages: selected,
+                toward,
+            }),
+        };
+        if let Some(edit) = edit {
+            self.edit_pages(ui, edit);
+        }
+    }
+
+    fn confirm_delete_pages(&mut self, ui: &mut Ui) {
+        let pages = self.selected_pages(ui);
+        if pages.len() >= self.pages() {
+            self.problem(ui, "A document needs at least one page.");
+            return;
+        }
+        let what = rot_core::fmt::count(pages.len(), "page", "pages");
+        let spec = rot_ui::MessageDialog::confirm(
+            "Delete pages",
+            format!("Delete {what} from this document?"),
+            "Delete",
+        )
+        .destructive()
+        .change("The change can be undone until the document is closed.")
+        .spec();
+        ui.open_dialog_tagged(spec, Tag::DeletePages(pages));
+    }
+
+    fn edit_pages(&mut self, ui: &mut Ui, edit: PageEdit) {
+        let state = self.page_state(ui);
+        let target = edit.lands_on(state.page, self.pages());
+        let Some(d) = &self.doc else { return };
+        if !d.handle.send(Request::EditPage(edit.clone())) {
+            return;
+        }
+        self.page_undo.push(state);
+        self.page_redo.clear();
+        self.remap_pages(ui, &edit);
+        self.restore = Some(target);
+        self.editing = true;
+    }
+
+    fn undo_pages(&mut self, ui: &mut Ui) {
+        let Some(prior) = self.page_undo.pop() else {
+            return;
+        };
+        let now = self.page_state(ui);
+        if self
+            .doc
+            .as_ref()
+            .is_some_and(|d| d.handle.send(Request::UndoPages))
+        {
+            self.page_redo.push(now);
+            self.restore_state(ui, prior);
+            self.editing = true;
+        }
+    }
+
+    fn redo_pages(&mut self, ui: &mut Ui) {
+        let Some(next) = self.page_redo.pop() else {
+            return;
+        };
+        let now = self.page_state(ui);
+        if self
+            .doc
+            .as_ref()
+            .is_some_and(|d| d.handle.send(Request::RedoPages))
+        {
+            self.page_undo.push(now);
+            self.restore_state(ui, next);
+            self.editing = true;
+        }
+    }
+
+    fn remap_pages(&mut self, ui: &mut Ui, edit: &PageEdit) {
+        let map = |v: &mut Vec<usize>| *v = v.iter().filter_map(|p| edit.map(*p)).collect();
+        map(&mut self.bookmarks);
+        self.bookmarks.sort_unstable();
+        self.bookmarks.dedup();
+        map(&mut self.history);
+        map(&mut self.forward);
+        if let Some(s) = self.search.take()
+            && s.done
+        {
+            let hits = s
+                .hits
+                .into_iter()
+                .filter_map(|(p, r)| edit.map(p).map(|n| (n, r)))
+                .collect();
+            let order = s
+                .order
+                .into_iter()
+                .filter_map(|(p, i)| edit.map(p).map(|n| (n, i)))
+                .collect();
+            self.search = Some(Searching { hits, order, ..s });
+        }
+        self.sync_bookmarks(ui);
     }
 
     fn current(&self, ui: &Ui) -> usize {
@@ -750,6 +916,8 @@ impl Reader {
         self.with_view(ui, View::close);
         self.search = None;
         self.history.clear();
+        self.page_undo.clear();
+        self.page_redo.clear();
         self.forward.clear();
         self.restore = page;
         self.resume = None;
@@ -927,6 +1095,13 @@ impl Reader {
                 self.sync_find(ui);
             }
             Body::Edited(result) => self.edited(ui, result),
+            Body::PageEditFailed(e) => {
+                self.editing = false;
+                self.restore = None;
+                self.page_undo.clear();
+                self.page_redo.clear();
+                self.problem(ui, e);
+            }
             Body::Saved(result) => self.saved(ui, result),
         }
     }
@@ -940,6 +1115,10 @@ impl Reader {
         let mut cells = OutlineCells::default();
         let roots = cells.load(&info.outline);
         d.info = Some(info);
+        if self.editing {
+            d.dirty = true;
+            self.editing = false;
+        }
         if !reflow && self.restore.is_none() {
             self.restore = Some(0);
         }
@@ -1329,6 +1508,14 @@ impl Reader {
         self.enable(ui, "highlight", pdf);
         self.enable(ui, "add_note", pdf);
         self.enable(ui, "delete_mark", pdf);
+        let (at, count) = (self.current(ui), self.pages());
+        self.enable(ui, "page_earlier", pdf && at > 0);
+        self.enable(ui, "page_later", pdf && at + 1 < count);
+        self.enable(ui, "page_turn_left", pdf);
+        self.enable(ui, "page_turn_right", pdf);
+        self.enable(ui, "page_delete", pdf && count > 1);
+        self.enable(ui, "undo", pdf && !self.page_undo.is_empty());
+        self.enable(ui, "redo", pdf && !self.page_redo.is_empty());
         self.enable(ui, "back", !self.history.is_empty());
         self.enable(ui, "forward", !self.forward.is_empty());
         self.enable(
@@ -1470,8 +1657,7 @@ impl Reader {
             .as_ref()
             .map(|d| d.name.clone())
             .unwrap_or_default();
-        let spec = rot_ui::confirm_discard(&[name]);
-        ui.open_dialog_tagged(spec, Tag::Unsaved(then));
+        self.unsaved.ask(ui, &[name], then);
         false
     }
 
@@ -1584,21 +1770,11 @@ impl Reader {
         if !self.can_print {
             self.problem(
                 ui,
-                format!(
-                    "No print system found: install CUPS so that {} is available.",
-                    print::TOOL
-                ),
+                "No print system found: install CUPS so that lp is available.",
             );
             return;
         }
-        let spec = DialogSpec::new(
-            "Print",
-            DialogBody::Text("Leave the pages empty to print everything, or enter 1-3,5.".into()),
-        )
-        .text_field(KEY_RANGE, "Pages", "")
-        .number_field(KEY_COPIES, "Copies", 1.0..=MAX_COPIES, 1.0)
-        .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-        .button(DialogButton::new(OK, "Print", ButtonRole::Primary));
+        let spec = rot_ui::print_dialog(true);
         ui.open_dialog_tagged(spec, Tag::Print);
     }
 
@@ -1805,6 +1981,19 @@ impl Reader {
     }
 
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, mut result: DialogResult) {
+        if let Some((verdict, then)) = self.unsaved.answer(id, &result) {
+            match verdict {
+                Some(rot_ui::Verdict::Discard) => {
+                    if let Some(d) = &mut self.doc {
+                        d.dirty = false;
+                    }
+                    self.run_then(ui, then);
+                }
+                Some(rot_ui::Verdict::Save) => self.save(ui, then),
+                None => {}
+            }
+            return;
+        }
         if self.file_dialog == Some(id) {
             self.file_dialog = None;
             if result.is(FILE_OK)
@@ -1835,16 +2024,6 @@ impl Reader {
             return;
         };
         match tag {
-            Tag::Unsaved(then) => {
-                if result.is(rot_ui::DISCARD_DISCARD) {
-                    if let Some(d) = &mut self.doc {
-                        d.dirty = false;
-                    }
-                    self.run_then(ui, then);
-                } else if result.is(rot_ui::DISCARD_SAVE) {
-                    self.save(ui, then);
-                }
-            }
             Tag::Goto => {
                 if result.is(OK)
                     && let Some(n) = result.number(KEY_PAGE)
@@ -1856,14 +2035,13 @@ impl Reader {
                 }
             }
             Tag::Print => {
-                if result.is(OK) {
-                    let range = result.text(KEY_RANGE).unwrap_or_default().to_string();
-                    let copies = result.number(KEY_COPIES).map_or(1, |n| n as u32);
+                if result.is(rot_ui::PRINT_OK) {
+                    let job = rot_ui::PrintJob::from_result(&result);
                     if let Some(d) = &self.doc {
                         let path = d.path.clone();
                         self.say(ui, "Printing\u{2026}");
                         self.spawn(ui, "print", move || {
-                            Msg::Printed(print::run(&path, &range, copies))
+                            rot_desktop::printers::submit(&path, &job.pages, job.copies)
                         });
                     }
                 }
@@ -1895,6 +2073,11 @@ impl Reader {
                         xref: field.xref,
                         value: v.to_string(),
                     });
+                }
+            }
+            Tag::DeletePages(pages) => {
+                if result.is(MESSAGE_CONFIRM) {
+                    self.edit_pages(ui, PageEdit::Delete(pages));
                 }
             }
             Tag::Mark { page, index } => {
@@ -2024,65 +2207,15 @@ impl Reader {
             "highlight" => self.highlight(ui),
             "add_note" => self.add_note(ui),
             "delete_mark" => self.delete_mark(ui),
-            "preferences" => {
-                if let Some(e) = self.component.open_preferences(ui, None) {
-                    self.problem(ui, e);
-                }
-            }
-            c if self.component.handle_help(
-                ui,
-                self.menu,
-                &rot_ui::about!("Reader", "x-office-document"),
-                c,
-            ) => {}
+            "page_earlier" => self.page_command(ui, PageCommand::Earlier),
+            "page_later" => self.page_command(ui, PageCommand::Later),
+            "page_turn_left" => self.page_command(ui, PageCommand::Turn(Quarter::Left)),
+            "page_turn_right" => self.page_command(ui, PageCommand::Turn(Quarter::Right)),
+            "page_delete" => self.confirm_delete_pages(ui),
+            "undo" => self.undo_pages(ui),
+            "redo" => self.redo_pages(ui),
+            c if self.handle_standard(ui, c) => {}
             _ => {}
-        }
-    }
-
-    fn config_reloaded(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let problem = problem_line(&loaded.problems);
-        let old = std::mem::replace(&mut self.cfg, loaded.value);
-        self.bind_keys(ui);
-        if old.reader != self.cfg.reader {
-            if old.reader.cache_mb != self.cfg.reader.cache_mb {
-                let bytes = self.cfg.cache_bytes();
-                self.with_view(ui, |v| v.set_cache_bytes(bytes));
-            }
-            if (
-                old.reader.layout.as_str(),
-                old.reader.dual,
-                old.reader.dual_first_single,
-            ) != (
-                self.cfg.reader.layout.as_str(),
-                self.cfg.reader.dual,
-                self.cfg.reader.dual_first_single,
-            ) {
-                let mode = if self.cfg.paged() {
-                    Mode::Single
-                } else {
-                    Mode::Continuous
-                };
-                let (dual, first) = (self.cfg.reader.dual, self.cfg.reader.dual_first_single);
-                self.with_view(ui, |v| v.configure(mode, dual, first));
-            }
-            if old.reader.reflow_em != self.cfg.reader.reflow_em {
-                let em = self.cfg.reader.reflow_em;
-                self.set_em(ui, em);
-            }
-            if old.reader.night != self.cfg.reader.night {
-                let n = self.cfg.reader.night;
-                self.with_view(ui, |v| v.set_night(n));
-            }
-            if old.reader.sidebar != self.cfg.reader.sidebar {
-                let on = self.cfg.reader.sidebar;
-                self.set_sidebar(ui, on);
-            }
-        }
-        self.sync_all(ui);
-        match problem {
-            Some(p) => self.problem(ui, p),
-            None => self.say(ui, "Preferences reloaded."),
         }
     }
 
@@ -2169,28 +2302,23 @@ impl App for Reader {
                     self.sync_files(ui);
                 }
                 Msg::Poll(t) => self.poll(ui, t),
-                Msg::Printed(Ok(s)) => self.say(
-                    ui,
-                    if s.is_empty() {
-                        "Sent to the printer.".into()
-                    } else {
-                        s
-                    },
-                ),
-                Msg::Printed(Err(e)) => self.problem(ui, format!("Not printed: {e}")),
             },
-            Err(other) => {
-                if let Ok(f) = other.downcast::<JobFailed>() {
-                    self.problem(ui, f.to_string());
+            Err(other) => match other.downcast::<rot_desktop::printers::Printed>() {
+                Ok(printed) => match printed.into_report() {
+                    Ok(done) => self.say(ui, done),
+                    Err(e) => self.problem(ui, e),
+                },
+                Err(other) => {
+                    if let Ok(f) = other.downcast::<JobFailed>() {
+                        self.problem(ui, f.to_string());
+                    }
                 }
-            }
+            },
         }
     }
 
     fn config_changed(&mut self, ui: &mut Ui, texts: rot_core::config::LayerTexts) {
-        if self.component.owns(&texts) {
-            self.config_reloaded(ui, &texts);
-        }
+        self.reconfigure(ui, texts);
     }
 
     fn key(&mut self, ui: &mut Ui, k: &KeyPress) -> bool {
@@ -2259,6 +2387,70 @@ impl App for Reader {
             }
             Event::Dropped(_, data, _) => self.dropped(ui, &data),
             _ => {}
+        }
+    }
+}
+
+impl StatusReport for Reader {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
+    }
+}
+
+impl rot_ui::standard::Configured for Reader {
+    fn standard(&self) -> rot_ui::standard::Standard<'_> {
+        rot_ui::standard::Standard {
+            component: &self.component,
+            keys: &self.cfg.keys,
+            menu: self.menu,
+            about: rot_ui::about!("Reader", "x-office-document"),
+        }
+    }
+
+    fn apply_config(&mut self, ui: &mut Ui, texts: &rot_core::config::LayerTexts) {
+        let loaded = self.component.reload::<Config>(texts);
+        let problem = problem_line(&loaded.problems);
+        let old = std::mem::replace(&mut self.cfg, loaded.value);
+        self.bind_keys(ui);
+        if old.reader != self.cfg.reader {
+            if old.reader.cache_mb != self.cfg.reader.cache_mb {
+                let bytes = self.cfg.cache_bytes();
+                self.with_view(ui, |v| v.set_cache_bytes(bytes));
+            }
+            if (
+                old.reader.layout.as_str(),
+                old.reader.dual,
+                old.reader.dual_first_single,
+            ) != (
+                self.cfg.reader.layout.as_str(),
+                self.cfg.reader.dual,
+                self.cfg.reader.dual_first_single,
+            ) {
+                let mode = if self.cfg.paged() {
+                    Mode::Single
+                } else {
+                    Mode::Continuous
+                };
+                let (dual, first) = (self.cfg.reader.dual, self.cfg.reader.dual_first_single);
+                self.with_view(ui, |v| v.configure(mode, dual, first));
+            }
+            if old.reader.reflow_em != self.cfg.reader.reflow_em {
+                let em = self.cfg.reader.reflow_em;
+                self.set_em(ui, em);
+            }
+            if old.reader.night != self.cfg.reader.night {
+                let n = self.cfg.reader.night;
+                self.with_view(ui, |v| v.set_night(n));
+            }
+            if old.reader.sidebar != self.cfg.reader.sidebar {
+                let on = self.cfg.reader.sidebar;
+                self.set_sidebar(ui, on);
+            }
+        }
+        self.sync_all(ui);
+        match problem {
+            Some(p) => self.problem(ui, p),
+            None => self.say(ui, "Preferences reloaded."),
         }
     }
 }

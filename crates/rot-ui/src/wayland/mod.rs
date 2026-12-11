@@ -74,7 +74,7 @@ mod video;
 mod win;
 
 pub use app::{App, Host, MultiApp, Wire};
-pub use spec::{Anchor, Extent, KeyboardMode, LayerSpec, SurfaceKind, WindowSpec};
+pub use spec::{Anchor, Extent, KeyboardMode, LayerSpec, SurfaceKind, WindowSize, WindowSpec};
 
 pub struct State {
     globals: GlobalList,
@@ -202,6 +202,7 @@ where
     T: serde::de::DeserializeOwned + Default,
     M: MultiApp + 'static,
 {
+    crate::set_icon_resolver(|name, px| rot_desktop::icons::lookup(name, px, 1));
     let conn = Connection::connect_to_env()
         .context("cannot connect to a Wayland compositor (is WAYLAND_DISPLAY set?)")?;
     let (globals, mut queue) =
@@ -655,8 +656,25 @@ impl State {
         }
     }
 
+    fn remember_size(w: &Win) {
+        if let Kind::Surface(spec) = &w.kind
+            && matches!(spec.kind, SurfaceKind::Toplevel { .. })
+            && w.ui.window_state() == (false, false)
+            && w.logical.0 > 0
+            && w.logical.1 > 0
+        {
+            let slug = spec::app_slug(&spec.app_id);
+            let mut state = rot_core::viewstate::ViewState::load(&slug);
+            if state.window != Some(w.logical) {
+                state.window = Some(w.logical);
+                state.save(&slug);
+            }
+        }
+    }
+
     fn remove_win(&mut self, i: usize) {
         let w = self.wins.remove(i);
+        Self::remember_size(&w);
         if let Kind::Popup(p) = &w.kind
             && let Some(r) = p.rect
             && let Some(parent) = self.idx(p.parent).and_then(|pi| self.win_mut(pi))

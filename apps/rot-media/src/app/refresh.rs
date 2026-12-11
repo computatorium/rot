@@ -1,53 +1,18 @@
 use std::time::Duration;
 
-use rot_ui::{Tone, ToolItem, Ui};
+use rot_ui::StatusReport;
+use rot_ui::{ToolItem, Ui};
 
 use super::{HideControls, Media, PAGES, Page, SEEK_MAX, VideoFailed};
-use crate::config::Config;
 use crate::library::album_key;
 use crate::menus;
 use crate::models::file_title;
 use crate::mpris::Snapshot;
 use crate::player::{Lists, Props};
 use crate::video::Video;
-use rot_core::config::LayerTexts;
 use rot_core::fmt::clock;
-use rot_ui::standard::problem_line;
 
 impl Media {
-    pub(super) fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.ids.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    pub(super) fn problem(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into();
-        ui.update(self.ids.status, |s| s.set_message(t, Tone::Urgent));
-    }
-
-    pub(super) fn bind_keys(&mut self, ui: &mut Ui) {
-        if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
-            self.problem(ui, msg);
-        }
-    }
-
-    pub(super) fn preferences(&mut self, ui: &mut Ui, focus: Option<&str>) {
-        if let Some(e) = self.component.open_preferences(ui, focus) {
-            self.problem(ui, e);
-        }
-    }
-
-    pub(super) fn reload_config(&mut self, ui: &mut Ui, texts: &LayerTexts) {
-        let loaded = self.component.reload::<Config>(texts);
-        let problem = problem_line(&loaded.problems);
-        let old = std::mem::replace(&mut self.cfg, loaded.value);
-        self.bind_keys(ui);
-        self.apply_player_config(ui, &old);
-        if let Some(p) = problem {
-            self.problem(ui, p);
-        }
-    }
-
     pub(super) fn show_page(&mut self, ui: &mut Ui, page: Page) {
         self.page = page;
         for (p, id) in PAGES.iter().zip(self.ids.pages) {
@@ -426,5 +391,11 @@ impl Media {
             Ok(v) => self.video = Some(v),
             Err(e) => self.problem(ui, e),
         }
+    }
+}
+
+impl StatusReport for Media {
+    fn status_bar(&self) -> rot_ui::Id<rot_ui::StatusBar> {
+        self.ids.status
     }
 }
