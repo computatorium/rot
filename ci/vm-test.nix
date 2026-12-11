@@ -97,6 +97,12 @@ pkgs.testers.runNixOSTest {
         print(greeter.succeed("systemctl --failed --no-legend --plain || true"))
 
     with subtest("rot doctor"):
+        # A test VM boots its closure directly; give it the system profile
+        # an installed system has, as generation 1.
+        greeter.succeed(
+            "ln -sfn $(readlink -f /run/current-system) /nix/var/nix/profiles/system-1-link",
+            "ln -sfn system-1-link /nix/var/nix/profiles/system",
+        )
         greeter.execute("su - rot -c 'rot doctor --quick --json' > /tmp/doctor.json 2>/tmp/doctor.err")
         print(greeter.succeed("cat /tmp/doctor.json /tmp/doctor.err"))
         greeter.copy_from_machine("/tmp/doctor.json", "")

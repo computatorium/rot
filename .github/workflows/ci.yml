@@ -60,7 +60,7 @@ jobs:
       - uses: ./.github/actions/nix
         with:
           extra-config: |
-            extra-substituters = file:///tmp/rot-cache?trusted=1&priority=10
+            extra-substituters = file:///tmp/rot-cache?trusted=1&priority=50
             system-features = nixos-test benchmark big-parallel kvm
 
       - name: Build rot and the ${{ matrix.host }} system
