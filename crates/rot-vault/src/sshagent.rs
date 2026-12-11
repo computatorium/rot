@@ -1,26 +1,22 @@
 use std::collections::HashSet;
-use std::fs::{self, DirBuilder};
-use std::os::unix::fs::DirBuilderExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use data_encoding::{BASE64, BASE64_NOPAD};
 use rot_kdbx::keeagent::{self, Location, Settings};
+use rot_kdbx::limits::KEY_FILE_MAX_BYTES;
 use rot_kdbx::{Entry, Uuid};
 use rot_sys::cancel::CancelToken;
-use rot_sys::fsutil;
 use rot_sys::process::{Cmd, Finished};
-use rot_sys::secret::Secret;
+use rot_sys::secret::{self, LockedBytes, Secret};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::error::{self, Result, VaultError};
-use crate::paths;
 use crate::view::{PASSWORD, TITLE};
 
 pub const SETTINGS_ATTACHMENT: &str = "KeeAgent.settings";
 
 const OPENSSH_MAGIC: &[u8] = b"openssh-key-v1\0";
-const KEY_FILE_CAP: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Askpass<'a> {
@@ -119,9 +115,9 @@ fn key_bytes(entry: &Entry, settings: &Settings) -> Result<Zeroizing<Vec<u8>>> {
             .find(|a| a.name == *name)
             .map(|a| Zeroizing::new(a.binary.data.to_vec()))
             .ok_or_else(|| VaultError::Invalid(format!("the entry has no attachment {name}"))),
-        Location::File(path) => fsutil::read_bytes_capped(Path::new(path), KEY_FILE_CAP)
-            .map(Zeroizing::new)
-            .map_err(VaultError::from),
+        Location::File(path) => {
+            secret::read_file(Path::new(path), KEY_FILE_MAX_BYTES).map_err(VaultError::from)
+        }
     }
 }
 
@@ -143,42 +139,6 @@ pub(crate) fn describe(id: Uuid, path: String, entry: &Entry, settings: Settings
             (None, None) => false,
         },
         settings,
-    }
-}
-
-struct Scratch {
-    dir: PathBuf,
-    files: Vec<(PathBuf, usize)>,
-}
-
-impl Scratch {
-    fn new() -> Result<Scratch> {
-        let base = fsutil::xdg_runtime_dir()
-            .ok_or_else(|| VaultError::Invalid("there is no runtime directory".into()))?;
-        let dir = base.join(format!("rot-secrets-{}", paths::id_hex(Uuid::random()?)));
-        DirBuilder::new().mode(0o700).create(&dir)?;
-        Ok(Scratch {
-            dir,
-            files: Vec::new(),
-        })
-    }
-
-    fn put(&mut self, name: &str, data: &[u8]) -> Result<PathBuf> {
-        let path = self.dir.join(name);
-        fsutil::atomic_write(&path, data, 0o600)
-            .map_err(|e| VaultError::Invalid(format!("{e:#}")))?;
-        self.files.push((path.clone(), data.len()));
-        Ok(path)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        for (path, len) in &self.files {
-            let _ = fsutil::atomic_write(path, &vec![0; *len], 0o600);
-            let _ = fs::remove_file(path);
-        }
-        let _ = fs::remove_dir(&self.dir);
     }
 }
 
@@ -216,27 +176,14 @@ pub(crate) fn add(entry: &Entry, askpass: &Askpass) -> Result<()> {
     if let Some(seconds) = settings.lifetime {
         cmd = cmd.arg("-t").arg(seconds.to_string());
     }
-    let mut scratch = None;
-    cmd = match passphrase.filter(|_| encrypted) {
-        Some(passphrase) => {
-            let mut dir = Scratch::new()?;
-            let path = dir.put("key", &key)?;
-            scratch = Some(dir);
-            cmd.arg(path)
-                .env("SSH_ASKPASS", askpass.program)
-                .env("SSH_ASKPASS_REQUIRE", "force")
-                .env(askpass.marker, "1")
-                .stdin_secret(Secret::new(format!("{passphrase}\n")))
-        }
-        None => {
-            let text = Secret::from_utf8(key.to_vec())
-                .ok_or_else(|| VaultError::Invalid("the key is not a text key file".into()))?;
-            cmd.arg("-").stdin_secret(text)
-        }
-    };
-    let result = checked(&run(&cmd)?);
-    drop(scratch);
-    result
+    if let Some(passphrase) = passphrase.filter(|_| encrypted) {
+        cmd = cmd
+            .env("SSH_ASKPASS", askpass.program)
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env(askpass.marker, "1")
+            .stdin_secret(Secret::new(format!("{passphrase}\n")));
+    }
+    checked(&run(&cmd.arg_pipe(LockedBytes::copy_of(&key)?))?)
 }
 
 pub(crate) fn remove(entry: &Entry) -> Result<()> {
@@ -250,9 +197,9 @@ pub(crate) fn remove(entry: &Entry) -> Result<()> {
                 "this key format cannot be removed from the agent one key at a time".into(),
             )
         })?;
-    let mut scratch = Scratch::new()?;
-    let path = scratch.put("key.pub", line.as_bytes())?;
-    let cmd = error::tool("ssh-add")?.arg("-d").arg(path);
+    let cmd = error::tool("ssh-add")?
+        .arg("-d")
+        .arg_pipe(LockedBytes::copy_of(line.as_bytes())?);
     checked(&run(&cmd)?)
 }
 

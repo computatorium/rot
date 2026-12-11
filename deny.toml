@@ -1,0 +1,53 @@
+[graph]
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+all-features = true
+
+[advisories]
+unmaintained = "workspace"
+unsound = "all"
+yanked = "deny"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "MIT-0",
+  "Unicode-3.0",
+  "Unicode-DFS-2016",
+  "Zlib",
+]
+exceptions = [
+  { allow = ["AGPL-3.0"], crate = "mupdf" },
+  { allow = ["AGPL-3.0"], crate = "mupdf-sys" },
+  { allow = ["LGPL-2.1"], crate = "libmpv2" },
+  { allow = ["LGPL-2.1"], crate = "libmpv2-sys" },
+  { allow = ["WTFPL"], crate = "terminfo" },
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+highlight = "all"
+deny = [
+  { crate = "chrono", reason = "time is jiff through rot_core::locale" },
+  { crate = "openssl-sys", reason = "TLS goes through curl as a separate process" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = ["https://github.com/Smithay/smithay"]

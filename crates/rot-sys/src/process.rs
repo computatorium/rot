@@ -6,12 +6,13 @@
 )]
 
 use std::ffi::{OsStr, OsString};
+use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,7 +20,8 @@ use anyhow::{Context, Result, bail};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::cancel::CancelToken;
-use crate::secret::Secret;
+use crate::poll;
+use crate::secret::{Grow, LockedBytes, Secret};
 use crate::tools;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +102,10 @@ pub const DEFAULT_MAX_OUTPUT: usize = 64 << 20;
 
 const READ_CHUNK: usize = 16 << 10;
 
+const PIPE_PLACEHOLDER: &str = "/dev/fd/<pipe>";
+
+type Pipes = Vec<(usize, OwnedFd)>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Limit {
     Default,
@@ -115,6 +121,7 @@ pub struct Cmd {
     cwd: Option<PathBuf>,
     stdin: Option<Secret>,
     stdin_plain: Option<Zeroizing<Vec<u8>>>,
+    pipes: Vec<(usize, Arc<LockedBytes>)>,
     max_output: usize,
     elevation: Elevation,
     own_group: bool,
@@ -135,6 +142,7 @@ impl Cmd {
             cwd: None,
             stdin: None,
             stdin_plain: None,
+            pipes: Vec::new(),
             max_output: DEFAULT_MAX_OUTPUT,
             elevation: Elevation::None,
             own_group: false,
@@ -145,6 +153,12 @@ impl Cmd {
 
     pub fn arg(mut self, a: impl AsRef<OsStr>) -> Self {
         self.args.push(a.as_ref().to_os_string());
+        self
+    }
+
+    pub fn arg_pipe(mut self, data: LockedBytes) -> Self {
+        self.pipes.push((self.args.len(), Arc::new(data)));
+        self.args.push(PIPE_PLACEHOLDER.into());
         self
     }
 
@@ -213,11 +227,13 @@ impl Cmd {
         &self.program
     }
 
+    fn elevated(&self) -> bool {
+        matches!(self.elevation, Elevation::Sudo { .. }) && !tools::is_root()
+    }
+
     pub fn display(&self) -> String {
         let mut parts: Vec<String> = Vec::new();
-        if let Elevation::Sudo { .. } = self.elevation
-            && !tools::is_root()
-        {
+        if self.elevated() {
             parts.push("sudo".into());
         }
         let prog = self
@@ -232,9 +248,35 @@ impl Cmd {
         parts.join(" ")
     }
 
-    fn build(&self) -> Command {
-        let elevate = matches!(self.elevation, Elevation::Sudo { .. }) && !tools::is_root();
-        let mut c = if elevate {
+    fn open_pipes(&self) -> Result<Pipes> {
+        if self.pipes.is_empty() {
+            return Ok(Vec::new());
+        }
+        if self.elevated() {
+            bail!(
+                "{} cannot receive data through a pipe when it runs through sudo",
+                self.display()
+            );
+        }
+        self.pipes
+            .iter()
+            .map(|(at, data)| Ok((*at, filled_pipe(data.as_bytes())?)))
+            .collect()
+    }
+
+    fn argv(&self, pipes: &Pipes) -> Vec<OsString> {
+        let mut args = self.args.clone();
+        for (at, fd) in pipes {
+            if let Some(a) = args.get_mut(*at) {
+                *a = format!("/dev/fd/{}", fd.as_raw_fd()).into();
+            }
+        }
+        args
+    }
+
+    fn build(&self, pipes: &Pipes) -> Command {
+        let args = self.argv(pipes);
+        let mut c = if self.elevated() {
             let mut c = Command::new(tools::sudo());
             if let Elevation::Sudo { interactive: false } = self.elevation {
                 c.arg("-n");
@@ -252,11 +294,11 @@ impl Cmd {
                 }
             }
             c.arg(&self.program);
-            c.args(&self.args);
+            c.args(&args);
             c
         } else {
             let mut c = Command::new(&self.program);
-            c.args(&self.args);
+            c.args(&args);
             for (k, v) in &self.env {
                 c.env(k, v);
             }
@@ -268,11 +310,25 @@ impl Cmd {
         if self.own_group {
             c.process_group(0);
         }
+        if !pipes.is_empty() {
+            let fds: Vec<RawFd> = pipes.iter().map(|(_, fd)| fd.as_raw_fd()).collect();
+
+            unsafe {
+                c.pre_exec(move || {
+                    for fd in &fds {
+                        if libc::fcntl(*fd, libc::F_SETFD, 0) == -1 {
+                            return Err(std::io::Error::last_os_error());
+                        }
+                    }
+                    Ok(())
+                });
+            }
+        }
         c
     }
 
-    fn build_limited(&self, limited: bool) -> Command {
-        let mut c = self.build();
+    fn build_limited(&self, pipes: &Pipes, limited: bool) -> Command {
+        let mut c = self.build(pipes);
         if limited && !self.own_group {
             c.process_group(0);
         }
@@ -280,13 +336,15 @@ impl Cmd {
     }
 
     pub fn run_attached(&self, cancel: &CancelToken) -> Result<ExitStatus> {
-        let mut c = self.build();
+        let pipes = self.open_pipes()?;
+        let mut c = self.build(&pipes);
         if self.stdin.is_some() || self.stdin_plain.is_some() {
             c.stdin(Stdio::piped());
         }
-        let mut child = c
-            .spawn()
-            .with_context(|| format!("could not start {}", self.program.display()))?;
+        let spawned = c.spawn();
+        drop(pipes);
+        let mut child =
+            spawned.with_context(|| format!("could not start {}", self.program.display()))?;
         let pgid = self.own_group.then(|| child.id() as i32);
         if let Some(p) = pgid {
             cancel.register_group(p);
@@ -353,7 +411,8 @@ impl Cmd {
         if cancel.is_cancelled() {
             bail!("cancelled before starting {}", self.display());
         }
-        let mut c = self.build_limited(limit.is_some());
+        let pipes = self.open_pipes()?;
+        let mut c = self.build_limited(&pipes, limit.is_some());
         c.stdout(Stdio::piped()).stderr(Stdio::piped());
         if self.inherit_stdio {
             c.stdin(Stdio::inherit());
@@ -362,9 +421,10 @@ impl Cmd {
         } else {
             c.stdin(Stdio::null());
         }
-        let mut child = c
-            .spawn()
-            .with_context(|| format!("could not start {}", self.program.display()))?;
+        let spawned = c.spawn();
+        drop(pipes);
+        let mut child =
+            spawned.with_context(|| format!("could not start {}", self.program.display()))?;
         let pgid = (self.own_group || limit.is_some()).then(|| child.id() as i32);
         if let Some(p) = pgid {
             cancel.register_group(p);
@@ -436,8 +496,10 @@ impl Cmd {
                 kill_group(&mut child, pgid);
                 break;
             }
+            all.reserve_wiped(chunk.len());
             all.extend_from_slice(&chunk);
             for part in chunk.split_inclusive(|b| *b == b'\n') {
+                line.reserve_wiped(part.len());
                 line.extend_from_slice(part);
                 if part.ends_with(b"\n") {
                     emit(&mut on_line, kind, line);
@@ -503,7 +565,8 @@ impl Cmd {
         if cancel.is_cancelled() {
             bail!("cancelled before starting {}", self.display());
         }
-        let mut c = self.build();
+        let pipes = self.open_pipes()?;
+        let mut c = self.build(&pipes);
         c.process_group(0)
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -512,9 +575,10 @@ impl Cmd {
         } else {
             c.stdin(Stdio::null());
         }
-        let mut child = c
-            .spawn()
-            .with_context(|| format!("could not start {}", self.program.display()))?;
+        let spawned = c.spawn();
+        drop(pipes);
+        let mut child =
+            spawned.with_context(|| format!("could not start {}", self.program.display()))?;
         let pgid = child.id() as i32;
         cancel.register_group(pgid);
         let fed = if keep_stdin {
@@ -542,22 +606,12 @@ impl Cmd {
     }
 
     pub fn detach(&self) -> Result<u32> {
-        let mut fds = [0; 2];
-
-        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-            return Err(std::io::Error::last_os_error()).context("cannot start a program: pipe2");
-        }
-
-        let (rd, wr) = unsafe {
-            use std::os::fd::FromRawFd;
-            (
-                std::fs::File::from_raw_fd(fds[0]),
-                std::os::fd::OwnedFd::from_raw_fd(fds[1]),
-            )
-        };
-        let wr_fd = std::os::fd::AsRawFd::as_raw_fd(&wr);
+        let (rd, wr) = poll::pipe().context("cannot start a program: pipe2")?;
+        let rd = File::from(rd);
+        let wr_fd = wr.as_raw_fd();
         let sigrtmax = libc::SIGRTMAX();
-        let mut c = self.build();
+        let pipes = self.open_pipes()?;
+        let mut c = self.build(&pipes);
         c.stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -590,6 +644,7 @@ impl Cmd {
 
         let spawned = c.spawn();
         drop(wr);
+        drop(pipes);
         let mut child =
             spawned.with_context(|| format!("cannot start {}", self.program.display()))?;
         let _ = child.wait();
@@ -625,15 +680,25 @@ impl Cmd {
             "--".into(),
             self.program.clone().into_os_string(),
         ];
+        let offset = args.len();
         args.extend(self.args.iter().cloned());
         let mut wrapped = self.clone();
         wrapped.program = runner;
         wrapped.args = args;
+        wrapped.pipes = self
+            .pipes
+            .iter()
+            .map(|(at, data)| (at + offset, Arc::clone(data)))
+            .collect();
         wrapped.detach()
     }
 
     pub fn exec(&self) -> anyhow::Error {
-        let mut c = self.build();
+        let pipes = match self.open_pipes() {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let mut c = self.build(&pipes);
         unsafe {
             c.pre_exec(|| {
                 let mut set: libc::sigset_t = std::mem::zeroed();
@@ -657,6 +722,29 @@ impl Cmd {
         }
         Ok(())
     }
+}
+
+fn filled_pipe(data: &[u8]) -> Result<OwnedFd> {
+    let (rd, wr) = poll::pipe().context("cannot create a pipe")?;
+    let fd = wr.as_raw_fd();
+
+    let capacity = unsafe { libc::fcntl(fd, libc::F_GETPIPE_SZ) };
+    if usize::try_from(capacity).map_or(true, |c| c < data.len()) {
+        let want = libc::c_int::try_from(data.len())
+            .context("the data is too large to pass through a pipe")?;
+
+        if unsafe { libc::fcntl(fd, libc::F_SETPIPE_SZ, want) } < want {
+            bail!(
+                "{} bytes do not fit in a pipe: {}",
+                data.len(),
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+    File::from(wr)
+        .write_all(data)
+        .context("cannot fill a pipe")?;
+    Ok(rd)
 }
 
 fn kill_group(child: &mut Child, pgid: Option<i32>) {

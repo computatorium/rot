@@ -10,6 +10,7 @@ mod kdf;
 pub mod keeagent;
 mod key;
 pub mod keyfile;
+pub mod limits;
 pub mod merge;
 mod model;
 mod time;
@@ -18,12 +19,12 @@ mod vdict;
 mod xml;
 pub mod yubikey;
 
-use std::io::{Read, Write};
+use std::io::{self, Write};
 
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use rot_sys::secret::Pinned;
+use rot_sys::secret::{self, LockedBytes, WipedBuf};
 use zeroize::Zeroizing;
 
 pub use cipher::Cipher;
@@ -43,8 +44,7 @@ use crate::cursor::Cursor;
 use crate::error::{random, random_fill};
 use crate::header::{Header, Legacy};
 use crate::inner::{InnerHeader, InnerStream};
-
-const MAX_PAYLOAD: u64 = 512 << 20;
+use crate::limits::{FILE_MAX_BYTES, PAYLOAD_MAX_BYTES, admit};
 
 fn cipher_key(
     key: &CompositeKey,
@@ -63,22 +63,24 @@ fn cipher_key(
     })
 }
 
+pub(crate) fn gunzip(data: &[u8], max: u64, what: &'static str) -> Result<Zeroizing<Vec<u8>>> {
+    secret::read_wiped(GzDecoder::new(data), max).map_err(|e| match e.kind() {
+        io::ErrorKind::FileTooLarge => Error::TooLarge(what),
+        _ => Error::Corrupt("bad compressed data"),
+    })
+}
+
 fn inflate(plain: Zeroizing<Vec<u8>>, compressed: bool) -> Result<Zeroizing<Vec<u8>>> {
+    const WHAT: &str = "the decrypted vault";
     if !compressed {
+        admit(&plain, PAYLOAD_MAX_BYTES, WHAT)?;
         return Ok(plain);
     }
-    let mut out = Zeroizing::new(Vec::new());
-    GzDecoder::new(plain.as_slice())
-        .take(MAX_PAYLOAD + 1)
-        .read_to_end(&mut out)
-        .map_err(|_| Error::Corrupt("bad compressed payload"))?;
-    if out.len() as u64 > MAX_PAYLOAD {
-        return Err(Error::Corrupt("payload too large"));
-    }
-    Ok(out)
+    gunzip(&plain, PAYLOAD_MAX_BYTES, WHAT)
 }
 
 pub fn open(bytes: &[u8], key: &CompositeKey) -> Result<Database> {
+    admit(bytes, FILE_MAX_BYTES, "the vault file")?;
     let (header, end) = Header::parse(bytes)?;
     let header_bytes = bytes.get(..end).ok_or(Error::Corrupt("truncated header"))?;
     match &header.legacy {
@@ -112,12 +114,13 @@ fn open_current(
     let plain = header
         .cipher
         .decrypt(ckey.as_slice(), &header.iv, &ciphertext)?;
-    let payload = Pinned::new(inflate(plain, header.compression)?);
-    let mut pc = Cursor::new(&payload);
+    let payload = LockedBytes::copy_of(&inflate(plain, header.compression)?)?;
+    let mut pc = Cursor::new(payload.as_bytes());
     let inner = InnerHeader::parse(&mut pc)?;
     let mut stream = InnerStream::chacha(&inner.key)?;
     let xml_start = pc.position();
     let xml = payload
+        .as_bytes()
         .get(xml_start..)
         .ok_or(Error::Corrupt("missing xml payload"))?;
     let parsed = xml::read::read(xml, Some(&mut stream), Some(&inner.binaries))?;
@@ -144,8 +147,7 @@ fn open_legacy(
     if !ct_eq(start, &legacy.stream_start) {
         return Err(Error::WrongKey);
     }
-    let stream_bytes = Zeroizing::new(blocks::read_hashed(blocks)?);
-    let xml = inflate(stream_bytes, header.compression)?;
+    let xml = inflate(blocks::read_hashed(blocks)?, header.compression)?;
     let mut stream = InnerStream::for_id(legacy.stream_id, &legacy.stream_key)?;
     let parsed = xml::read::read(&xml, Some(&mut stream), None)?;
     if let Some(hash) = &parsed.header_hash
@@ -210,15 +212,15 @@ pub fn write(db: &Database, key: &CompositeKey) -> Result<Zeroizing<Vec<u8>>> {
         key: inner_key,
         binaries: written.binaries,
     };
-    let mut payload = Zeroizing::new(Vec::new());
+    let mut payload = WipedBuf::new();
     inner.write(&mut payload)?;
-    payload.extend_from_slice(&written.xml);
+    payload.write_all(&written.xml)?;
     let payload = if db.settings.compression {
-        let mut enc = GzEncoder::new(Vec::new(), Compression::default());
-        enc.write_all(&payload)?;
-        Zeroizing::new(enc.finish()?)
+        let mut enc = GzEncoder::new(WipedBuf::new(), Compression::default());
+        enc.write_all(&payload.into_inner())?;
+        enc.finish()?.into_inner()
     } else {
-        payload
+        payload.into_inner()
     };
     let header_bytes = header.write()?;
     let transformed = key.transformed(&header.kdf, false)?;

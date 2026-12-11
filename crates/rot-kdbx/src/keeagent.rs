@@ -1,3 +1,5 @@
+use zeroize::Zeroizing;
+
 use crate::error::{Error, Result};
 use crate::xml::dom::{self, Node};
 
@@ -61,7 +63,7 @@ pub fn parse(bytes: &[u8]) -> Result<Settings> {
     })
 }
 
-pub fn write(settings: &Settings) -> Vec<u8> {
+pub fn write(settings: &Settings) -> Zeroizing<Vec<u8>> {
     let mut root = Node::new("EntrySettings");
     root.set_attr("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance");
     root.set_attr("xmlns:xsd", "http://www.w3.org/2001/XMLSchema");
@@ -90,7 +92,7 @@ pub fn write(settings: &Settings) -> Vec<u8> {
     ));
     place.push(Node::with_text("FileName", file));
     root.push(place);
-    let mut out = b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n".to_vec();
+    let mut out = Zeroizing::new(b"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n".to_vec());
     dom::serialize_into(&root, &mut out);
     out
 }

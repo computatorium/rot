@@ -3,11 +3,13 @@ use zeroize::Zeroizing;
 use crate::cipher::Cipher;
 use crate::error::Result;
 use crate::kdf::Kdf;
+use crate::limits::{FILE_MAX_BYTES, admit};
 use crate::model::{Database, Settings};
 use crate::vdict::VariantDict;
 use crate::xml::{read, write};
 
 pub fn read_plain_xml(bytes: &[u8]) -> Result<Database> {
+    admit(bytes, FILE_MAX_BYTES, "the KeePass XML file")?;
     let parsed = read::read(bytes, None, None)?;
     Ok(Database {
         meta: parsed.meta,

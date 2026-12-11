@@ -13,7 +13,7 @@ use rot_kdbx::{Database, Entry, Group, Uuid, Value};
 use rot_sys::cancel::CancelToken;
 use rot_sys::fsutil;
 use rot_sys::process::Cmd;
-use rot_sys::secret::Secret;
+use rot_sys::secret::{self, Secret};
 use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
@@ -220,23 +220,22 @@ pub(crate) fn entry_rows(db: &Database) -> Vec<EntryRow<'_>> {
 }
 
 fn read(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
-    Ok(Zeroizing::new(fsutil::read_bytes_capped(path, LIMIT)?))
+    Ok(secret::read_file(path, LIMIT)?)
+}
+
+fn sniff(path: &Path) -> std::io::Result<Zeroizing<Vec<u8>>> {
+    secret::read_wiped(File::open(path)?.take(SNIFF), SNIFF)
 }
 
 pub fn detect(path: &Path) -> Option<Format> {
     if path.is_dir() {
         return pass::looks_like_store(path).then_some(Format::Pass);
     }
-    let mut head = Vec::new();
-    File::open(path)
-        .ok()?
-        .take(SNIFF)
-        .read_to_end(&mut head)
-        .ok()?;
+    let head = sniff(path).ok()?;
     if head.starts_with(ZIP_MAGIC) {
         return Some(Format::OnePux);
     }
-    let text = String::from_utf8_lossy(&head);
+    let text = Zeroizing::new(String::from_utf8_lossy(&head).into_owned());
     let text = text.trim_start_matches('\u{feff}').trim_start();
     if text.starts_with('<') {
         return text.contains("<KeePassFile").then_some(Format::KeePassXml);
@@ -272,8 +271,7 @@ pub fn detect(path: &Path) -> Option<Format> {
 }
 
 pub fn preview(path: &Path, rows: usize) -> Result<Vec<Vec<String>>> {
-    let mut head = Vec::new();
-    File::open(path)?.take(SNIFF).read_to_end(&mut head)?;
+    let head = sniff(path)?;
     let complete = head.len() < usize::try_from(SNIFF).unwrap_or(usize::MAX);
     let text = Zeroizing::new(String::from_utf8_lossy(&head).into_owned());
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);

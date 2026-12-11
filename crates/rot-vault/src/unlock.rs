@@ -3,15 +3,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rot_kdbx::file::Backup;
+use rot_kdbx::limits::KEY_FILE_MAX_BYTES;
 use rot_kdbx::yubikey::{Slot, YubiKey};
 use rot_kdbx::{Argon2Variant, Cipher, CompositeKey, Kdf};
 use rot_sys::fsutil;
-use rot_sys::secret::Secret;
+use rot_sys::secret::{self, Secret};
 use zeroize::Zeroizing;
 
 use crate::error::{Result, VaultError};
 
-const MAX_KEY_FILE: u64 = 1 << 20;
 const BACKUPS_KEPT: u32 = 10;
 const ARGON_MEMORY: u64 = 64 << 20;
 const ARGON_LANES: usize = 4;
@@ -102,14 +102,12 @@ pub fn calibrated(current: &Kdf, kind: KdfKind, target: Duration) -> Result<Kdf>
 }
 
 pub fn read_key_file(path: &Path) -> Result<Zeroizing<Vec<u8>>> {
-    fsutil::read_bytes_capped(path, MAX_KEY_FILE)
-        .map(Zeroizing::new)
-        .map_err(|e| {
-            VaultError::Invalid(format!(
-                "The key file {} cannot be read: {e}",
-                path.display()
-            ))
-        })
+    secret::read_file(path, KEY_FILE_MAX_BYTES).map_err(|e| {
+        VaultError::Invalid(format!(
+            "The key file {} cannot be read: {e}",
+            path.display()
+        ))
+    })
 }
 
 pub fn compose(credentials: &Credentials, key_bytes: Option<&[u8]>) -> Result<CompositeKey> {
