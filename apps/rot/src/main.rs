@@ -18,6 +18,7 @@ mod privacy;
 mod profile;
 mod secureboot;
 mod service;
+mod shortcuts;
 mod snapshot;
 mod store;
 mod sys;
@@ -436,6 +437,15 @@ enum Cmd {
     },
 
     #[command(
+        about = "List or take back keys given to apps",
+        long_about = "Apps can ask for keys that work while any app has focus, through the GlobalShortcuts portal; Rot asks you first and remembers what you allowed. List those keys, or take back everything one app was given."
+    )]
+    Shortcuts {
+        #[command(subcommand)]
+        cmd: shortcuts::ShortcutsCmd,
+    },
+
+    #[command(
         about = "Check or set up Secure Boot",
         long_about = "Show the Secure Boot state, or create Rot's own keys, enroll them with Microsoft's and switch to signed kernel images. Needs root and a firmware in setup mode."
     )]
@@ -644,6 +654,7 @@ fn reports(cmd: &Cmd) -> bool {
         Cmd::Desktop { cmd } => cmd.reports(),
         Cmd::Profile { cmd } => cmd.reports(),
         Cmd::Privacy { cmd } => cmd.reports(),
+        Cmd::Shortcuts { cmd } => cmd.reports(),
         Cmd::Secureboot { cmd } => cmd.reports(),
         Cmd::Firewall { cmd } => cmd.reports(),
         Cmd::Display { cmd } => cmd.reports(),
@@ -736,6 +747,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Config { component, cmd } => sys::config(json, component, cmd),
         Cmd::Profile { cmd } => profile::run(json, yes, cmd),
         Cmd::Privacy { cmd } => privacy::run(json, cmd),
+        Cmd::Shortcuts { cmd } => shortcuts::run(json, cmd),
         Cmd::Secureboot { cmd } => secureboot::run(json, yes, cmd),
         Cmd::Encryption { cmd } => encryption::run(yes, cmd),
         Cmd::Firewall { cmd } => firewall::run(json, cmd),

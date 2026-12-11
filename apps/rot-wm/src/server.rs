@@ -136,6 +136,17 @@ fn handle(rot: &mut Rot, id: u64, line: &str) -> String {
                 })
                 .collect(),
         )),
+        Request::Grab { app, shortcuts } => {
+            let bindings = &rot.c.config.bindings;
+            match rot.c.grabs.set(id, app, shortcuts, bindings) {
+                Ok(v) => ipc::reply_ok(v),
+                Err(e) => ipc::reply_err(&e),
+            }
+        }
+        Request::Ungrab { app } => {
+            rot.c.grabs.ungrab(&app);
+            ipc::reply_ok(Value::Null)
+        }
         Request::Action { action } => match action.parse::<Action>() {
             Ok(a) => match rot.run(a) {
                 Ok(()) => ipc::reply_ok(Value::Null),

@@ -298,6 +298,7 @@ pub struct Core {
 
     pub suppressed: Vec<u32>,
     pub super_tap: SuperTap,
+    pub grabs: crate::grabs::Grabs,
     pub access: crate::access::Access,
 
     pub ipc: ipc::Clients,
@@ -546,7 +547,23 @@ impl Core {
         }
     }
 
+    pub fn shortcut(&mut self, hit: crate::grabs::Hit, pressed: bool) {
+        let msg = ipc::event(
+            EventKind::Shortcut,
+            serde_json::json!({"app": hit.app, "id": hit.id, "pressed": pressed}),
+        );
+        let failed = self
+            .ipc
+            .map
+            .get_mut(&hit.client)
+            .is_some_and(|c| c.send(&msg).is_err());
+        if failed {
+            self.drop_ipc_client(hit.client);
+        }
+    }
+
     pub fn drop_ipc_client(&mut self, id: u64) {
+        self.grabs.drop_client(id);
         if let Some(c) = self.ipc.map.remove(&id)
             && let Some(t) = c.token
         {
@@ -849,6 +866,7 @@ impl Rot {
                 dnd_icon: None,
                 suppressed: Vec::new(),
                 super_tap: SuperTap::default(),
+                grabs: crate::grabs::Grabs::default(),
                 access: crate::access::Access::default(),
                 ipc: ipc::Clients::default(),
                 ipc_path: None,

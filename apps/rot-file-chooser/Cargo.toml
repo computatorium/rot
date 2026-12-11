@@ -20,6 +20,7 @@ rot-core.workspace = true
 rot-desktop.workspace = true
 rot-ui.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 zbus.workspace = true
 
 [lints]

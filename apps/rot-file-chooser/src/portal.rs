@@ -112,7 +112,7 @@ fn unmnemonic(label: &str) -> String {
     out
 }
 
-fn parent_handle(parent_window: &str) -> Option<String> {
+pub(crate) fn parent_handle(parent_window: &str) -> Option<String> {
     parent_window
         .strip_prefix("wayland:")
         .and_then(rot_ui::foreign_handle)
@@ -148,9 +148,15 @@ fn results(kind: Kind, a: Answer) -> Results {
     out
 }
 
-struct Request {
+pub(crate) struct Request {
     handle: String,
     tx: Waker,
+}
+
+impl Request {
+    pub(crate) fn new(handle: String, tx: Waker) -> Request {
+        Request { handle, tx }
+    }
 }
 
 #[zbus::interface(name = "org.freedesktop.impl.portal.Request")]
@@ -262,6 +268,9 @@ impl Chooser {
 pub fn setup(
     b: zbus::connection::Builder<'static>,
     tx: Waker,
+    shared: std::sync::Arc<crate::shortcuts::Shared>,
 ) -> zbus::Result<zbus::connection::Builder<'static>> {
-    b.name(NAME)?.serve_at(PATH, Chooser { tx })
+    b.name(NAME)?
+        .serve_at(PATH, Chooser { tx: tx.clone() })?
+        .serve_at(PATH, crate::shortcuts::Portal { shared, tx })
 }

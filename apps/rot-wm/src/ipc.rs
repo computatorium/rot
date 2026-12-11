@@ -23,8 +23,19 @@ pub enum Request {
     Keyboard {},
     Capturing {},
     Bindings {},
-    Action { action: String },
-    Subscribe { events: Vec<EventKind> },
+    Grab {
+        app: String,
+        shortcuts: Vec<crate::grabs::Wanted>,
+    },
+    Ungrab {
+        app: String,
+    },
+    Action {
+        action: String,
+    },
+    Subscribe {
+        events: Vec<EventKind>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -45,10 +56,12 @@ pub enum EventKind {
     Keyboard,
 
     Capture,
+
+    Shortcut,
 }
 
 impl EventKind {
-    fn bit(self) -> u8 {
+    fn bit(self) -> u16 {
         match self {
             EventKind::Focus => 1,
             EventKind::Window => 2,
@@ -58,6 +71,7 @@ impl EventKind {
             EventKind::Switcher => 32,
             EventKind::Keyboard => 64,
             EventKind::Capture => 128,
+            EventKind::Shortcut => 256,
         }
     }
 }
@@ -212,7 +226,7 @@ pub struct Client {
     pub stream: UnixStream,
     pub framer: Framer,
     pub out: OutQueue,
-    subscriptions: u8,
+    subscriptions: u16,
     pub token: Option<calloop::RegistrationToken>,
 }
 

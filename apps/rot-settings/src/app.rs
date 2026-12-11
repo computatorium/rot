@@ -387,6 +387,7 @@ fn job_of(kind: &Kind) -> Option<Job> {
     match kind {
         Kind::Action { action, .. } => match action {
             Action::EditBindings => None,
+            Action::AppShortcuts => None,
             Action::ReloadUpdates => Some(Job::Updates),
             Action::ShowNews => Some(Job::News),
             Action::CopyAbout => None,
@@ -1918,6 +1919,9 @@ impl Settings {
             }
             Action::EditBindings => {
                 ui.open_dialog(bindings::dialog(self.env.clone(), self.waker.clone()));
+            }
+            Action::AppShortcuts => {
+                ui.open_dialog(crate::grants::dialog(self.waker.clone()));
             }
             Action::ReloadUpdates => {
                 self.start_updates(ui);

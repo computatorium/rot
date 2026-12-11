@@ -44,6 +44,8 @@ enum KeyAction {
     SwitcherCancel,
 
     Relock,
+
+    Shortcut(crate::grabs::Hit, bool),
 }
 
 pub struct Swipe {
@@ -541,6 +543,10 @@ impl Rot {
                 };
                 if state == KeyState::Released {
                     rot.c.shell.note_modifiers(mods);
+                    if let Some(hit) = rot.c.grabs.release(code.raw()) {
+                        rot.c_suppressed_remove(code.raw());
+                        return FilterResult::Intercept(Some(KeyAction::Shortcut(hit, false)));
+                    }
                     if rot.c_suppressed_remove(code.raw()) {
                         return FilterResult::Intercept(None);
                     }
@@ -595,6 +601,10 @@ impl Rot {
                         rot.c_suppressed_add(code.raw());
                         return FilterResult::Intercept(Some(KeyAction::Run(a)));
                     }
+                    if let Some(hit) = rot.c.grabs.press(code.raw(), m, s) {
+                        rot.c_suppressed_add(code.raw());
+                        return FilterResult::Intercept(Some(KeyAction::Shortcut(hit, true)));
+                    }
                 }
                 FilterResult::Forward
             },
@@ -608,6 +618,7 @@ impl Rot {
             Some(KeyAction::SwitchVt(vt)) if !from_virtual => self.backend.change_vt(vt),
             Some(KeyAction::SwitchVt(_)) => {}
             Some(KeyAction::Relock) => self.spawn_lock(),
+            Some(KeyAction::Shortcut(hit, pressed)) => self.c.shortcut(hit, pressed),
             Some(KeyAction::SwitcherCancel) => self.switcher_cancel(),
             Some(KeyAction::ToggleInhibit) => {
                 if let Some(i) = inhibitor {

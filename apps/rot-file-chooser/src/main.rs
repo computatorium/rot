@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 mod app;
+mod consent;
 mod portal;
+mod shortcuts;
 
 use std::process::ExitCode;
 
@@ -11,9 +13,12 @@ const SCHEMA: &str = include_str!("../data/filechooser.schema.toml");
 const USAGE: &str = "\
 Usage: rot-file-chooser
 
-The xdg-desktop-portal FileChooser backend of the Rot session: when an app
-asks the portal to open or save files, it shows Rot's file dialog over that
-app's window. D-Bus starts it as org.freedesktop.impl.portal.desktop.rot.
+The xdg-desktop-portal FileChooser and GlobalShortcuts backend of the Rot
+session: when an app asks the portal to open or save files, it shows Rot's
+file dialog over that app's window; when an app asks for keys that work in
+every app, it asks you which keys to give it and rot-wm delivers them. D-Bus
+starts it as org.freedesktop.impl.portal.desktop.rot. `rot shortcuts`
+lists and revokes the keys apps were given.
 
   --version  Show the version.
   -h, --help Show this help.

@@ -24,6 +24,16 @@ pub fn page() -> Page {
         "Add, change and remove the compositor's key bindings. Super belongs to the compositor.",
     )
     .keywords(["bindings", "hotkeys", "keys", "super", "binding editor"]);
+    let granted = Item::new(
+        "keyboard.app_shortcuts",
+        "Shortcuts given to apps",
+        Kind::Action {
+            action: Action::AppShortcuts,
+            button: "Review".into(),
+        },
+    )
+    .describe("Keys apps asked for through the shortcuts portal. Same as `rot shortcuts`.")
+    .keywords(["global shortcuts", "portal", "revoke", "hotkeys", "apps"]);
     Page {
         id: ID,
         title: "Keyboard & shortcuts",
@@ -49,7 +59,7 @@ pub fn page() -> Page {
                 ),
             ),
             Group::new("Devices", schemas::items(wm, &["input.keyboard_device"])),
-            Group::new("Shortcuts", vec![shortcuts]),
+            Group::new("Shortcuts", vec![shortcuts, granted]),
         ],
     }
 }

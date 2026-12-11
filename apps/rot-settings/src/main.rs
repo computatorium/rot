@@ -7,6 +7,7 @@ mod cmd;
 mod config;
 mod debounce;
 mod dialogs;
+mod grants;
 mod host;
 mod live;
 mod model;

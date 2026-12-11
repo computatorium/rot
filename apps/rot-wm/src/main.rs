@@ -5,6 +5,7 @@ mod cursor;
 mod edid;
 mod focus;
 mod gamma;
+mod grabs;
 mod guard;
 mod handlers;
 mod idle;
