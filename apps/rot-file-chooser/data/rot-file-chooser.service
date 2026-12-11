@@ -1,7 +1,7 @@
 [Unit]
 Description=Rot file chooser portal
 PartOf=rot-session.target
-After=rot-session.target
+After=graphical-session.target
 StartLimitIntervalSec=60
 StartLimitBurst=5
 

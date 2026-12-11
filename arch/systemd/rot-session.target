@@ -4,3 +4,4 @@ Documentation=man:systemd.special(7)
 BindsTo=graphical-session.target
 Wants=graphical-session-pre.target xdg-desktop-autostart.target
 After=graphical-session-pre.target
+Before=graphical-session.target xdg-desktop-autostart.target
