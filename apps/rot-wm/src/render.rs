@@ -309,9 +309,12 @@ fn layer_elements<R: RotRenderer>(
     output: &Output,
     layer: Layer,
     scale: Scale<f64>,
+    protected: Option<bool>,
 ) {
     let map = layer_map_for_output(output);
-    for l in map.layers_on(layer).rev() {
+    for l in map.layers_on(layer).rev().filter(|l| {
+        protected.is_none_or(|p| crate::protocols::protected_surface(l.wl_surface()) == p)
+    }) {
         let Some(geo) = map.layer_geometry(l) else {
             continue;
         };
@@ -501,8 +504,9 @@ pub fn output_elements<R: RotRenderer>(
         return black;
     }
 
+    layer_elements(renderer, out, output, Layer::Overlay, scale, Some(true));
     x11_or_elements(c, renderer, out, og, scale);
-    layer_elements(renderer, out, output, Layer::Overlay, scale);
+    layer_elements(renderer, out, output, Layer::Overlay, scale, Some(false));
     let Some(oid) = c.output_id(output) else {
         return c.colors.background;
     };
@@ -510,7 +514,7 @@ pub fn output_elements<R: RotRenderer>(
     let top = c.frames.iter().rev().find(|f| f.output == oid);
     let fullscreen = top.is_some_and(|f| f.fullscreen);
     if !fullscreen {
-        layer_elements(renderer, out, output, Layer::Top, scale);
+        layer_elements(renderer, out, output, Layer::Top, scale, None);
     }
     for i in (0..c.frames.len()).rev() {
         let Some(&f) = c.frames.get(i) else { continue };
@@ -520,10 +524,10 @@ pub fn output_elements<R: RotRenderer>(
     }
     header_elements(c, renderer, out, oid, scale.x);
     if fullscreen {
-        layer_elements(renderer, out, output, Layer::Top, scale);
+        layer_elements(renderer, out, output, Layer::Top, scale, None);
     }
-    layer_elements(renderer, out, output, Layer::Bottom, scale);
-    layer_elements(renderer, out, output, Layer::Background, scale);
+    layer_elements(renderer, out, output, Layer::Bottom, scale, None);
+    layer_elements(renderer, out, output, Layer::Background, scale, None);
     if let Some(buf) = c
         .wallpaper
         .buffer(&output.name(), (full.size.w as u32, full.size.h as u32))

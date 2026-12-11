@@ -1,19 +1,25 @@
+pub mod agent;
 pub mod autotype;
+pub mod browser;
 pub mod edit;
 mod error;
+pub mod fdo;
 pub mod generate;
 pub mod genhistory;
 pub mod health;
 pub mod interchange;
 pub mod kinds;
 pub mod otp;
+pub mod passkey;
 pub mod paths;
 pub mod pwned;
+pub mod quick;
 pub mod refs;
 pub mod search;
 pub mod session;
-pub mod sshagent;
+pub mod sites;
 pub mod strength;
+pub mod transport;
 pub mod unlock;
 pub mod view;
 

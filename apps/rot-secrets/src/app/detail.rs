@@ -13,8 +13,8 @@ use rot_vault::view::{EXTRA_URL_PREFIX, EntryDetail, PASSWORD};
 
 use super::attachments::FileRow;
 use super::vault_page::{Phase, heading, set_heading};
-use super::worker::{Req, Then};
 use super::{Local, Secrets};
+use crate::worker::{Req, Then};
 
 const MASK: &str = "\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}";
 const WARN_SECONDS: i64 = 5;
@@ -368,6 +368,16 @@ impl Secrets {
             (f.reused, "Used by other items", Tone::Warning),
             (f.old, "Not changed in a long time", Tone::Warning),
             (f.expiring, "Expires soon", Tone::Warning),
+            (
+                f.insecure,
+                "The site address is not encrypted (http)",
+                Tone::Warning,
+            ),
+            (
+                f.no_2fa,
+                "The site offers two-factor sign-in, but no one-time code is stored",
+                Tone::Warning,
+            ),
         ] {
             if on {
                 ui.add(
@@ -395,6 +405,17 @@ impl Secrets {
             self.field_row(
                 ui,
                 RowSpec::new("Website", url, Kind::Url(url.clone())).opens(),
+            );
+        }
+        if let Some(p) = &d.passkey {
+            let text = if p.username.is_empty() {
+                p.relying_party.clone()
+            } else {
+                format!("{} \u{b7} {}", p.relying_party, p.username)
+            };
+            self.field_row(
+                ui,
+                RowSpec::new("Passkey", &text, Kind::Plain("Passkey".into())),
             );
         }
         if !d.notes.is_empty() {

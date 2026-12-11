@@ -109,6 +109,7 @@ impl Notification {
 enum Signal {
     Action(u32, String),
     Closed(u32),
+    ServerChanged,
 }
 
 type Signals = std::pin::Pin<Box<dyn Stream<Item = Signal>>>;
@@ -153,30 +154,49 @@ async fn close_on(conn: &Connection, id: u32) -> Result<()> {
 }
 
 async fn signals(conn: &Connection) -> Result<Signals> {
+    let bus = zbus::fdo::DBusProxy::new(conn)
+        .await
+        .context("connecting to the bus daemon")?;
+    let changes = bus
+        .receive_name_owner_changed_with_args(&[(0, NAME)])
+        .await
+        .context("watching the notification server")?
+        .map(|_| Signal::ServerChanged);
+    let owner = bus
+        .get_name_owner(zbus::names::BusName::try_from(NAME)?)
+        .await
+        .context("finding the notification server (is one running?)")?;
     let rule = |member: &'static str| -> Result<MatchRule<'static>> {
         Ok(MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
+            .sender(owner.to_string())?
             .interface(NAME)?
             .path(PATH)?
             .member(member)?
             .build())
     };
+    let expected = owner.to_string();
+    let from_server =
+        move |m: &zbus::Message| m.header().sender().is_some_and(|s| s.as_str() == expected);
+    let from_server_too = from_server.clone();
     let stream = |r| async move {
         MessageStream::for_match_rule(r, conn, None)
             .await
             .context("subscribing to notification signals")
     };
-    let actions = stream(rule("ActionInvoked")?).await?.filter_map(|m| {
-        let m = m.ok()?;
+    let actions = stream(rule("ActionInvoked")?).await?.filter_map(move |m| {
+        let m = m.ok().filter(|m| from_server(m))?;
         let (id, key): (u32, String) = m.body().deserialize().ok()?;
         Some(Signal::Action(id, key))
     });
-    let closed = stream(rule("NotificationClosed")?).await?.filter_map(|m| {
-        let m = m.ok()?;
-        let (id, _reason): (u32, u32) = m.body().deserialize().ok()?;
-        Some(Signal::Closed(id))
-    });
-    Ok(Box::pin(actions.race(closed)))
+    let closed = stream(rule("NotificationClosed")?)
+        .await?
+        .filter_map(move |m| {
+            let m = m.ok().filter(|m| from_server_too(m))?;
+            let (id, _reason): (u32, u32) = m.body().deserialize().ok()?;
+            Some(Signal::Closed(id))
+        });
+    Ok(Box::pin(actions.race(closed).race(changes)))
 }
 
 async fn wait_for(mut sigs: Signals, id: u32, timeout: Duration) -> Result<Option<String>> {
@@ -185,6 +205,7 @@ async fn wait_for(mut sigs: Signals, id: u32, timeout: Duration) -> Result<Optio
             match s {
                 Signal::Action(i, key) if i == id => return Some(key),
                 Signal::Closed(i) if i == id => return None,
+                Signal::ServerChanged => return None,
                 _ => {}
             }
         }

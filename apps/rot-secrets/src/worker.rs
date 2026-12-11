@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -9,14 +9,16 @@ use rot_sys::fsutil;
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
 
-use super::keys::backend::ASKPASS_ENV;
+use crate::service::{Event, Fdo, Hub, Reply, browser};
+use rot_vault::agent::{Agent, SshEntry};
 use rot_vault::edit::{Applied, Edit, EntryDraft, VaultSettings};
+use rot_vault::fdo::Root;
 use rot_vault::genhistory;
 use rot_vault::health::{HealthOptions, HealthReport};
 use rot_vault::interchange::{self, Format, ImportReport};
 use rot_vault::otp::TotpCode;
+use rot_vault::quick::Held;
 use rot_vault::session::Synced;
-use rot_vault::sshagent::{self, Askpass, SshEntry};
 use rot_vault::unlock::{self, Credentials, Security};
 use rot_vault::view::{EntryDetail, EntrySummary, GroupSummary, VaultInfo};
 use rot_vault::{CompositeKey, NewVault, Session, Uuid, VaultError, autotype, conflicts};
@@ -57,12 +59,39 @@ pub struct Configure {
 pub struct SettingsView {
     pub settings: VaultSettings,
     pub security: Security,
+    pub browsers: Vec<ConnectedBrowser>,
+}
+
+#[derive(Clone)]
+pub struct ConnectedBrowser {
+    pub id: String,
+    pub name: String,
+    pub detail: String,
+}
+
+fn connected_browsers(s: &Session) -> Vec<ConnectedBrowser> {
+    s.browser_associations()
+        .into_iter()
+        .map(|a| {
+            let name = std::path::Path::new(&a.browser)
+                .file_name()
+                .map_or_else(|| a.browser.clone(), |n| n.to_string_lossy().into_owned());
+            let sites = match a.sites.len() {
+                1 => "1 site".to_string(),
+                n => format!("{n} sites"),
+            };
+            ConnectedBrowser {
+                detail: format!("{} \u{b7} key {} \u{b7} {sites}", a.caller, a.fingerprint()),
+                id: a.id,
+                name,
+            }
+        })
+        .collect()
 }
 
 pub struct SshView {
     pub entries: Vec<SshEntry>,
     pub loaded: HashSet<String>,
-    pub agent_error: Option<String>,
 }
 
 pub struct Note {
@@ -79,10 +108,22 @@ impl Note {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Quick {
+    Off,
+    For(u32),
+}
+
 pub enum Req {
     Open {
         path: PathBuf,
         credentials: Credentials,
+        backup: String,
+        agent: bool,
+        quick: Quick,
+    },
+    QuickOpen {
+        path: PathBuf,
         backup: String,
         agent: bool,
     },
@@ -93,7 +134,10 @@ pub enum Req {
         tuning: Option<Tuning>,
         backup: String,
     },
-    Lock,
+    Lock {
+        forget: bool,
+    },
+    ForgetQuick,
     Sync,
     Search {
         seq: u64,
@@ -126,6 +170,7 @@ pub enum Req {
         name: String,
     },
     Settings,
+    DisconnectBrowsers(Vec<String>),
     Configure(Box<Configure>),
     GeneratorPush {
         item: genhistory::Item,
@@ -156,9 +201,34 @@ pub enum Req {
         format: Format,
     },
     MergeConflicts,
+    Resume,
+    Fdo {
+        root: Root,
+        call: Fdo,
+        reply: async_channel::Sender<Reply>,
+    },
+    Browser {
+        call: browser::Call,
+        reply: async_channel::Sender<browser::Answer>,
+    },
 }
 
 impl Req {
+    fn changes(&self) -> bool {
+        match self {
+            Req::Fdo { call, .. } => call.mutates(),
+            Req::Apply { .. }
+            | Req::Sync
+            | Req::Configure(_)
+            | Req::Import { .. }
+            | Req::MergeConflicts
+            | Req::GeneratorPush { .. }
+            | Req::GeneratorClear
+            | Req::DisconnectBrowsers(_) => true,
+            _ => false,
+        }
+    }
+
     pub fn apply(edits: Vec<Edit>, select: Option<Uuid>) -> Req {
         Req::Apply {
             edits,
@@ -168,12 +238,20 @@ impl Req {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum How {
+    Created,
+    Unlocked,
+    Resumed,
+}
+
 pub enum Msg {
     Opened {
-        created: bool,
+        how: How,
         listing: Box<Listing>,
-        agent_failed: usize,
+        agent_failed: Vec<String>,
     },
+    Changed(Box<Listing>),
     OpenFailed(String),
     Listing {
         listing: Box<Listing>,
@@ -216,42 +294,98 @@ pub enum Msg {
     AttachmentReady(PathBuf),
     Failed(String),
     Unchanged,
+    QuickForgotten,
     Note(String),
 }
 
+type QuickStatus = Arc<Mutex<Option<(PathBuf, Duration)>>>;
+
+#[derive(Clone)]
 pub struct Worker {
     tx: mpsc::Sender<Req>,
+    quick: QuickStatus,
 }
 
 impl Worker {
-    pub fn start(waker: Waker) -> Result<Worker, String> {
+    pub fn start(
+        waker: Waker,
+        hub: Hub,
+        agent: Agent,
+    ) -> Result<Worker, crate::service::ServiceError> {
         let (tx, rx) = mpsc::channel();
+        let quick = QuickStatus::default();
+        let status = quick.clone();
         thread::Builder::new()
             .name("secrets-vault".into())
-            .spawn(move || run(&rx, &waker))
-            .map_err(|e| format!("cannot start the vault worker: {e}"))?;
-        Ok(Worker { tx })
+            .spawn(move || run(&rx, &waker, &hub, agent, status))
+            .map_err(crate::service::ServiceError::Thread)?;
+        Ok(Worker { tx, quick })
     }
 
     pub fn send(&self, req: Req) -> bool {
         self.tx.send(req).is_ok()
     }
+
+    pub fn quick_ready(&self, vault: &Path) -> bool {
+        let canonical = vault.canonicalize().unwrap_or_else(|_| vault.to_path_buf());
+        self.quick
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|(held, until)| {
+                *held == canonical && rot_sys::sysconf::boot_time() < *until
+            })
+    }
+
+    pub async fn fdo(&self, root: Root, call: Fdo) -> Reply {
+        let (reply, answer) = async_channel::bounded(1);
+        if !self.send(Req::Fdo { root, call, reply }) {
+            return Reply::Failed("the vault worker is not running".into());
+        }
+        answer
+            .recv()
+            .await
+            .unwrap_or_else(|_| Reply::Failed("the vault worker stopped".into()))
+    }
 }
 
-#[derive(Default)]
 struct State {
     session: Option<Session>,
     opened: Vec<PathBuf>,
-    unload_at_close: bool,
+    agent: Agent,
+    quick: Option<Held>,
+    status: QuickStatus,
 }
 
 impl State {
-    fn unload_agent(&mut self) {
-        if std::mem::take(&mut self.unload_at_close)
-            && let Some(s) = &self.session
-        {
-            let _ = s.ssh_unload_at_close();
+    fn hold(&mut self, quick: Option<Held>) {
+        *self.status.lock().unwrap_or_else(PoisonError::into_inner) =
+            quick.as_ref().map(|h| (h.vault().to_path_buf(), h.until()));
+        self.quick = quick;
+    }
+
+    fn expire(&mut self) {
+        if self.quick.as_ref().is_some_and(Held::expired) {
+            self.hold(None);
         }
+    }
+
+    fn wait(&self) -> Option<Duration> {
+        self.quick.as_ref().map(Held::left)
+    }
+
+    fn unload_agent(&self) {
+        if self.session.is_some() {
+            self.agent.vault_closed();
+        }
+    }
+
+    fn load_agent(&self, s: &Session) -> Vec<String> {
+        s.ssh_keys_at_open()
+            .into_iter()
+            .filter_map(|key| key.and_then(|k| self.agent.add(k)).err())
+            .map(|e| explain(&e))
+            .collect()
     }
 
     fn forget_opened(&mut self) {
@@ -264,16 +398,142 @@ impl State {
     }
 }
 
-fn run(rx: &mpsc::Receiver<Req>, waker: &Waker) {
-    let mut state = State::default();
-    for req in rx {
-        let msg = handle(&mut state, req, waker);
-        if !waker.send(msg) {
+fn next(rx: &mpsc::Receiver<Req>, state: &mut State) -> Option<Req> {
+    loop {
+        state.expire();
+        match state.wait() {
+            None => return rx.recv().ok(),
+            Some(wait) => match rx.recv_timeout(wait) {
+                Ok(req) => return Some(req),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            },
+        }
+    }
+}
+
+fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub, agent: Agent, status: QuickStatus) {
+    let mut state = State {
+        session: None,
+        opened: Vec::new(),
+        agent,
+        quick: None,
+        status,
+    };
+    while let Some(req) = next(rx, &mut state) {
+        let was_open = state.session.is_some();
+        let changes = req.changes();
+        let msg = match req {
+            Req::Browser { call, reply } => {
+                let _ = reply.send_blocking(browser_answer(&mut state, call));
+                None
+            }
+            Req::Fdo { root, call, reply } => {
+                let answer = fdo(&mut state, &root, call);
+                let _ = reply.send_blocking(answer);
+                changes
+                    .then(|| state.session.as_ref().map(|s| Msg::Changed(listing(s))))
+                    .flatten()
+            }
+            other => Some(handle(&mut state, other, waker)),
+        };
+        match (was_open, state.session.is_some()) {
+            (false, true) => hub.send(Event::Unlocked),
+            (true, false) => hub.send(Event::Locked),
+            (true, true) if changes => hub.send(Event::Changed),
+            _ => {}
+        }
+        if let Some(msg) = msg
+            && !waker.send(msg)
+        {
             break;
         }
     }
     state.unload_agent();
     state.forget_opened();
+    state.hold(None);
+}
+
+fn browser_saved(s: &mut Session, changed: rot_vault::Result<()>) -> browser::Answer {
+    match changed.and_then(|()| s.save()) {
+        Ok(_) => browser::Answer::Done,
+        Err(e) => browser::Answer::Failed(explain(&e)),
+    }
+}
+
+fn browser_answer(state: &mut State, call: browser::Call) -> browser::Answer {
+    let Some(s) = state.session.as_mut() else {
+        return browser::Answer::Locked;
+    };
+    match call {
+        browser::Call::Status => browser::Answer::Open,
+        browser::Call::Association(id) => browser::Answer::Association(s.browser_association(&id)),
+        browser::Call::Associate(association) => {
+            let changed = s.browser_associate(&association);
+            browser_saved(s, changed)
+        }
+        browser::Call::Allow(id, site) => {
+            let changed = s.browser_allow(&id, &site);
+            browser_saved(s, changed)
+        }
+        browser::Call::Logins(origin) => browser::Answer::Logins(s.browser_logins(&origin)),
+        browser::Call::Fill(origin, id) => {
+            browser::Answer::Credential(s.browser_credential(&origin, &id))
+        }
+    }
+}
+
+fn fdo_failed(e: &VaultError) -> Reply {
+    match e {
+        VaultError::NoEntry | VaultError::NoGroup(_) => Reply::Missing(explain(e)),
+        other => Reply::Failed(explain(other)),
+    }
+}
+
+fn fdo(state: &mut State, root: &Root, call: Fdo) -> Reply {
+    let Some(s) = state.session.as_mut() else {
+        return Reply::Locked;
+    };
+    let at = rot_core::fmt::now();
+    let mutates = call.mutates();
+    let done = |r: rot_vault::Result<()>| match r {
+        Ok(()) => Reply::Done,
+        Err(e) => fdo_failed(&e),
+    };
+    let reply = match call {
+        Fdo::Snapshot => Reply::Snapshot(s.fdo_collections(root)),
+        Fdo::Secret(id) => match s.fdo_secret(root, id) {
+            Ok(p) => Reply::Secret(p),
+            Err(e) => fdo_failed(&e),
+        },
+        Fdo::CreateItem { collection, item } => match s.fdo_create_item(root, collection, item, at)
+        {
+            Ok(id) => Reply::Created(id),
+            Err(e) => fdo_failed(&e),
+        },
+        Fdo::AppKey(app_id) => match s.fdo_app_key(root, &app_id, at) {
+            Ok(p) => Reply::Secret(p),
+            Err(e) => fdo_failed(&e),
+        },
+        Fdo::SetSecret(id, payload) => done(s.fdo_set_secret(root, id, payload, at)),
+        Fdo::SetLabel(id, label) => done(s.fdo_set_label(root, id, label, at)),
+        Fdo::SetAttributes(id, attributes) => done(s.fdo_set_attributes(root, id, attributes, at)),
+        Fdo::DeleteItem(id) => done(s.fdo_delete_item(root, id, at)),
+        Fdo::CreateCollection(label) => match s.fdo_create_collection(root, &label, at) {
+            Ok(id) => Reply::Created(id),
+            Err(e) => fdo_failed(&e),
+        },
+        Fdo::DeleteCollection(id) => done(s.fdo_delete_collection(root, id, at)),
+        Fdo::RenameCollection(id, label) => done(s.fdo_set_collection_label(root, id, &label, at)),
+    };
+    if mutates
+        && s.dirty()
+        && !matches!(reply, Reply::Failed(_) | Reply::Missing(_))
+        && let Err(e) = s.save()
+    {
+        return Reply::Failed(format!("The vault could not be saved. {}", explain(&e)));
+    }
+    reply
 }
 
 pub fn explain(e: &VaultError) -> String {
@@ -301,10 +561,25 @@ fn listing(session: &Session) -> Box<Listing> {
     })
 }
 
-fn open(path: &Path, credentials: &Credentials, backup: &str) -> Result<Session, String> {
-    let key = unlock::key(credentials).map_err(|e| explain(&e))?;
-    let backup = unlock::backup(backup).map_err(|e| explain(&e))?;
-    Session::open(path, key, backup).map_err(|e| explain(&e))
+fn open(state: &mut State, path: &Path, key: CompositeKey, backup: &str, agent: bool) -> Msg {
+    let session = unlock::backup(backup).and_then(|backup| Session::open(path, key, backup));
+    match session {
+        Ok(s) => {
+            let agent_failed = if agent {
+                state.load_agent(&s)
+            } else {
+                Vec::new()
+            };
+            let l = listing(&s);
+            state.session = Some(s);
+            Msg::Opened {
+                how: How::Unlocked,
+                listing: l,
+                agent_failed,
+            }
+        }
+        Err(e) => Msg::OpenFailed(explain(&e)),
+    }
 }
 
 fn new_key(new: &NewKey) -> Result<CompositeKey, String> {
@@ -409,18 +684,6 @@ fn saved(
     }
 }
 
-fn askpass_program() -> Result<PathBuf, String> {
-    std::env::current_exe().map_err(|e| format!("cannot find rot-secrets: {e}"))
-}
-
-fn with_askpass<T>(act: impl FnOnce(&Askpass) -> T) -> Result<T, String> {
-    let program = askpass_program()?;
-    Ok(act(&Askpass {
-        program: &program,
-        marker: ASKPASS_ENV,
-    }))
-}
-
 fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
     match req {
         Req::Open {
@@ -428,24 +691,50 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             credentials,
             backup,
             agent,
-        } => match open(&path, &credentials, &backup) {
-            Ok(s) => {
-                let agent_failed = if agent {
-                    with_askpass(|a| s.ssh_load_at_open(a).len()).unwrap_or(0)
-                } else {
-                    0
-                };
-                let l = listing(&s);
-                state.session = Some(s);
-                state.unload_at_close = agent;
-                Msg::Opened {
-                    created: false,
-                    listing: l,
-                    agent_failed,
+            quick,
+        } => {
+            let key = match unlock::key(&credentials) {
+                Ok(key) => key,
+                Err(e) => return Msg::OpenFailed(explain(&e)),
+            };
+            let held = match quick {
+                Quick::For(hours) => match Held::hold(&path, &key, hours) {
+                    Ok(held) => Some(held),
+                    Err(e) => {
+                        waker.send(Msg::Note(explain(&e)));
+                        None
+                    }
+                },
+                Quick::Off => None,
+            };
+            let opened = open(state, &path, key, &backup, agent);
+            if matches!(opened, Msg::Opened { .. }) {
+                state.hold(held);
+            }
+            opened
+        }
+        Req::QuickOpen {
+            path,
+            backup,
+            agent,
+        } => {
+            let Some(held) = state.quick.as_ref().filter(|h| h.covers(&path)) else {
+                state.hold(None);
+                return Msg::OpenFailed(
+                    "Quick unlock has expired. Enter the master password.".to_string(),
+                );
+            };
+            if let Err(e) = crate::service::fprint::verify() {
+                return Msg::OpenFailed(format!("Fingerprint: {e}. Enter the master password."));
+            }
+            match held.key() {
+                Ok(key) => open(state, &path, key, &backup, agent),
+                Err(e) => {
+                    state.hold(None);
+                    Msg::OpenFailed(format!("{} Enter the master password.", explain(&e)))
                 }
             }
-            Err(e) => Msg::OpenFailed(e),
-        },
+        }
         Req::Create {
             path,
             name,
@@ -456,21 +745,35 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             Ok(s) => {
                 let l = listing(&s);
                 state.session = Some(s);
-                state.unload_at_close = false;
                 Msg::Opened {
-                    created: true,
+                    how: How::Created,
                     listing: l,
-                    agent_failed: 0,
+                    agent_failed: Vec::new(),
                 }
             }
             Err(e) => Msg::OpenFailed(e),
         },
-        Req::Lock => {
+        Req::ForgetQuick => {
+            state.hold(None);
+            Msg::QuickForgotten
+        }
+        Req::Lock { forget } => {
             state.unload_agent();
             state.session = None;
             state.forget_opened();
+            if forget {
+                state.hold(None);
+            }
             Msg::Locked
         }
+        Req::Resume => match state.session.as_ref() {
+            Some(s) => Msg::Opened {
+                how: How::Resumed,
+                listing: listing(s),
+                agent_failed: Vec::new(),
+            },
+            None => Msg::Locked,
+        },
         Req::OpenAttachment { id, name } => match state.session.as_ref() {
             Some(s) => match extract(s, id, &name) {
                 Ok(path) => {
@@ -482,7 +785,13 @@ fn handle(state: &mut State, req: Req, waker: &Waker) -> Msg {
             None => Msg::Failed("The vault is locked.".to_string()),
         },
         other => match state.session.as_mut() {
-            Some(s) => unlocked(s, other, waker),
+            Some(s) => {
+                if matches!(&other, Req::Configure(c) if c.key.is_some()) {
+                    *state.status.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                    state.quick = None;
+                }
+                unlocked(s, other, waker, &state.agent)
+            }
             None => Msg::Failed("The vault is locked.".to_string()),
         },
     }
@@ -532,7 +841,7 @@ fn configure(s: &mut Session, c: Configure) -> Msg {
     }
 }
 
-fn unlocked(s: &mut Session, req: Req, waker: &Waker) -> Msg {
+fn unlocked(s: &mut Session, req: Req, waker: &Waker, agent: &Agent) -> Msg {
     match req {
         Req::Sync => match s.sync() {
             Ok(Synced::Unchanged) => Msg::Unchanged,
@@ -575,7 +884,16 @@ fn unlocked(s: &mut Session, req: Req, waker: &Waker) -> Msg {
         Req::Settings => Msg::Settings(Box::new(SettingsView {
             settings: s.settings(),
             security: s.security(),
+            browsers: connected_browsers(s),
         })),
+        Req::DisconnectBrowsers(ids) => {
+            let gone = ids.iter().filter(|id| s.browser_disconnect(id)).count();
+            match s.save() {
+                Ok(_) if gone == 1 => Msg::Note("Disconnected the browser.".to_string()),
+                Ok(_) => Msg::Note(format!("Disconnected {gone} browsers.")),
+                Err(e) => save_failed(&e),
+            }
+        }
         Req::Configure(c) => configure(s, *c),
         Req::GeneratorPush { item, cap } => {
             s.generator_push(&item, cap);
@@ -606,25 +924,30 @@ fn unlocked(s: &mut Session, req: Req, waker: &Waker) -> Msg {
             cancel,
         } => import(s, &path, &format, into, &cancel, waker),
         Req::Verify(credentials) => verify(s, &credentials),
-        Req::SshList => ssh_view(s),
-        Req::SshAdd(id) => match with_askpass(|a| s.ssh_add(id, a)) {
-            Ok(Ok(())) => ssh_view(s),
-            Ok(Err(e)) => Msg::Failed(explain(&e)),
-            Err(e) => Msg::Failed(e),
-        },
-        Req::SshRemove(id) => match s.ssh_remove(id) {
-            Ok(()) => ssh_view(s),
+        Req::SshList => ssh_view(s, agent),
+        Req::SshAdd(id) => match s.ssh_key(id).and_then(|k| agent.add(k)) {
+            Ok(()) => ssh_view(s, agent),
             Err(e) => Msg::Failed(explain(&e)),
         },
+        Req::SshRemove(id) => {
+            agent.remove_entry(id);
+            ssh_view(s, agent)
+        }
         Req::AutoType { id, delay } => autotype_run(s, id, delay, waker),
         Req::Export { path, format } => match interchange::export(s, &format, &path) {
             Ok(()) => Msg::Note(format!("Exported to {}.", path.display())),
             Err(e) => Msg::Failed(explain(&e)),
         },
         Req::MergeConflicts => merge(s),
-        Req::Open { .. } | Req::Create { .. } | Req::Lock | Req::OpenAttachment { .. } => {
-            Msg::Unchanged
-        }
+        Req::Open { .. }
+        | Req::Create { .. }
+        | Req::Lock { .. }
+        | Req::ForgetQuick
+        | Req::QuickOpen { .. }
+        | Req::OpenAttachment { .. }
+        | Req::Resume
+        | Req::Browser { .. }
+        | Req::Fdo { .. } => Msg::Unchanged,
     }
 }
 
@@ -665,15 +988,10 @@ fn verify(s: &Session, credentials: &Credentials) -> Msg {
     }
 }
 
-fn ssh_view(s: &Session) -> Msg {
-    let (loaded, agent_error) = match sshagent::loaded() {
-        Ok(set) => (set, None),
-        Err(e) => (HashSet::new(), Some(explain(&e))),
-    };
+fn ssh_view(s: &Session, agent: &Agent) -> Msg {
     Msg::Ssh(Box::new(SshView {
         entries: s.ssh_entries(),
-        loaded,
-        agent_error,
+        loaded: agent.fingerprints(),
     }))
 }
 

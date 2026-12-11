@@ -12,8 +12,8 @@ use rot_vault::generate::{self, Preset};
 use rot_vault::unlock::{Credentials, KdfKind, Security};
 
 use super::vault_page::StrengthMeter;
-use super::worker::{NewKey, Tuning};
 use crate::dialogs;
+use crate::worker::{NewKey, Tuning};
 
 pub const PASSWORD: &str = "password";
 pub const KEY_MODE: &str = "key_mode";

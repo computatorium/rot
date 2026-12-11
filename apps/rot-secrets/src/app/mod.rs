@@ -11,20 +11,16 @@ mod import_export;
 mod keyform;
 pub mod keyring;
 pub mod keys;
-mod lock;
 mod state;
 mod task;
 mod totp_setup;
 mod unlock;
 mod vault_page;
 mod vault_settings;
-mod worker;
 
 use std::path::PathBuf;
-use std::time::Instant;
 
 use rot_core::config::{LayerTexts, Loaded};
-use rot_desktop::session::SessionEvent;
 use rot_ui::StatusReport;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
@@ -40,13 +36,13 @@ use self::editor::Editor;
 use self::groups::Groups;
 use self::keyring::Keyring;
 use self::keys::{KeysPage, Work};
-use self::lock::IDLE_TICK;
 use self::unlock::Unlock;
 use self::vault_page::VaultPage;
 use self::vault_settings::{SettingsState, Want};
 use crate::clip;
 use crate::config::Config;
 use crate::gen_dialog;
+use crate::worker;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
@@ -128,9 +124,7 @@ pub enum Local {
     HideField(u64),
     TotpWarn(u64),
     TotpDue(u64),
-    Idle,
     ForceQuit,
-    Session(SessionEvent),
 }
 
 pub struct Secrets {
@@ -151,7 +145,6 @@ pub struct Secrets {
     pub(crate) groups: Groups,
     pub(crate) settings: SettingsState,
     pub(crate) state: state::State,
-    pub(crate) activity: Instant,
     clip: Option<ClipData>,
     clip_token: u64,
     pub(crate) tags: Vec<(DialogId, Pending)>,
@@ -263,6 +256,7 @@ impl Secrets {
         component: Component,
         preferences: Option<Option<String>>,
         initial: Option<PathBuf>,
+        worker: crate::worker::Worker,
     ) -> Secrets {
         let root = ui.root();
         ui.set_layout(root, Layout::column().align(Align::Stretch));
@@ -279,7 +273,13 @@ impl Secrets {
         let config = loaded.value;
         let page = Page::from_name(&config.view.start_page);
         let unlock = Unlock::build(ui, vault_page);
-        let vault = VaultPage::build(ui, vault_page, config.view.sidebar, config.health.pwned);
+        let vault = VaultPage::build(
+            ui,
+            vault_page,
+            config.view.sidebar,
+            config.health.pwned,
+            worker,
+        );
         let detail = Detail::build(ui, vault.detail_parent());
         let editor = Editor::build(ui, vault.detail_parent());
         let kr = Keyring::build(ui, keyring_page);
@@ -302,7 +302,6 @@ impl Secrets {
             groups: Groups::default(),
             settings: SettingsState::default(),
             state: state::load(),
-            activity: Instant::now(),
             clip: None,
             clip_token: 0,
             tags: Vec::new(),
@@ -508,7 +507,7 @@ impl Secrets {
             "reveal" => self.kr_toggle_reveal(ui),
             "generate" => self.generator(ui, Fill::Copy),
             "lock_all" => {
-                self.vault_lock(ui, "Locked.");
+                self.vault_lock(ui, "Locked.", false);
                 self.kr_lock_all(ui);
             }
             "vault.create" => self.create_open(ui),
@@ -536,10 +535,37 @@ impl Secrets {
 
     fn quit(&mut self, ui: &mut Ui) {
         self.clear_clip(ui);
-        if self.config.lock.on_quit && self.kr_lock_for_quit(ui) {
-            return;
+        if self.config.lock.on_quit {
+            self.vault_lock(ui, "", false);
+            if self.kr_lock_for_quit(ui) {
+                return;
+            }
         }
-        ui.quit();
+        self.close_window();
+    }
+
+    fn close_window(&self) {
+        if let Some(w) = &self.waker {
+            w.send(crate::resident::Call::CloseWindow);
+        }
+    }
+
+    pub fn lock_now(&mut self, ui: &mut Ui, why: &str, forget: bool) {
+        self.vault_lock(ui, why, forget);
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, show: &crate::resident::Show) {
+        if let Some(page) = &show.page {
+            self.goto(ui, Page::from_name(page));
+        }
+        if let Some(path) = &show.vault {
+            self.choose_vault(ui, path.clone());
+        }
+        if let Some(focus) = &show.preferences
+            && let Some(e) = self.component.open_preferences(ui, focus.as_deref())
+        {
+            self.problem(ui, e);
+        }
     }
 
     fn dialog_closed(&mut self, ui: &mut Ui, id: DialogId, mut r: DialogResult) {
@@ -628,7 +654,6 @@ impl Secrets {
     }
 
     fn on_event(&mut self, ui: &mut Ui, e: Event) {
-        self.activity = Instant::now();
         match e {
             Event::CloseRequested => self.quit(ui),
             Event::Command(c) => self.command(ui, &c),
@@ -668,11 +693,9 @@ impl App for Secrets {
         {
             self.problem(ui, e);
         }
-        self.waker = Some(waker.clone());
-        self.vault_start(ui, &waker);
+        self.waker = Some(waker);
+        self.vault_send(ui, worker::Req::Resume);
         self.kr_start(ui);
-        lock::watch(&waker);
-        waker.send_after(IDLE_TICK, Local::Idle);
         self.unlock_detect_key(ui);
         if self.page == Page::Keys {
             self.keys_shown(ui);
@@ -680,11 +703,6 @@ impl App for Secrets {
         if let Some(path) = self.initial.take() {
             self.choose_vault(ui, path);
         }
-    }
-
-    fn key(&mut self, _ui: &mut Ui, _k: &rot_ui::KeyPress) -> bool {
-        self.activity = Instant::now();
-        false
     }
 
     fn message(&mut self, ui: &mut Ui, msg: Message) {
@@ -747,9 +765,7 @@ impl Secrets {
             Local::HideField(t) => self.detail_hide(ui, t),
             Local::TotpWarn(t) => self.detail_totp_warn(ui, t),
             Local::TotpDue(t) => self.detail_totp_due(ui, t),
-            Local::Idle => self.idle_check(ui),
-            Local::ForceQuit => ui.quit(),
-            Local::Session(e) => self.session_event(ui, e),
+            Local::ForceQuit => self.close_window(),
             Local::ClearClip(_) => {}
         }
     }

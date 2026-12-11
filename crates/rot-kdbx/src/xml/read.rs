@@ -185,7 +185,7 @@ fn custom_data(n: &Node) -> CustomData {
             (
                 i.child_text("Key").map(owned).unwrap_or_default(),
                 CustomItem {
-                    value: i.child_text("Value").map(owned).unwrap_or_default(),
+                    value: i.child_text("Value").map(owned).unwrap_or_default().into(),
                     modified: i
                         .child_text("LastModificationTime")
                         .and_then(|t| time::decode(&t)),

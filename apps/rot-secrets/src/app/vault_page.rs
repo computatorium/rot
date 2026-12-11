@@ -5,8 +5,7 @@ use std::path::PathBuf;
 use rot_ui::{
     Align, Button, ButtonStyle, Cell, Column, ColumnWidth, Container, Direction, Empty, Event, Id,
     Label, Layout, LevelMeter, List, ListRow, Menu, MenuItem, MessageDialog, Pane, SearchField,
-    SortDir, Space, Span, SplitPane, Table, Tone, TreeCells, TreeData, TreeNode, Ui, Waker,
-    WidgetId,
+    SortDir, Space, Span, SplitPane, Table, Tone, TreeCells, TreeData, TreeNode, Ui, WidgetId,
 };
 use rot_vault::edit::Edit;
 use rot_vault::paths;
@@ -16,8 +15,8 @@ use rot_vault::{Uuid, strength};
 use super::health::HealthView;
 use super::keyring::model::key_of;
 use super::task::Task;
-use super::worker::{Listing, Msg, Note, Req, Worker};
 use super::{Page, Pending, Secrets};
+use crate::worker::{How, Listing, Msg, Note, Req, Worker};
 
 const BOLD: f32 = 700.0;
 
@@ -193,6 +192,10 @@ fn status_of(e: &EntrySummary) -> (&'static str, Tone) {
         ("Reused", Tone::Warning)
     } else if f.weak {
         ("Weak", Tone::Warning)
+    } else if f.insecure {
+        ("Insecure", Tone::Warning)
+    } else if f.no_2fa {
+        ("No 2FA", Tone::Warning)
     } else if f.old {
         ("Old", Tone::Warning)
     } else if f.expiring {
@@ -267,7 +270,7 @@ pub struct VaultPage {
     pub(super) health: HealthView,
     pub(super) task: Task,
     detail_parent: Id<Container>,
-    worker: Option<Worker>,
+    pub(crate) worker: Worker,
     pub phase: Phase,
     pub opening_key_file: Option<PathBuf>,
     listing: Option<Listing>,
@@ -281,7 +284,13 @@ pub struct VaultPage {
 }
 
 impl VaultPage {
-    pub fn build(ui: &mut Ui, parent: Id<Container>, sidebar: bool, breach: bool) -> VaultPage {
+    pub fn build(
+        ui: &mut Ui,
+        parent: Id<Container>,
+        sidebar: bool,
+        breach: bool,
+        worker: Worker,
+    ) -> VaultPage {
         let m = ui.theme().metrics;
         let root = ui.add(
             parent,
@@ -412,7 +421,7 @@ impl VaultPage {
             health,
             task,
             detail_parent,
-            worker: None,
+            worker,
             phase: Phase::Locked,
             opening_key_file: None,
             listing: None,
@@ -471,16 +480,8 @@ impl VaultPage {
 }
 
 impl Secrets {
-    pub(crate) fn vault_start(&mut self, ui: &mut Ui, waker: &Waker) {
-        match Worker::start(waker.clone()) {
-            Ok(w) => self.vault.worker = Some(w),
-            Err(e) => self.problem(ui, e),
-        }
-    }
-
     pub(crate) fn vault_send(&mut self, ui: &mut Ui, req: Req) {
-        let ok = self.vault.worker.as_ref().is_some_and(|w| w.send(req));
-        if !ok {
+        if !self.vault.worker.send(req) {
             self.problem(ui, "The vault worker is not running.");
         }
     }
@@ -508,15 +509,18 @@ impl Secrets {
     pub(crate) fn vault_message(&mut self, ui: &mut Ui, m: Msg) {
         match m {
             Msg::Opened {
-                created,
+                how,
                 listing,
                 agent_failed,
-            } => self.vault_opened(ui, created, *listing, agent_failed),
+            } => self.vault_opened(ui, how, *listing, &agent_failed),
+            Msg::Locked => self.vault_lock(ui, "Locked.", false),
+            Msg::QuickForgotten => self.unlock_quick_offer(ui),
             Msg::OpenFailed(text) => {
                 self.vault.phase = Phase::Locked;
                 self.unlock_failed(ui, &text);
             }
             _ if self.vault.phase != Phase::Open => {}
+            Msg::Changed(listing) => self.vault_apply(ui, *listing, None),
             Msg::Listing {
                 listing,
                 select,
@@ -591,11 +595,11 @@ impl Secrets {
             Msg::Settings(view) => self.settings_loaded(ui, *view),
             Msg::AttachmentReady(path) => self.attachments_ready(ui, &path),
             Msg::Note(text) => self.say(ui, text),
-            Msg::Unchanged | Msg::Locked => {}
+            Msg::Unchanged => {}
         }
     }
 
-    fn vault_opened(&mut self, ui: &mut Ui, created: bool, listing: Listing, agent_failed: usize) {
+    fn vault_opened(&mut self, ui: &mut Ui, how: How, listing: Listing, agent_failed: &[String]) {
         self.vault.phase = Phase::Open;
         let path = listing.info.path.display().to_string();
         let key = self
@@ -614,22 +618,21 @@ impl Secrets {
             .as_ref()
             .map(|l| l.info.name.clone())
             .unwrap_or_default();
-        self.say(
-            ui,
-            if created {
-                format!("Created {name}.")
+        match how {
+            How::Created => self.say(ui, format!("Created {name}.")),
+            How::Unlocked => self.say(ui, format!("Unlocked {name}.")),
+            How::Resumed => {}
+        }
+        if let Some((first, rest)) = agent_failed.split_first() {
+            let more = if rest.is_empty() {
+                String::new()
             } else {
-                format!("Unlocked {name}.")
-            },
-        );
-        if agent_failed > 0 {
-            self.problem(
-                ui,
                 format!(
-                    "{} could not be loaded into the SSH agent.",
-                    rot_core::fmt::count(agent_failed, "key", "keys")
-                ),
-            );
+                    " {} more could not be loaded either; see Keys.",
+                    rot_core::fmt::count(rest.len(), "key", "keys")
+                )
+            };
+            self.problem(ui, format!("SSH agent: {first}.{more}"));
         }
         self.health_refresh(ui);
         if self.page == Page::Keys {
@@ -953,12 +956,12 @@ impl Secrets {
         self.vault_send(ui, Req::apply(edits, None));
     }
 
-    pub(crate) fn vault_lock(&mut self, ui: &mut Ui, why: &str) {
+    pub(crate) fn vault_lock(&mut self, ui: &mut Ui, why: &str, forget: bool) {
         if self.vault.phase == Phase::Locked {
             return;
         }
         self.vault.phase = Phase::Locked;
-        self.vault_send(ui, Req::Lock);
+        self.vault_send(ui, Req::Lock { forget });
         self.vault.task.cancel(ui);
         self.vault.task.finish(ui);
         self.vault.health.reset(ui);
@@ -1108,7 +1111,7 @@ impl Secrets {
                 None
             }
             Event::Clicked(w) if w == self.vault.lock.id() => {
-                self.vault_lock(ui, "Locked.");
+                self.vault_lock(ui, "Locked.", false);
                 None
             }
             Event::Clicked(w) if w == self.vault.merge.id() => {

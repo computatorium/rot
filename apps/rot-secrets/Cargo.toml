@@ -13,14 +13,21 @@ publish.workspace = true
 name = "rot-secrets"
 path = "src/main.rs"
 
+[[bin]]
+name = "rot-secrets-browser"
+path = "src/bin/browser.rs"
+
 [features]
 default = ["accessibility"]
 accessibility = ["rot-ui/accessibility"]
 
 [dependencies]
 anyhow.workspace = true
+async-channel = "2"
 async-io = "2"
+async-lock = "3"
 clap.workspace = true
+data-encoding = "2"
 futures-lite = "2"
 rot-base.workspace = true
 rot-core.workspace = true
@@ -30,7 +37,10 @@ rot-sys.workspace = true
 rot-ui = { path = "../../crates/rot-ui", default-features = false }
 rot-vault = { path = "../../crates/rot-vault" }
 serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
 toml.workspace = true
+zbus = { version = "5", default-features = false, features = ["async-io"] }
 zeroize = "1"
 
 [lints]

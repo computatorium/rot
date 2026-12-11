@@ -7,9 +7,9 @@ use rot_vault::Uuid;
 use rot_vault::edit::Edit;
 
 use super::keyform::{caption, column};
-use super::worker::Req;
 use super::{Pending, Secrets};
 use crate::dialogs;
+use crate::worker::Req;
 
 pub const MIME: &str = "application/x-rot-secrets-rows";
 pub const MOVE: DragActions = DragActions {

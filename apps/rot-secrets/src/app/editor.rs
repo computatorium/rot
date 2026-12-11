@@ -12,15 +12,18 @@ use rot_ui::{
 use rot_vault::Uuid;
 use rot_vault::edit::{Edit, EntryDraft};
 use rot_vault::kinds::{Control, Field, Kind};
-use rot_vault::view::{EXTRA_URL_PREFIX, NOTES, OTP, PASSWORD, STANDARD_FIELDS, URL, USERNAME};
+use rot_vault::passkey;
+use rot_vault::view::{
+    EXTRA_URL_PREFIX, NOTES, OTP, PASSWORD, STANDARD_FIELDS, URL, USERNAME, extra_url_name,
+};
 
 use super::autotype::AutotypeForm;
 use super::detail::Pane;
 use super::keyform::caption;
 use super::totp_setup;
 use super::vault_page::{StrengthMeter, set_heading};
-use super::worker::Req;
 use super::{Fill, Pending, Secrets};
+use crate::worker::Req;
 
 const TOP_LEVEL: &str = "Top level";
 const EXPIRY_DAYS: i64 = 90;
@@ -110,6 +113,7 @@ pub struct Editor {
     url_box: Section,
     urls: Id<Container>,
     add_url: Id<Button>,
+    subdomains: Id<Checkbox>,
     otp_box: Section,
     otp_status: Id<Label>,
     otp_set: Id<Button>,
@@ -194,14 +198,6 @@ fn stored(protected: bool, text: String) -> Value {
 
 fn is_extra_url(name: &str) -> bool {
     name.starts_with(EXTRA_URL_PREFIX)
-}
-
-fn extra_url_name(n: usize) -> String {
-    if n == 0 {
-        EXTRA_URL_PREFIX.to_string()
-    } else {
-        format!("{EXTRA_URL_PREFIX}_{n}")
-    }
 }
 
 fn parse_date(text: &str) -> Option<CivilDate> {
@@ -289,6 +285,11 @@ impl Editor {
                 .caption("Add website")
                 .style(ButtonStyle::Compact),
             Layout::default().align_self(Align::Start),
+        );
+        let subdomains = ui.add(
+            c,
+            Checkbox::new("Fill on subdomains of these websites too", false),
+            Layout::default(),
         );
         let (otp_box, c) = section(ui, body, "One-time password");
         let line = ui.add(c, Container::new(), row_layout());
@@ -414,6 +415,7 @@ impl Editor {
             url_box,
             urls,
             add_url,
+            subdomains,
             otp_box,
             otp_status,
             otp_set,
@@ -783,6 +785,7 @@ impl Secrets {
         });
         ui.update(self.editor.notes, |t| t.set_text(&d.notes));
         ui.update(self.editor.favourite, |c| c.set_value(d.favourite));
+        ui.update(self.editor.subdomains, |c| c.set_value(d.subdomains));
         self.editor.autotype.fill(ui, &d.auto_type);
         self.editor_set_preset(ui, d.preset.clone());
         ui.update(self.editor.tags, |t| t.set_value(d.tags.clone()));
@@ -792,6 +795,9 @@ impl Secrets {
         }
         let mut custom = Vec::new();
         for (name, value) in &d.custom {
+            if passkey::ATTRIBUTES.contains(&name.as_str()) {
+                continue;
+            }
             if is_extra_url(name) {
                 urls.push(value.as_str().to_string());
             } else {
@@ -888,6 +894,9 @@ impl Secrets {
             text_of(ui, e.password),
             ui.get(e.notes).map(TextArea::text).unwrap_or_default(),
             ui.get(e.favourite).is_some_and(Checkbox::value).to_string(),
+            ui.get(e.subdomains)
+                .is_some_and(Checkbox::value)
+                .to_string(),
             pick(e.folder).to_string(),
             ui.get(e.expires).is_some_and(Checkbox::value).to_string(),
             ui.get(e.date)
@@ -1059,7 +1068,10 @@ impl Secrets {
                 }
                 return Err("Give every custom field a name.".to_string());
             }
-            if STANDARD_FIELDS.contains(&name.as_str()) || is_extra_url(&name) {
+            if STANDARD_FIELDS.contains(&name.as_str())
+                || is_extra_url(&name)
+                || passkey::ATTRIBUTES.contains(&name.as_str())
+            {
                 return Err(format!("{name} is reserved. Choose another field name."));
             }
             if seen.contains(&name) {
@@ -1106,12 +1118,21 @@ impl Secrets {
         for (n, url) in urls.enumerate() {
             draft.custom.push((extra_url_name(n), Value::Plain(url)));
         }
+        draft.custom.extend(
+            self.editor
+                .base
+                .custom
+                .iter()
+                .filter(|(n, _)| passkey::ATTRIBUTES.contains(&n.as_str()))
+                .cloned(),
+        );
         draft.otp = self.editor.otp.clone();
         draft.notes = ui
             .get(self.editor.notes)
             .map(TextArea::text)
             .unwrap_or_default();
         draft.favourite = ui.get(self.editor.favourite).is_some_and(Checkbox::value);
+        draft.subdomains = ui.get(self.editor.subdomains).is_some_and(Checkbox::value);
         draft.auto_type = self.editor.autotype.collect(ui);
         draft.preset = self.editor.preset.clone();
         if let Some(t) = ui.get(self.editor.tags) {

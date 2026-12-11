@@ -474,6 +474,15 @@ impl Rot {
     }
 
     pub fn virtual_key(&mut self, event: VirtualKeyboardKeyEvent) {
+        let focus_protected = self
+            .c
+            .seat
+            .get_keyboard()
+            .and_then(|k| k.current_focus())
+            .is_some_and(|f| crate::protocols::protected_surface(f.surface()));
+        if focus_protected {
+            return;
+        }
         let dev = event.device();
         self.activate_virtual_keymap(&dev);
         self.key_input::<VirtualKeyboardBackend>(event, dev.source(), true);

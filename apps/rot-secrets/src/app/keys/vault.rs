@@ -2,14 +2,14 @@ use rot_ui::StatusReport;
 use std::collections::HashSet;
 
 use rot_ui::{Align, Column, ColumnWidth, Container, Id, Label, Layout, Space, Table, Tone, Ui};
+use rot_vault::agent::SshEntry;
 use rot_vault::paths;
-use rot_vault::sshagent::SshEntry;
 
 use crate::app::Secrets;
 use crate::app::keyring::Tbl;
 use crate::app::keyring::model::{TextRows, key_of, set_rows};
 use crate::app::vault_page::Phase;
-use crate::app::worker::{Req, SshView};
+use crate::worker::{Req, SshView};
 
 const LOCKED: &str = "Unlock the vault to see its SSH keys.";
 const EMPTY: &str = "No item in this vault holds an SSH key set up for the agent.";
@@ -86,11 +86,10 @@ impl VaultTab {
 }
 
 fn automatic(e: &SshEntry) -> &'static str {
-    match (e.settings.add_at_open, e.settings.remove_at_close) {
-        (true, true) => "Loads at unlock, unloads at lock",
-        (true, false) => "Loads at unlock",
-        (false, true) => "Unloads at lock",
-        (false, false) => "",
+    if e.settings.add_at_open {
+        "Loads at unlock"
+    } else {
+        ""
     }
 }
 
@@ -127,11 +126,7 @@ impl Secrets {
                 ],
             )
         }));
-        let note = match (&view.agent_error, tab.entries.is_empty()) {
-            (Some(e), _) => format!("The SSH agent cannot be reached. {e}"),
-            (None, true) => EMPTY.to_string(),
-            (None, false) => String::new(),
-        };
+        let note = if tab.entries.is_empty() { EMPTY } else { "" };
         let (table, note_id) = (tab.table, tab.note);
         set_rows(ui, table, rows);
         ui.update(note_id, |l| l.set_text(note));

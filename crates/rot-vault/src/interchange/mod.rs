@@ -101,6 +101,9 @@ pub struct Record {
     pub folder: Vec<String>,
     pub draft: EntryDraft,
     pub attachments: Vec<(String, Zeroizing<Vec<u8>>)>,
+    pub created: Option<i64>,
+    pub modified: Option<i64>,
+    pub password_history: Vec<(i64, Secret)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -144,15 +147,21 @@ impl Record {
             draft.custom.push((unique, value));
         }
         if draft.title.trim().is_empty() {
-            draft.title = [host(&draft.url), draft.username.clone()]
-                .into_iter()
-                .find(|t| !t.is_empty())
-                .unwrap_or_else(|| UNTITLED.to_string());
+            draft.title = [
+                crate::sites::host(&draft.url).unwrap_or_default(),
+                draft.username.clone(),
+            ]
+            .into_iter()
+            .find(|t| !t.is_empty())
+            .unwrap_or_else(|| UNTITLED.to_string());
         }
         Record {
             folder,
             draft,
             attachments: Vec::new(),
+            created: None,
+            modified: None,
+            password_history: Vec::new(),
         }
     }
 }
@@ -166,14 +175,6 @@ fn normalize_otp(text: &str) -> Option<String> {
                 .map(otp::Spec::new)
         })
         .map(|spec| otp::to_otpauth(&spec))
-}
-
-fn host(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    rest.split(['/', '?', '#'])
-        .next()
-        .unwrap_or_default()
-        .to_string()
 }
 
 pub(crate) fn tool_error(e: impl std::fmt::Display) -> VaultError {
@@ -349,6 +350,8 @@ pub fn apply(session: &mut Session, imported: Imported, into: Vec<String>) -> Im
             continue;
         }
         let title = record.draft.title.clone();
+        let (made, changed) = (record.created, record.modified);
+        let history = record.password_history;
         let group: Vec<String> = into.iter().cloned().chain(record.folder).collect();
         let created = session.apply(
             Edit::Create {
@@ -382,8 +385,40 @@ pub fn apply(session: &mut Session, imported: Imported, into: Vec<String>) -> Im
                     .push(format!("{title}: attachment {name}: {e}")),
             }
         }
+        restore_times(session, id, made, changed, history);
     }
     report
+}
+
+fn restore_times(
+    session: &mut Session,
+    id: Uuid,
+    created: Option<i64>,
+    modified: Option<i64>,
+    mut history: Vec<(i64, Secret)>,
+) {
+    if created.is_none() && modified.is_none() && history.is_empty() {
+        return;
+    }
+    let Some(entry) = session.database_mut().entry_mut(id) else {
+        return;
+    };
+    history.sort_by_key(|(at, _)| *at);
+    let mut past = Vec::with_capacity(history.len());
+    for (at, password) in history {
+        let mut old = entry.clone();
+        old.history.clear();
+        old.set_field(PASSWORD, Value::Protected(password));
+        old.times.modified = at;
+        past.push(old);
+    }
+    entry.history = past;
+    if let Some(at) = created {
+        entry.times.created = at;
+    }
+    if let Some(at) = modified.or(created) {
+        entry.times.modified = at;
+    }
 }
 
 pub fn export(session: &Session, fmt: &Format, path: &Path) -> Result<()> {

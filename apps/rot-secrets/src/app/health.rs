@@ -13,7 +13,7 @@ use rot_vault::view::{EntrySummary, HealthFlags};
 use super::Secrets;
 use super::keyring::model::key_of;
 use super::vault_page::{Phase, Row, Rows, VTree, heading, set_heading};
-use super::worker::Req;
+use crate::worker::Req;
 
 const NOTE: &str = "Only the first 5 characters of each password's SHA-1 hash leave this computer. The password itself never does.";
 
@@ -24,7 +24,7 @@ struct Section {
     has: fn(&HealthFlags) -> bool,
 }
 
-const SECTIONS: [Section; 6] = [
+const SECTIONS: [Section; 8] = [
     Section {
         name: "Breached",
         status: "Breached",
@@ -56,6 +56,18 @@ const SECTIONS: [Section; 6] = [
         has: |f| f.weak,
     },
     Section {
+        name: "Insecure site",
+        status: "Insecure",
+        tone: Tone::Warning,
+        has: |f| f.insecure,
+    },
+    Section {
+        name: "2FA available",
+        status: "No 2FA",
+        tone: Tone::Warning,
+        has: |f| f.no_2fa,
+    },
+    Section {
         name: "Old",
         status: "Old",
         tone: Tone::Warning,
@@ -73,9 +85,11 @@ pub struct HealthView {
     tree: Id<VTree>,
 }
 
-fn counts_of(report: &HealthReport) -> [usize; 6] {
+fn counts_of(report: &HealthReport) -> [usize; 8] {
     let c = &report.counts;
-    [c.pwned, c.expired, c.expiring, c.reused, c.weak, c.old]
+    [
+        c.pwned, c.expired, c.expiring, c.reused, c.weak, c.insecure, c.no_2fa, c.old,
+    ]
 }
 
 impl HealthView {

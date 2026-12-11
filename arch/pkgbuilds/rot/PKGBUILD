@@ -126,9 +126,6 @@ package_rot-defaults() {
   install -d "$pkgdir/usr/share/rot/xdg"
   cp -r --no-preserve=ownership arch/defaults/xdg/. "$pkgdir/usr/share/rot/xdg/"
   install -Dm644 arch/defaults/user-tmpfiles.d/rot-theme.conf -t "$pkgdir/usr/lib/user-tmpfiles.d"
-  install -Dm644 arch/defaults/environment.d/50-rot-ssh-agent.conf -t "$pkgdir/usr/lib/environment.d"
-  install -d "$pkgdir/usr/lib/systemd/user/sockets.target.wants"
-  ln -s ../ssh-agent.socket "$pkgdir/usr/lib/systemd/user/sockets.target.wants/ssh-agent.socket"
 }
 
 package_rot-services() {
@@ -230,7 +227,7 @@ package_rot-file-chooser() {
 
 package_rot-greeter() {
   pkgdesc='Rot greeter: the themed graphical login screen for greetd (hosted by rot-wm --greeter)'
-  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data rot-wm rot-cli inter-font liblcms2.so libheif.so greetd systemd gnome-keyring)
+  depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data rot-wm rot-cli inter-font liblcms2.so libheif.so greetd systemd)
   optdepends=('greetd-tuigreet: text fallback login screen (Settings, Login)'
               'orca: screen reader (rot-greeter exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
@@ -432,17 +429,27 @@ package_rot-color() {
 package_rot-secrets() {
   pkgdesc='Rot Secrets: passwords, keyrings, SSH keys and OpenPGP keys'
   depends=(gcc-libs glibc libfontconfig.so wayland libxkbcommon.so rot-data inter-font dbus liblcms2.so libheif.so)
-  optdepends=('gnome-keyring: default Secret Service provider'
-              'keepassxc: alternative Secret Service provider'
-              'wl-clipboard: copy from the rot-secrets command line'
+  optdepends=('wl-clipboard: copy from the rot-secrets command line'
               'wtype: auto-type into other windows'
               'yubikey-personalization: YubiKey challenge-response unlock'
-              'openssh: SSH keys and agent'
+              'openssh: generate SSH keys and use the agent from ssh'
+              'fprintd: unlock with a fingerprint'
               'gnupg: OpenPGP keys'
               'orca: screen reader (rot-secrets exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-secrets Secrets
   install -Dm644 crates/rot-vault/data/EFF-wordlist "$pkgdir/usr/share/licenses/rot-secrets/EFF-wordlist"
+  install -Dm644 apps/rot-secrets/data/rot-secrets.service -t "$pkgdir/usr/lib/systemd/user"
+  install -d "$pkgdir/usr/lib/systemd/user/rot-session.target.wants"
+  ln -s ../rot-secrets.service "$pkgdir/usr/lib/systemd/user/rot-session.target.wants/rot-secrets.service"
+  install -Dm644 apps/rot-secrets/data/org.rot.Secrets.service -t "$pkgdir/usr/share/dbus-1/services"
+  install -Dm644 apps/rot-secrets/data/rot-secrets.portal -t "$pkgdir/usr/share/xdg-desktop-portal/portals"
+  install -Dm644 apps/rot-secrets/data/50-rot-secrets-ssh-agent.conf -t "$pkgdir/usr/lib/environment.d"
+  install -Dm755 target/release/rot-secrets-browser -t "$pkgdir/usr/bin"
+  install -Dm644 apps/rot-secrets/data/org.rot.secrets.firefox.json "$pkgdir/usr/lib/mozilla/native-messaging-hosts/org.rot.secrets.json"
+  install -Dm644 apps/rot-secrets/data/org.rot.secrets.chromium.json "$pkgdir/etc/chromium/native-messaging-hosts/org.rot.secrets.json"
+  install -Dm644 apps/rot-secrets/data/org.rot.secrets.chromium.json "$pkgdir/etc/opt/chrome/native-messaging-hosts/org.rot.secrets.json"
+  install -Dm644 apps/rot-secrets/browser/* -t "$pkgdir/usr/share/rot-secrets/browser"
 }
 
 package_rot-keyring() {

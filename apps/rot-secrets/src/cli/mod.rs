@@ -1,5 +1,6 @@
 mod attachments;
 mod autotype;
+mod browser;
 mod edit;
 mod export;
 mod generate;
@@ -104,6 +105,8 @@ enum Command {
     Mkdir(edit::Mkdir),
     /// Load, remove and list keys for the SSH agent
     Ssh(ssh::Ssh),
+    /// List and disconnect browsers connected for autofill
+    Browser(browser::Browser),
     /// List the entry kinds and their fields
     Kinds(kinds::Kinds),
     /// Report weak, reused, old, expired and breached passwords
@@ -199,6 +202,7 @@ fn dispatch(cli: Cli) -> Result<()> {
         Command::Mv(a) => edit::mv(&ctx, &a),
         Command::Mkdir(a) => edit::mkdir(&ctx, &a),
         Command::Ssh(a) => ssh::run(&ctx, &a),
+        Command::Browser(a) => browser::run(&ctx, &a),
         Command::Kinds(a) => kinds::run(&ctx, &a),
         Command::Health(a) => health::run(&ctx, &a),
         Command::Init(a) => init::run(&ctx, &a),

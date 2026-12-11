@@ -12,9 +12,9 @@ use rot_vault::edit::VaultSettings;
 use super::keyform::{
     HARDWARE, KEY_FILE, KeyForm, PASSWORD, SecurityControls, caption, column, new_key,
 };
-use super::worker::{Configure, Req, SettingsView};
 use super::{Pending, Secrets};
 use crate::dialogs;
+use crate::worker::{Configure, Req, SettingsView};
 
 const NAME: &str = "name";
 const DESCRIPTION: &str = "description";
@@ -25,6 +25,7 @@ const ITEMS: &str = "items";
 const ITEMS_ALL: &str = "items_all";
 const SIZE: &str = "size";
 const SIZE_ALL: &str = "size_all";
+const DISCONNECT: &str = "disconnect";
 const MIB: i64 = 1 << 20;
 const MAX_ITEMS: f64 = 10_000.0;
 const MAX_MIB: f64 = 1_024.0;
@@ -140,6 +141,8 @@ struct Dialog {
     size_all: Option<Id<Checkbox>>,
     name: Option<Id<TextInput>>,
     error: Option<Id<Label>>,
+    browsers: Vec<(Id<Button>, Id<Container>, String)>,
+    disconnected: Vec<String>,
 }
 
 fn to_mib(bytes: i64) -> f64 {
@@ -153,6 +156,38 @@ impl Dialog {
                 let on = ui.get(a).is_some_and(Checkbox::value);
                 ui.set_disabled(s, on);
             }
+        }
+    }
+}
+
+impl Dialog {
+    fn build_browsers(&mut self, ui: &mut Ui, col: Id<Container>) {
+        ui.add(
+            col,
+            super::vault_page::heading("Connected browsers"),
+            Layout::default(),
+        );
+        let note = if self.view.browsers.is_empty() {
+            "No browser is connected. A browser with the Rot Secrets extension asks to connect the first time it fills."
+        } else {
+            "A disconnected browser must be approved again before it can fill. Disconnecting takes effect when you save."
+        };
+        ui.add(
+            col,
+            Label::new(note).tone(Tone::Muted).wrap(true),
+            Layout::default(),
+        );
+        for b in &self.view.browsers {
+            let row = inline(ui, col);
+            let text = ui.add(row, Container::new(), Layout::column().grow(1.0));
+            ui.add(text, Label::new(b.name.clone()), Layout::default());
+            ui.add(
+                text,
+                Label::new(b.detail.clone()).tone(Tone::Muted).wrap(true),
+                Layout::default(),
+            );
+            let button = ui.add(row, Button::new("Disconnect"), Layout::default());
+            self.browsers.push((button, row, b.id.clone()));
         }
     }
 }
@@ -247,6 +282,7 @@ impl DialogLogic for Dialog {
             .wrap(true),
             Layout::default(),
         );
+        self.build_browsers(ui, col);
         let error = ui.add(
             col,
             Label::new("Give the vault a name.")
@@ -273,6 +309,14 @@ impl DialogLogic for Dialog {
                 self.sync(ui);
                 LogicOut::Handled
             }
+            Event::Clicked(w) => {
+                let Some((_, row, id)) = self.browsers.iter().find(|(b, _, _)| b.id() == *w) else {
+                    return LogicOut::Pass;
+                };
+                ui.set_hidden(*row, true);
+                self.disconnected.push(id.clone());
+                LogicOut::Handled
+            }
             _ => LogicOut::Pass,
         }
     }
@@ -288,7 +332,10 @@ impl DialogLogic for Dialog {
             }
             return Finish::Stay;
         }
-        Finish::Close(Vec::new())
+        Finish::Close(vec![(
+            DISCONNECT.to_string(),
+            Value::Text(self.disconnected.join("\n")),
+        )])
     }
 }
 
@@ -390,6 +437,7 @@ impl Secrets {
                         view: SettingsView {
                             settings: view.settings.clone(),
                             security: view.security,
+                            browsers: view.browsers.clone(),
                         },
                         items: None,
                         items_all: None,
@@ -397,6 +445,8 @@ impl Secrets {
                         size_all: None,
                         name: None,
                         error: None,
+                        browsers: Vec::new(),
+                        disconnected: Vec::new(),
                     }),
                 )
                 .width(DialogWidth::Normal)
@@ -497,6 +547,15 @@ impl Secrets {
         }
         let settings = settings_from(r, &view.settings);
         let tuning = SecurityControls::tuning(r, view.security);
+        let disconnect: Vec<String> = r
+            .text(DISCONNECT)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect();
+        if !disconnect.is_empty() {
+            self.vault_send(ui, Req::DisconnectBrowsers(disconnect));
+        }
         self.vault_send(
             ui,
             Req::Configure(Box::new(Configure {

@@ -11,8 +11,8 @@ use rot_ui::{
 };
 
 use super::vault_page::{Phase, set_heading};
-use super::worker::Req;
 use super::{Pending, Secrets};
+use crate::worker::{Quick, Req};
 use rot_vault::unlock::Credentials;
 
 const TITLE: &str = "Secrets";
@@ -36,6 +36,7 @@ pub struct Unlock {
     progress: Id<Progress>,
     error: Id<Label>,
     submit: Id<Button>,
+    quick: Id<Button>,
     create: Id<Button>,
     paths: Vec<String>,
     path: Option<PathBuf>,
@@ -133,6 +134,8 @@ impl Unlock {
             Button::new("Create a vault\u{2026}"),
             Layout::default(),
         );
+        let quick = ui.add(actions, Button::new("Quick unlock"), Layout::default());
+        ui.set_hidden(quick, true);
         let submit = ui.add(
             actions,
             Button::new("Unlock").style(ButtonStyle::Primary),
@@ -153,6 +156,7 @@ impl Unlock {
             progress,
             error,
             submit,
+            quick,
             create,
             paths: Vec::new(),
             path: None,
@@ -232,6 +236,7 @@ impl Secrets {
         };
         ui.update(self.unlock.title, |l| set_heading(l, &title));
         ui.update(self.unlock.subtitle, |l| l.set_text(text));
+        self.unlock_quick_offer(ui);
     }
 
     fn unlock_load_key_file(&mut self, ui: &mut Ui) {
@@ -282,7 +287,7 @@ impl Secrets {
 
     pub(crate) fn choose_vault(&mut self, ui: &mut Ui, path: PathBuf) {
         if self.vault.phase != Phase::Locked {
-            self.vault_lock(ui, "");
+            self.vault_lock(ui, "", false);
         }
         self.unlock.path = Some(path);
         self.unlock_show(ui);
@@ -330,6 +335,7 @@ impl Secrets {
         ui.set_disabled(self.unlock.submit, false);
         ui.set_disabled(self.unlock.password, false);
         ui.set_focus(Some(self.unlock.password.id()));
+        self.unlock_describe(ui);
     }
 
     fn unlock_submit(&mut self, ui: &mut Ui) {
@@ -373,8 +379,57 @@ impl Secrets {
                 },
                 backup: self.config.vault.backup.clone(),
                 agent: self.config.ssh.agent_from_vault,
+                quick: if self.config.lock.quick_unlock {
+                    Quick::For(self.config.lock.quick_hours)
+                } else {
+                    Quick::Off
+                },
             },
         );
+    }
+
+    fn unlock_quick(&mut self, ui: &mut Ui) {
+        let Some(path) = self.unlock.path.clone() else {
+            return;
+        };
+        if self.vault.phase == Phase::Opening {
+            return;
+        }
+        ui.set_hidden(self.unlock.error, true);
+        ui.set_hidden(self.unlock.progress, false);
+        ui.set_disabled(self.unlock.submit, true);
+        ui.set_disabled(self.unlock.quick, true);
+        self.vault.phase = Phase::Opening;
+        ui.update(self.unlock.subtitle, |l| {
+            l.set_text("Touch the fingerprint reader.")
+        });
+        self.vault_send(
+            ui,
+            Req::QuickOpen {
+                path,
+                backup: self.config.vault.backup.clone(),
+                agent: self.config.ssh.agent_from_vault,
+            },
+        );
+    }
+
+    pub(crate) fn unlock_quick_offer(&mut self, ui: &mut Ui) {
+        let offered = self.config.lock.quick_unlock
+            && self
+                .unlock
+                .path
+                .as_deref()
+                .is_some_and(|p| self.vault.worker.quick_ready(p));
+        ui.set_hidden(self.unlock.quick, !offered);
+        ui.set_disabled(self.unlock.quick, false);
+        if self.vault.phase == Phase::Locked {
+            let field = if offered {
+                "Locked; quick unlock available"
+            } else {
+                "Locked"
+            };
+            ui.update(self.status, |s| s.set_field("vault", field));
+        }
     }
 
     pub(crate) fn unlock_event(&mut self, ui: &mut Ui, e: Event) -> Option<Event> {
@@ -404,6 +459,10 @@ impl Secrets {
             }
             Event::Clicked(w) if w == self.unlock.submit.id() => {
                 self.unlock_submit(ui);
+                None
+            }
+            Event::Clicked(w) if w == self.unlock.quick.id() => {
+                self.unlock_quick(ui);
                 None
             }
             Event::Submitted(w) if w == self.unlock.password.id() => {

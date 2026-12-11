@@ -216,7 +216,7 @@ impl Kind {
             data.push((
                 KEY.to_string(),
                 CustomItem {
-                    value: self.id().to_string(),
+                    value: self.id().to_string().into(),
                     modified: Some(at),
                 },
             ));

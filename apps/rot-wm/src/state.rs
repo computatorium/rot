@@ -49,6 +49,8 @@ pub struct ClientState {
     pub trusted: bool,
 
     pub locker: bool,
+
+    pub protected: bool,
 }
 
 impl ClientData for ClientState {
@@ -369,6 +371,15 @@ impl Core {
                 .iter()
                 .find_map(|o| self.lock.surface_for(o))
                 .map(|s| KbTarget::Surface(s.wl_surface().clone()));
+        }
+        for o in &outputs {
+            let map = layer_map_for_output(o);
+            if let Some(l) = map
+                .layers_on(Layer::Overlay)
+                .find(|l| crate::protocols::protected_surface(l.wl_surface()))
+            {
+                return Some(KbTarget::Surface(l.wl_surface().clone()));
+            }
         }
         for o in &outputs {
             let map = layer_map_for_output(o);
@@ -1817,6 +1828,21 @@ impl Rot {
             return Some((ls.wl_surface().clone(), og));
         }
         let map = layer_map_for_output(&output);
+        let protected = map
+            .layers_on(Layer::Overlay)
+            .filter(|l| crate::protocols::protected_surface(l.wl_surface()))
+            .find_map(|l| {
+                let lg = map.layer_geometry(l)?;
+                if !lg.to_f64().contains(pos - og) {
+                    return None;
+                }
+                let lg = lg.loc.to_f64();
+                l.surface_under(pos - og - lg, WindowSurfaceType::ALL)
+                    .map(|(s, p)| (s, p.to_f64() + og + lg))
+            });
+        if protected.is_some() {
+            return protected;
+        }
         let layer_hit = |layer: Layer| {
             map.layer_under(layer, pos - og).and_then(|l| {
                 let lg = map.layer_geometry(l)?.loc.to_f64();

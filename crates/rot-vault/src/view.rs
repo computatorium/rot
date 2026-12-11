@@ -28,11 +28,20 @@ pub struct HealthFlags {
     pub expired: bool,
     pub expiring: bool,
     pub pwned: bool,
+    pub insecure: bool,
+    pub no_2fa: bool,
 }
 
 impl HealthFlags {
     pub fn any(&self) -> bool {
-        self.weak || self.reused || self.old || self.expired || self.expiring || self.pwned
+        self.weak
+            || self.reused
+            || self.old
+            || self.expired
+            || self.expiring
+            || self.pwned
+            || self.insecure
+            || self.no_2fa
     }
 }
 
@@ -47,6 +56,7 @@ pub struct EntrySummary {
     pub tags: Vec<String>,
     pub favourite: bool,
     pub has_totp: bool,
+    pub has_passkey: bool,
     pub attachments: usize,
     pub modified: i64,
     pub accessed: i64,
@@ -98,6 +108,7 @@ pub struct EntryDetail {
     pub notes: String,
     pub has_password: bool,
     pub fields: Vec<FieldView>,
+    pub passkey: Option<crate::passkey::PasskeyView>,
     pub attachment_list: Vec<AttachmentView>,
     pub created: i64,
     pub history: Vec<HistoryView>,
@@ -145,6 +156,35 @@ pub(crate) fn expiry_flags(entry: &Entry, now: i64, days: i64) -> HealthFlags {
     }
 }
 
+pub fn extra_url_name(n: usize) -> String {
+    if n == 0 {
+        EXTRA_URL_PREFIX.to_string()
+    } else {
+        format!("{EXTRA_URL_PREFIX}_{n}")
+    }
+}
+
+pub(crate) fn urls(entry: &Entry) -> impl Iterator<Item = &str> {
+    entry
+        .fields
+        .iter()
+        .filter(|(name, value)| {
+            (name == URL || name.starts_with(EXTRA_URL_PREFIX)) && !value.as_str().is_empty()
+        })
+        .map(|(_, value)| value.as_str())
+}
+
+pub(crate) fn site_flags(entry: &Entry) -> HealthFlags {
+    let has_password = !text(entry, PASSWORD).is_empty();
+    HealthFlags {
+        insecure: has_password && urls(entry).any(crate::sites::insecure),
+        no_2fa: has_password
+            && otp_spec(entry).is_none()
+            && urls(entry).any(crate::sites::offers_two_factor),
+        ..HealthFlags::default()
+    }
+}
+
 pub(crate) fn summary(
     db: &Database,
     chain: &[&Group],
@@ -154,17 +194,15 @@ pub(crate) fn summary(
 ) -> EntrySummary {
     let group = paths::chain_names(chain);
     let title = text(entry, TITLE).to_string();
-    let mut urls: Vec<String> = Vec::new();
-    for (name, value) in &entry.fields {
-        if (name == URL || name.starts_with(EXTRA_URL_PREFIX)) && !value.as_str().is_empty() {
-            urls.push(value.as_str().to_string());
-        }
-    }
+    let urls: Vec<String> = urls(entry).map(str::to_string).collect();
     let trash = trash_id(db);
     let mut flags = cached.get(&entry.uuid).copied().unwrap_or_default();
     let expiry = expiry_flags(entry, now, EXPIRING_DAYS);
     flags.expired |= expiry.expired;
     flags.expiring |= expiry.expiring;
+    let site = site_flags(entry);
+    flags.insecure = site.insecure;
+    flags.no_2fa = site.no_2fa;
     EntrySummary {
         id: entry.uuid,
         path: paths::path_of(&group, &title),
@@ -183,6 +221,7 @@ pub(crate) fn summary(
             .iter()
             .any(|t| t.eq_ignore_ascii_case(FAVOURITE_TAG)),
         has_totp: otp_spec(entry).is_some(),
+        has_passkey: crate::passkey::view(entry).is_some(),
         attachments: entry.attachments.len(),
         modified: entry.times.modified,
         accessed: entry.times.accessed,
@@ -196,7 +235,10 @@ pub(crate) fn summary(
 pub fn field_views(fields: &[(String, Value)]) -> Vec<FieldView> {
     fields
         .iter()
-        .filter(|(name, _)| !STANDARD_FIELDS.contains(&name.as_str()))
+        .filter(|(name, _)| {
+            !STANDARD_FIELDS.contains(&name.as_str())
+                && !crate::passkey::ATTRIBUTES.contains(&name.as_str())
+        })
         .map(|(name, value)| {
             let hidden = value.is_protected() || is_secret_field(name);
             FieldView {
@@ -217,6 +259,7 @@ pub(crate) fn detail(summary: EntrySummary, entry: &Entry) -> EntryDetail {
         notes: text(entry, NOTES).to_string(),
         has_password: !text(entry, PASSWORD).is_empty(),
         fields,
+        passkey: crate::passkey::view(entry),
         attachment_list: entry
             .attachments
             .iter()

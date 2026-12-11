@@ -138,7 +138,15 @@ pub struct Config {
     pub autotype: Autotype,
     pub ssh: Ssh,
     pub gpg: Gpg,
+    pub service: Service,
     pub keys: KeyMap,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Service {
+    pub folder: String,
+    pub unlock_on_search: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -157,6 +165,8 @@ pub struct Lock {
     pub on_suspend: bool,
     pub on_quit: bool,
     pub clear_clipboard: bool,
+    pub quick_unlock: bool,
+    pub quick_hours: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -199,6 +209,8 @@ pub struct Ssh {
     pub agent_seconds: u32,
     pub agent_on_generate: bool,
     pub agent_from_vault: bool,
+    pub approve: String,
+    pub remember_minutes: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]

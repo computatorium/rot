@@ -18,7 +18,7 @@ pub const SCHEMA_ATTRIBUTE: &str = "xdg:schema";
 #[derive(Debug, thiserror::Error)]
 pub enum SecretsError {
     #[error(
-        "no Secret Service provider is running; install gnome-keyring (or enable KeePassXC's Secret Service integration) and log in again"
+        "no Secret Service provider is running; turn on Serve passwords to apps in the Secrets preferences and log in again"
     )]
     NoProvider,
 

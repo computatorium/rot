@@ -43,7 +43,7 @@ fn store(data: &mut CustomData, rows: &[Row], at: i64) {
         data.push((
             KEY.to_string(),
             CustomItem {
-                value,
+                value: value.into(),
                 modified: Some(at),
             },
         ));

@@ -1,5 +1,6 @@
 use std::os::fd::OwnedFd;
 
+use smithay::wayland::text_input::TextInputSeat;
 use smithay::backend::renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state};
 use smithay::desktop::{
     LayerSurface, PopupKeyboardGrab, PopupKind, PopupPointerGrab, PopupUngrabStrategy, Window,
@@ -592,6 +593,11 @@ impl SeatHandler for Rot {
     }
 
     fn focus_changed(&mut self, seat: &Seat<Self>, focused: Option<&KbTarget>) {
+        if focused.is_some_and(|f| crate::protocols::protected_surface(f.surface())) {
+            let text_input = seat.text_input();
+            text_input.leave();
+            text_input.set_focus(None);
+        }
         let client = focused.and_then(|s| self.c.dh.get_client(s.surface().id()).ok());
         set_data_device_focus(&self.c.dh, seat, client.clone());
         set_primary_focus(&self.c.dh, seat, client);

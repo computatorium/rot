@@ -16,6 +16,8 @@ pub trait ChallengeResponse: Send + Sync {
 
 type TransformCache = Option<([u8; 32], Zeroizing<[u8; 32]>)>;
 
+const HASHES_LEN: usize = 65;
+
 #[derive(Default)]
 pub struct CompositeKey {
     password: Option<Zeroizing<[u8; 32]>>,
@@ -65,6 +67,44 @@ impl CompositeKey {
     pub fn with_challenge(mut self, challenge: Arc<dyn ChallengeResponse>) -> Self {
         self.challenge = Some(challenge);
         self
+    }
+
+    pub fn hashes(&self) -> Option<Zeroizing<Vec<u8>>> {
+        if self.challenge.is_some() || (self.password.is_none() && self.key_file.is_none()) {
+            return None;
+        }
+        let mut out = Zeroizing::new(Vec::with_capacity(HASHES_LEN));
+        out.push(u8::from(self.password.is_some()) | (u8::from(self.key_file.is_some()) << 1));
+        out.extend_from_slice(self.password.as_deref().map_or(&[0u8; 32], |p| p));
+        out.extend_from_slice(self.key_file.as_deref().map_or(&[0u8; 32], |k| k));
+        Some(out)
+    }
+
+    pub fn from_hashes(bytes: &[u8]) -> Result<Self> {
+        let (&flags, rest) = bytes
+            .split_first()
+            .filter(|_| bytes.len() == HASHES_LEN)
+            .ok_or(Error::Corrupt("held key has the wrong length"))?;
+        let (password, key_file) = rest
+            .split_at_checked(32)
+            .ok_or(Error::Corrupt("held key has the wrong length"))?;
+        let part = |on: bool, raw: &[u8]| -> Result<Option<Zeroizing<[u8; 32]>>> {
+            if !on {
+                return Ok(None);
+            }
+            let mut out = Zeroizing::new([0u8; 32]);
+            out.copy_from_slice(raw);
+            Ok(Some(out))
+        };
+        let key = CompositeKey {
+            password: part(flags & 1 != 0, password)?,
+            key_file: part(flags & 2 != 0, key_file)?,
+            ..CompositeKey::default()
+        };
+        if key.is_empty() || flags > 3 {
+            return Err(Error::Corrupt("held key is empty"));
+        }
+        Ok(key)
     }
 
     pub fn is_empty(&self) -> bool {
