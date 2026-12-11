@@ -67,7 +67,7 @@ impl TextArea {
         self.evict();
     }
 
-    fn shape_visible(&mut self, ts: &mut TextSystem) {
+    pub(crate) fn shape_visible(&mut self, ts: &mut TextSystem) {
         let n = self.line_count();
         let lh = self.lh();
         let (mut y, mut line) = (-self.top_sub, self.top);
@@ -362,12 +362,7 @@ impl TextArea {
         let min = px(cx.theme.metrics.control_h / 2.0, s);
         let _ = look;
 
-        let strip = PxRect::new(
-            g.px(g.clip_x1),
-            g.px(g.view_top),
-            g.px(g.inner.x1),
-            g.px(g.view_top + g.view_h),
-        );
+        let strip = g.vbar_strip();
         let t = scrollbar::thumb(
             strip.h(),
             g.view_h,
@@ -395,12 +390,7 @@ impl TextArea {
 
         self.hbar = None;
         if g.hbar {
-            let strip = PxRect::new(
-                g.px(g.inner.x0),
-                g.px(g.view_top + g.view_h),
-                g.px(g.clip_x1),
-                g.px(g.inner.y1),
-            );
+            let strip = g.hbar_strip();
             let content = self.max_w_seen + self.cw();
             if let Some(t) = scrollbar::thumb(strip.w(), g.view_w, content, self.scroll_x, min) {
                 let grabbed = matches!(self.drag, super::Drag::HBar(_));

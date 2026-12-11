@@ -15,10 +15,16 @@ impl TextArea {
         let look = cx.look(&cx.theme.editor);
         self.prepare(cx.text, cx.theme, &look, cx.scale, cx.bounds);
         let version = self.doc.borrow().core.version();
+        let before = self.shown();
         let used = self.dispatch(cx, ev);
         let changed = self.doc.borrow().core.version() != version;
         if used {
             self.settle(cx, changed);
+            if matches!(ev, Input::Preedit { .. }) {
+                cx.repaint();
+            } else {
+                self.damage_since(cx, &before, version);
+            }
         }
         used
     }
@@ -42,7 +48,6 @@ impl TextArea {
             cx.request(Request::SetPrimary(self.selected_text().into()));
             self.primary = Some(sel);
         }
-        cx.repaint();
     }
 
     fn dispatch(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {

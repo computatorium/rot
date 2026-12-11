@@ -2,8 +2,9 @@ use rot_text::{TextStyle, TextSystem};
 
 use super::lines::{Line, ROLES, SynStyles, expand_tabs};
 use super::{Reveal, TextArea};
-use crate::geom::{Bounds, line_px, px};
+use crate::geom::{Bounds, PxRect, line_px, px};
 use crate::theme::{Edge, Look, Theme};
+use crate::widget::Cx;
 
 pub(crate) struct Metrics {
     asked: (u64, i16),
@@ -40,6 +41,42 @@ impl Geom {
     pub(crate) fn px(&self, v: f32) -> i32 {
         px(v, self.scale)
     }
+
+    pub(crate) fn vbar_strip(&self) -> PxRect {
+        PxRect::new(
+            self.px(self.clip_x1),
+            self.px(self.view_top),
+            self.px(self.inner.x1),
+            self.px(self.view_top + self.view_h),
+        )
+    }
+
+    pub(crate) fn hbar_strip(&self) -> PxRect {
+        PxRect::new(
+            self.px(self.inner.x0),
+            self.px(self.view_top + self.view_h),
+            self.px(self.clip_x1),
+            self.px(self.inner.y1),
+        )
+    }
+
+    fn logical(&self, x0: f32, x1: f32, y0: i32, y1: i32) -> Bounds {
+        let s = self.scale.max(f32::EPSILON);
+        Bounds::new(x0, (y0 - 1) as f32 / s, x1, (y1 + 1) as f32 / s)
+    }
+
+    fn strip_bounds(&self, r: PxRect) -> Bounds {
+        let s = self.scale.max(f32::EPSILON);
+        self.logical((r.x0 - 1) as f32 / s, (r.x1 + 1) as f32 / s, r.y0, r.y1)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Shown {
+    view: (usize, u32, u32, u32, u32, bool, bool, bool, i8),
+    lines: (usize, usize),
+    content_h: u32,
+    max_w: u32,
 }
 
 const ZOOM_STEP: f32 = 1.1;
@@ -422,5 +459,99 @@ impl TextArea {
         let last = (first + self.view_rows() + 1).min(buf.line_count()) - 1;
         let r = buf.line_start(first)..buf.line_end(last).min(buf.line_start(first) + LIMIT);
         buf.slice(r)
+    }
+}
+
+impl TextArea {
+    pub(crate) fn shown(&self) -> Shown {
+        let lines = {
+            let d = self.doc.borrow();
+            let b = &d.core.buf;
+            let (c, a) = (b.line_of(self.caret), b.line_of(self.anchor));
+            (c.min(a), c.max(a))
+        };
+        Shown {
+            view: (
+                self.top,
+                self.top_sub.to_bits(),
+                self.scroll_x.to_bits(),
+                self.g.view_h.to_bits(),
+                self.g.gutter.to_bits(),
+                self.g.hbar,
+                matches!(self.drag, super::Drag::VBar(_)),
+                matches!(self.drag, super::Drag::HBar(_)),
+                self.zoom,
+            ),
+            lines,
+            content_h: self.content_h().to_bits(),
+            max_w: self.max_w_seen.to_bits(),
+        }
+    }
+
+    pub(crate) fn damage_since(&mut self, cx: &mut Cx<'_>, before: &Shown, version: u64) {
+        let edited = {
+            let d = self.doc.borrow();
+            if d.core.version() == version {
+                Some(None)
+            } else {
+                d.core
+                    .since(version)
+                    .map(|edits| edits.map(|e| e.first_line).min())
+            }
+        };
+        self.recheck();
+        self.apply_reveal(cx.text);
+        self.shape_visible(cx.text);
+        let after = self.shown();
+        let Some(edited) = edited.filter(|_| after.view == before.view) else {
+            cx.repaint();
+            return;
+        };
+        if edited.is_none() && after == *before {
+            return;
+        }
+        let (x0, x1) = (cx.bounds.x0, cx.bounds.x1);
+        if let Some(line) = edited
+            && let Some((y0, _)) = self.rows_px(cx.text, line.max(self.top), usize::MAX)
+        {
+            cx.repaint_rect(self.g.logical(x0, x1, y0, self.g.px(cx.bounds.y1)));
+        }
+        for (a, b) in [before.lines, after.lines] {
+            if let Some((y0, y1)) = self.rows_px(cx.text, a, b) {
+                cx.repaint_rect(self.g.logical(x0, x1, y0, y1));
+            }
+        }
+        if after.content_h != before.content_h {
+            cx.repaint_rect(self.g.strip_bounds(self.g.vbar_strip()));
+        }
+        if after.max_w != before.max_w {
+            cx.repaint_rect(self.g.strip_bounds(self.g.hbar_strip()));
+        }
+    }
+
+    fn rows_px(&mut self, ts: &mut TextSystem, first: usize, last: usize) -> Option<(i32, i32)> {
+        if last < self.top {
+            return None;
+        }
+        let lh_px = self.g.px(self.lh());
+        let vb = self.g.px(self.g.view_top + self.g.view_h);
+        let n = self.doc.borrow().core.buf.line_count();
+        let mut y = self.g.px(self.g.view_top) - self.g.px(self.top_sub);
+        let mut start = None;
+        let mut line = self.top;
+        while y < vb && line < n {
+            if line >= first && start.is_none() {
+                start = Some(y);
+            }
+            y += self.rows_of(ts, line).max(1) as i32 * lh_px;
+            if line >= last {
+                break;
+            }
+            line += 1;
+        }
+        if line >= n && y < vb {
+            start = start.or(Some(y));
+        }
+        start.map(|s| (s, y.min(vb)))
     }
 }
