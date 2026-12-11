@@ -24,6 +24,7 @@ use smithay::xwayland::xwm::{Reorder, ResizeEdge, WmWindowProperty, WmWindowType
 use smithay::xwayland::{X11Surface, X11Wm, XWayland, XWaylandEvent, XwmHandler};
 use tracing::{error, info, warn};
 
+use crate::config::XFollow;
 use crate::focus::KbTarget;
 use crate::ipc::EventKind;
 use crate::state::{Core, Rot};
@@ -58,6 +59,7 @@ pub fn x11_kind(ty: Option<WmWindowType>, modal: bool, fixed_size: bool) -> X11C
 const RETIRED_WMS: usize = 2;
 
 const MAX_FAILED_STARTS: u32 = 3;
+const MAX_RESOURCES: u32 = 64 * 1024;
 
 pub struct XSockets {
     display: u32,
@@ -162,14 +164,23 @@ pub fn start(rot: &mut Rot) {
         Ok(s) => {
             info!(
                 display = s.display,
-                "X11 display ready; XWayland starts with the first X11 client"
+                "X11 display bound; XWayland starts now and DISPLAY is exported once Xft.dpi is set"
             );
             rot.c.x_display = Some(s.display);
             rot.c.xsockets = Some(s);
-            rot.update_child_env();
-            listen_for_clients(rot);
+            ready_channel(rot);
+            rot.c.handle.insert_idle(spawn);
+            return;
         }
         Err(e) => warn!(error = %e, "no X11 display; X11 programs will not run"),
+    }
+    rot.xwayland_settled();
+}
+
+fn publish_display(rot: &mut Rot) {
+    if !rot.c.x_published {
+        rot.c.x_published = true;
+        rot.update_child_env();
     }
     rot.xwayland_settled();
 }
@@ -318,6 +329,7 @@ fn start_failed(rot: &mut Rot) {
             "XWayland failed to start {MAX_FAILED_STARTS} times; X11 clients are refused until reload"
         );
     }
+    publish_display(rot);
     listen_for_clients(rot);
 }
 
@@ -343,15 +355,45 @@ pub fn reconfigure(rot: &mut Rot) -> Result<(), String> {
     Ok(())
 }
 
-pub fn effective_scale(c: &Core) -> f64 {
-    let s = c.config.raw.xwayland.scale;
-    if s >= 1.0 {
-        return s;
+fn ready_channel(rot: &mut Rot) {
+    use smithay::reexports::calloop::channel::{Event, channel};
+    if rot.c.x_ready.is_some() {
+        return;
     }
-    c.space
-        .outputs()
-        .map(|o| o.current_scale().fractional_scale())
-        .fold(1.0, f64::max)
+    let (tx, rx) = channel::<()>();
+    let res = rot.c.handle.insert_source(rx, |e, _, rot| {
+        if let Event::Msg(()) = e {
+            publish_display(rot);
+        }
+    });
+    match res {
+        Ok(_) => rot.c.x_ready = Some(tx),
+        Err(e) => error!(error = %e, "X11 readiness source"),
+    }
+}
+
+pub fn effective_scale(c: &Core) -> f64 {
+    let x = &c.config.raw.xwayland;
+    let scale = |o: &smithay::output::Output| o.current_scale().fractional_scale();
+    match x.follow {
+        XFollow::Fixed => x.scale.max(1.0),
+        XFollow::Sharpest => c.space.outputs().map(scale).fold(1.0, f64::max),
+        XFollow::Primary => c
+            .space
+            .outputs()
+            .find(|o| {
+                c.space
+                    .output_geometry(o)
+                    .is_some_and(|g| g.contains((0, 0)))
+            })
+            .or_else(|| c.space.outputs().next())
+            .map_or(1.0, scale)
+            .max(1.0),
+    }
+}
+
+fn x_clients_open(c: &Core) -> bool {
+    !c.x11_or.is_empty() || c.windows.values().any(|w| w.is_x11())
 }
 
 const SCALED: [&str; 4] = [
@@ -394,29 +436,36 @@ fn apply_scale(rot: &mut Rot) {
     let Some(client) = rot.c.x_client.clone() else {
         return;
     };
-    if rot.c.x_scale == scale {
+    if rot.c.x_scale == scale || rot.c.x_scale > 0.0 && x_clients_open(&rot.c) {
         return;
     }
     rot.c.x_scale = scale;
     rot.client_compositor_state(&client).set_client_scale(scale);
     rot.c.x11_conf.clear();
     if let Some(d) = rot.c.x_display {
-        publish_resources(d, scale, rot.c.config.raw.input.cursor.size);
+        let done = rot.c.x_ready.clone();
+        publish_resources(d, scale, rot.c.config.raw.input.cursor.size, done);
     }
     rot.apply();
 }
 
-fn publish_resources(display: u32, scale: f64, cursor: u32) {
-    let text = format!(
-        "Xft.dpi:\t{}\nXcursor.size:\t{}\n",
-        rot_base::px(96.0, scale),
-        rot_base::px(cursor, scale)
-    );
+const OURS: [&str; 2] = ["Xft.dpi", "Xcursor.size"];
+
+fn publish_resources(
+    display: u32,
+    scale: f64,
+    cursor: u32,
+    done: Option<smithay::reexports::calloop::channel::Sender<()>>,
+) {
+    let ours = [rot_base::px(96.0, scale), rot_base::px(cursor, scale)];
     let spawned = std::thread::Builder::new()
         .name("rot-wm-xresources".into())
         .spawn(move || {
-            if let Err(e) = write_resources(display, &text) {
+            if let Err(e) = write_resources(display, ours) {
                 warn!(error = %e, "X resources (Xft.dpi) not set");
+            }
+            if let Some(d) = done {
+                let _ = d.send(());
             }
         });
     if let Err(e) = spawned {
@@ -424,8 +473,24 @@ fn publish_resources(display: u32, scale: f64, cursor: u32) {
     }
 }
 
-fn write_resources(display: u32, text: &str) -> Result<(), String> {
+fn merged(old: &[u8], ours: [i32; 2]) -> String {
+    let mut text: String = String::from_utf8_lossy(old)
+        .lines()
+        .filter(|l| {
+            let name = l.split(':').next().unwrap_or("").trim();
+            !OURS.contains(&name)
+        })
+        .map(|l| format!("{l}\n"))
+        .collect();
+    for (name, v) in OURS.iter().zip(ours) {
+        text.push_str(&format!("{name}:\t{v}\n"));
+    }
+    text
+}
+
+fn write_resources(display: u32, ours: [i32; 2]) -> Result<(), String> {
     use x11rb::connection::Connection as _;
+    use x11rb::protocol::xproto::ConnectionExt as _;
     use x11rb::protocol::xproto::{AtomEnum, PropMode};
     use x11rb::wrapper::ConnectionExt as _;
     let (conn, screen) = x11rb::connect(Some(&format!(":{display}"))).map_err(|e| e.to_string())?;
@@ -435,6 +500,19 @@ fn write_resources(display: u32, text: &str) -> Result<(), String> {
         .get(screen)
         .map(|s| s.root)
         .ok_or("the X server has no screen")?;
+    let old = conn
+        .get_property(
+            false,
+            root,
+            AtomEnum::RESOURCE_MANAGER,
+            AtomEnum::STRING,
+            0,
+            MAX_RESOURCES,
+        )
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?;
+    let text = merged(&old.value, ours);
     conn.change_property8(
         PropMode::REPLACE,
         root,
@@ -461,6 +539,7 @@ fn stop(rot: &mut Rot) {
     rot.teardown_x11();
     rot.c.xsockets = None;
     rot.c.x_display = None;
+    rot.c.x_published = false;
     rot.c.xwayland_failed = 0;
     rot.update_child_env();
     info!("X11 support stopped");
@@ -659,6 +738,9 @@ impl XwmHandler for Rot {
             self.unmanage(id);
         }
         self.queue_redraw_all();
+        if !x_clients_open(&self.c) {
+            scale_changed(self);
+        }
     }
 
     fn configure_request(

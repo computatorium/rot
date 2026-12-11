@@ -716,17 +716,27 @@ keywords = ["x11", "legacy apps", "compatibility"]
 help = "Run XWayland so X11 programs work."
 
 [[key]]
+path = "xwayland.follow"
+group = "startup"
+type = "choice"
+choices = [["primary", "The main display"], ["sharpest", "The sharpest display"], ["fixed", "A fixed scale"]]
+default = "primary"
+label = "X11 programs are drawn for"
+keywords = ["x11", "blurry", "hidpi", "scaling", "steam", "xft.dpi", "games"]
+help = "X11 programs share one scale. The main display is the one at the top left of the layout: X11 programs are sharp there and games fill a screen at its own resolution. The sharpest display makes them sharp on the HiDPI screen but scaled down, softer and slower on the others, games included. The scale is set when XWayland starts and stays while X11 programs are open; Rot also sets Xft.dpi, Xcursor.size and Steam's scaling to match."
+
+[[key]]
 path = "xwayland.scale"
 group = "startup"
 type = "float"
-min = 0.0
+min = 1.0
 max = 4.0
-default = 0.0
-label = "X11 application scale"
-keywords = ["x11", "blurry", "hidpi", "scaling", "steam", "xft.dpi"]
+default = 1.0
+label = "Fixed X11 scale"
+keywords = ["x11", "blurry", "hidpi", "scaling"]
 control = "slider"
 step = 0.25
-help = "The scale X11 programs draw at; 0 follows the sharpest display. X11 programs share one scale, so with displays of different scales they are drawn for the sharpest one and scaled down on the others, which looks a little softer there. Rot also sets Xft.dpi, Xcursor.size and Steam's scaling to match."
+help = "The scale X11 programs draw at when they are drawn at a fixed scale."
 
 [[key]]
 path = "xwayland.app_scale"

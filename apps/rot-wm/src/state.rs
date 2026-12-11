@@ -257,6 +257,8 @@ pub struct Core {
     pub xwayland_running: bool,
     pub x_client: Option<smithay::reexports::wayland_server::Client>,
     pub x_scale: f64,
+    pub x_published: bool,
+    pub x_ready: Option<smithay::reexports::calloop::channel::Sender<()>>,
     pub xwm_retired: Vec<smithay::xwayland::X11Wm>,
 
     pub x_source: Option<smithay::reexports::calloop::RegistrationToken>,
@@ -844,6 +846,8 @@ impl Rot {
                 xwayland_running: false,
                 x_client: None,
                 x_scale: 0.0,
+                x_published: false,
+                x_ready: None,
                 xwm_retired: Vec::new(),
                 x_source: None,
                 xwayland_failed: 0,

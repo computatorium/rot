@@ -314,8 +314,18 @@ pub struct Autostart {
 pub struct Xwayland {
     pub enable: bool,
 
+    pub follow: XFollow,
     pub scale: f64,
     pub app_scale: BTreeMap<String, f64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum XFollow {
+    #[default]
+    Primary,
+    Sharpest,
+    Fixed,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
