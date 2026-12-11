@@ -61,16 +61,20 @@ impl Commands {
     }
 }
 
+fn included(name: &str, command: &str) -> bool {
+    schema::builtin(name).is_some_and(|s| s.command(command).is_some())
+}
+
+fn offered(handled: Option<&Commands>, command: &str) -> bool {
+    handled.is_none_or(|h| h.has(command) || !included("platform", command))
+}
+
 fn unhandled(schema: &Schema, handled: &Commands) -> Vec<Diagnostic> {
-    let standard = schema::builtin("standard");
     schema
         .commands()
         .iter()
         .filter(|c| {
-            !handled.has(&c.name)
-                && !standard
-                    .as_ref()
-                    .is_some_and(|s| s.command(&c.name).is_some())
+            !handled.has(&c.name) && !included("standard", &c.name) && !included("platform", &c.name)
         })
         .map(|c| Diagnostic {
             file: None,
@@ -80,7 +84,12 @@ fn unhandled(schema: &Schema, handled: &Commands) -> Vec<Diagnostic> {
         .collect()
 }
 
-fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnostic> {
+fn bind_commands(
+    ui: &mut Ui,
+    schema: &Schema,
+    keys: &KeyMap,
+    handled: Option<&Commands>,
+) -> Vec<Diagnostic> {
     let mut problems = Vec::new();
     for name in keys.0.keys() {
         if schema.command(name).is_none() {
@@ -95,7 +104,11 @@ fn bind_commands(ui: &mut Ui, schema: &Schema, keys: &KeyMap) -> Vec<Diagnostic>
     for c in schema.commands() {
         sc.unbind(&c.name);
     }
-    for c in schema.commands() {
+    for c in schema
+        .commands()
+        .iter()
+        .filter(|c| offered(handled, &c.name))
+    {
         let chords = keys.0.get(&c.name).unwrap_or(&c.chord);
         let scope = scope_of(c.scope);
         for chord in chords.split('|').map(str::trim).filter(|x| !x.is_empty()) {
@@ -219,7 +232,13 @@ impl Component {
     }
 
     pub fn bind(&self, ui: &mut Ui, keys: &KeyMap) -> Vec<Diagnostic> {
-        bind_commands(ui, &self.schema, keys)
+        bind_commands(ui, &self.schema, keys, None)
+    }
+
+    pub fn bind_handled(&self, ui: &mut Ui, keys: &KeyMap, handled: &Commands) -> Vec<Diagnostic> {
+        let mut problems = unhandled(&self.schema, handled);
+        problems.extend(bind_commands(ui, &self.schema, keys, Some(handled)));
+        problems
     }
 
     pub fn unhandled(&self, handled: &Commands) -> Vec<Diagnostic> {
@@ -304,12 +323,12 @@ pub trait Configured: crate::StatusReport {
     fn apply_config(&mut self, ui: &mut Ui, texts: &LayerTexts);
 
     fn bind_keys(&mut self, ui: &mut Ui) {
+        let handled = self.commands();
         let std = self.standard();
-        let mut problems = self
-            .commands()
-            .map(|c| std.component.unhandled(&c))
-            .unwrap_or_default();
-        problems.extend(std.component.bind(ui, std.keys));
+        let problems = match handled {
+            Some(h) => std.component.bind_handled(ui, std.keys, &h),
+            None => std.component.bind(ui, std.keys),
+        };
         if let Some(msg) = problem_line(&problems) {
             self.problem(ui, msg);
         }
