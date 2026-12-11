@@ -7,6 +7,7 @@ use rot_desktop::audio::AudioState;
 use rot_desktop::bluez::BtState;
 use rot_desktop::defaults::MimeState;
 use rot_desktop::nm::{NetState, Security};
+use rot_desktop::nm_eap::Eap;
 use rot_desktop::power::Profiles;
 use rot_desktop::printers::{Found, Overview};
 use rot_desktop::region::Region;
@@ -36,6 +37,26 @@ pub enum Op {
         ap: String,
         ssid: String,
         security: Security,
+        hidden: bool,
+    },
+    WifiEnterprise {
+        device: String,
+        ap: String,
+        ssid: String,
+        hidden: bool,
+        eap: Box<Eap>,
+    },
+    WiredEnterprise {
+        device: String,
+        name: String,
+        eap: Box<Eap>,
+    },
+    AskWiredEap {
+        device: String,
+        name: String,
+    },
+    AskHiddenWifi {
+        device: String,
     },
     WifiDisconnect {
         device: String,
@@ -252,6 +273,8 @@ impl Op {
             Op::Airplane { .. }
                 | Op::WifiScan
                 | Op::WifiConnect { .. }
+                | Op::WifiEnterprise { .. }
+                | Op::WiredEnterprise { .. }
                 | Op::WifiDisconnect { .. }
                 | Op::WifiForget { .. }
                 | Op::VpnConnect { .. }

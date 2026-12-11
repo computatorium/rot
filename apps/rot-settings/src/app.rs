@@ -21,6 +21,7 @@ use crate::bindings;
 use crate::config::Config;
 use crate::debounce::{self, Debounce};
 use crate::dialogs;
+use crate::netforms;
 use crate::host::Host;
 use crate::live::{Feed, Op, Update};
 use crate::model::{self, Action, Control, Finder, Found, Item, Kind, Page, State, Toggle};
@@ -228,6 +229,10 @@ fn act(op: &Op) -> Result<(), String> {
         Op::Airplane { .. }
         | Op::WifiScan
         | Op::WifiConnect { .. }
+        | Op::WifiEnterprise { .. }
+        | Op::WiredEnterprise { .. }
+        | Op::AskWiredEap { .. }
+        | Op::AskHiddenWifi { .. }
         | Op::WifiDisconnect { .. }
         | Op::WifiForget { .. }
         | Op::Profile(_)
@@ -273,10 +278,12 @@ enum FormKind {
     RemoveUser { user: String, uid: u32 },
     Timezone,
     VpnImport,
+    HiddenWifi { device: String },
 }
 
 enum Ask {
     Wifi(Op),
+    Eap(Box<netforms::Flow>),
     ResetPage(Vec<(Target, String)>),
 
     Bluetooth { id: u64, kind: AskKind },
@@ -2179,7 +2186,10 @@ impl Settings {
                     false,
                 );
             }
-            (Ok(()), Op::WifiConnect { ssid, .. }) => {
+            (
+                Ok(()),
+                Op::WifiConnect { ssid, .. } | Op::WifiEnterprise { ssid, .. },
+            ) => {
                 self.say(ui, &format!("Connecting to {ssid}\u{2026}"), false);
             }
             (Ok(()), _) => self.clear_as(ui, "op"),
@@ -2220,6 +2230,11 @@ impl Settings {
             Op::OutApply => self.apply_displays(ui),
             Op::OutSave => self.save_displays(ui),
             Op::WifiConnect { .. } => self.connect(ui, op),
+            Op::AskWiredEap { device, name } => {
+                let flow = netforms::Flow::start(netforms::Target::Wired { device, name });
+                ui.open_dialog_tagged(flow.spec(), Ask::Eap(flow));
+            }
+            Op::AskHiddenWifi { device } => self.ask(ui, FormKind::HiddenWifi { device }),
             Op::AskVpnImport => self.ask(ui, FormKind::VpnImport),
             Op::PrinterScan => {
                 let known = match &self.data.printers {
@@ -2282,12 +2297,27 @@ impl Settings {
     }
 
     fn connect(&mut self, ui: &mut Ui, op: Op) {
-        let Op::WifiConnect { ssid, security, .. } = &op else {
+        let Op::WifiConnect {
+            device,
+            ap,
+            ssid,
+            security,
+            hidden,
+        } = &op
+        else {
             return;
         };
         let known = matches!(&self.data.net, Feed::Up(n)
             if n.aps.iter().any(|a| &a.ssid == ssid && a.known));
-        if security.needs_password() && !known {
+        if security.needs_eap() && !known {
+            let flow = netforms::Flow::start(netforms::Target::Wifi {
+                device: device.clone(),
+                ap: ap.clone(),
+                ssid: ssid.clone(),
+                hidden: *hidden,
+            });
+            ui.open_dialog_tagged(flow.spec(), Ask::Eap(flow));
+        } else if security.needs_password() && !known {
             ui.open_dialog_tagged(dialogs::wifi(ssid), Ask::Wifi(op));
         } else {
             self.act_async(ui, op, None);
@@ -2308,6 +2338,7 @@ impl Settings {
                 &[("user", "User name (lowercase)"), ("full", "Full name")],
                 "Add user",
             ),
+            FormKind::HiddenWifi { .. } => netforms::hidden_spec(),
             FormKind::VpnImport => dialogs::picker(
                 "Import a VPN connection",
                 "An OpenVPN .ovpn file or a WireGuard .conf file.".into(),
@@ -2378,6 +2409,15 @@ impl Settings {
                 }
                 Op::VpnImport { path: text("path") }
             }
+            FormKind::HiddenWifi { device } => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match netforms::hidden_op(device, &text("ssid"), &text("security")) {
+                    Ok(op) => return self.run_op(ui, op),
+                    Err(e) => return self.say(ui, &e, true),
+                }
+            }
             FormKind::Timezone => {
                 if !r.is(dialogs::CONNECT) {
                     return;
@@ -2413,6 +2453,17 @@ impl Settings {
                 if r.is(MESSAGE_CONFIRM) {
                     let label = format!("Defaults for {} preferences", keys.len());
                     self.reset_keys(ui, keys, label, None);
+                }
+            }
+            Ask::Eap(flow) => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match flow.answer(r) {
+                    netforms::Next::Ask(flow) => {
+                        ui.open_dialog_tagged(flow.spec(), Ask::Eap(flow));
+                    }
+                    netforms::Next::Run(op) => self.act_async(ui, *op, None),
                 }
             }
             Ask::Wifi(op) => {

@@ -1,11 +1,13 @@
 use crate::ui::Switch;
 use anyhow::{Result, anyhow};
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use rot_core::cli::emit;
 use rot_core::dns;
 use rot_core::{fmt, usage};
 use rot_desktop::abus::block_on_bus;
-use rot_desktop::nm::{self, NetState, VpnState};
+use rot_desktop::nm::{self, NetState, Security, VpnState};
+use rot_desktop::nm_eap::{Draft, Kind, Phase2, Validation};
+use rot_sys::secret::Secret;
 use rot_desktop::store::{Layers, Scope, Target};
 use serde::Serialize;
 
@@ -24,6 +26,15 @@ pub enum NetworkCmd {
     Wifi {
         #[command(subcommand)]
         cmd: Option<WifiCmd>,
+    },
+
+    #[command(
+        about = "Wired connections",
+        long_about = "Set up wired connections that need more than a cable, such as 802.1X."
+    )]
+    Wired {
+        #[command(subcommand)]
+        cmd: WiredCmd,
     },
 
     #[command(
@@ -56,10 +67,167 @@ pub enum NetworkCmd {
     },
 }
 
+#[derive(Args)]
+pub struct EapArgs {
+    #[arg(long, help = "Authentication: peap, ttls or tls")]
+    eap: Option<Kind>,
+
+    #[arg(long, help = "Inner authentication: mschapv2, pap or gtc")]
+    phase2: Option<Phase2>,
+
+    #[arg(long, help = "User name (identity) for the network")]
+    identity: Option<String>,
+
+    #[arg(long, help = "Anonymous outer identity, if the network wants one")]
+    anonymous_identity: Option<String>,
+
+    #[arg(
+        long,
+        group = "validation",
+        help = "Validate the server with this CA certificate file"
+    )]
+    ca_cert: Option<std::path::PathBuf>,
+
+    #[arg(
+        long,
+        group = "validation",
+        requires = "domain",
+        help = "Validate the server with the system certificates (needs --domain)"
+    )]
+    system_ca: bool,
+
+    #[arg(
+        long,
+        group = "validation",
+        help = "Do not validate the server. Insecure: anyone nearby can pose as the network"
+    )]
+    no_validate: bool,
+
+    #[arg(long, help = "Server name its certificate must carry, such as radius.example.edu")]
+    domain: Option<String>,
+
+    #[arg(long, help = "Client certificate file (TLS)")]
+    client_cert: Option<std::path::PathBuf>,
+
+    #[arg(long, help = "Private key file (TLS)")]
+    private_key: Option<std::path::PathBuf>,
+
+    #[arg(long, help = "The private key is encrypted: ask for its password")]
+    encrypted_key: bool,
+
+    #[arg(
+        long,
+        value_name = "FD",
+        help = "Read the password from this file descriptor instead of asking"
+    )]
+    password_fd: Option<u32>,
+
+    #[arg(
+        long,
+        value_name = "FD",
+        help = "Read the private key password from this file descriptor"
+    )]
+    key_password_fd: Option<u32>,
+}
+
+impl EapArgs {
+    fn draft(&self, what: &str) -> Result<Draft> {
+        let Some(kind) = self.eap else {
+            usage!("{what} needs --eap peap, ttls or tls");
+        };
+        let validation = if self.no_validate {
+            Validation::Unvalidated
+        } else if self.system_ca {
+            Validation::System
+        } else if self.ca_cert.is_some() {
+            Validation::CaFile
+        } else {
+            usage!("say how to check the server: --ca-cert FILE, --system-ca --domain NAME, or --no-validate");
+        };
+        let path = |p: &Option<std::path::PathBuf>| {
+            p.as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        };
+        let ask = |label: &str, fd| -> Result<Secret> {
+            rot_sys::term::prompt_secret(label, fd).map_err(|e| anyhow!("{e}"))
+        };
+        let mut draft = Draft::new(kind, validation);
+        if let Some(p) = self.phase2 {
+            draft.phase2 = p;
+        }
+        draft.identity = match &self.identity {
+            Some(i) => i.clone(),
+            None => usage!("{what} needs --identity"),
+        };
+        draft.anonymous_identity = self.anonymous_identity.clone().unwrap_or_default();
+        draft.ca_file = path(&self.ca_cert);
+        draft.domain = self.domain.clone().unwrap_or_default();
+        draft.client_cert = path(&self.client_cert);
+        draft.private_key = path(&self.private_key);
+        if kind.uses_password() {
+            draft.password = ask("Network password: ", self.password_fd)?;
+        } else if self.encrypted_key {
+            draft.key_password = ask("Private key password: ", self.key_password_fd)?;
+        }
+        Ok(draft)
+    }
+}
+
+#[derive(Subcommand)]
+pub enum WiredCmd {
+    #[command(
+        name = "802.1x",
+        about = "Connect a wired port that needs 802.1X sign-in",
+        long_about = "Create and connect a wired 802.1X connection with the same options as `rot network wifi connect --eap`. The password is asked for with no echo, or read from --password-fd; it is never an argument.",
+        after_help = "Examples:\n  rot network wired 802.1x office --eap peap --phase2 mschapv2 --identity me@example.com --system-ca --domain radius.example.com"
+    )]
+    Dot1x {
+        #[arg(help = "A name for the connection")]
+        name: String,
+
+        #[arg(long, help = "Network interface, such as enp3s0 (default: the first wired one)")]
+        interface: Option<String>,
+
+        #[command(flatten)]
+        eap: EapArgs,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum WifiCmd {
     #[command(about = "List the Wi-Fi networks in range")]
     List,
+
+    #[command(
+        about = "Join a Wi-Fi network",
+        long_about = "Join a network in range, or a hidden one with --hidden. Open, WEP, WPA, WPA3 and WPA-Enterprise (802.1X) networks are supported. Passwords are asked for with no echo, or read from --password-fd; they are never arguments.",
+        after_help = "Examples:\n  rot network wifi connect Home\n  rot network wifi connect Cafe --hidden --security wpa\n  rot network wifi connect eduroam --eap peap --phase2 mschapv2 --identity me@uni.edu --system-ca --domain radius.uni.edu"
+    )]
+    Connect {
+        #[arg(help = "Network name")]
+        ssid: String,
+
+        #[arg(long, help = "The network does not announce its name")]
+        hidden: bool,
+
+        #[arg(
+            long,
+            value_parser = parse_security,
+            help = "Security of a hidden network: open, wep, wpa, wpa3 or enterprise"
+        )]
+        security: Option<Security>,
+
+        #[arg(
+            long,
+            value_name = "FD",
+            help = "Read the password from this file descriptor instead of asking"
+        )]
+        password_fd: Option<u32>,
+
+        #[command(flatten)]
+        eap: EapArgs,
+    },
 
     #[command(about = "Turn the Wi-Fi radio on")]
     On,
@@ -110,11 +278,16 @@ pub enum VpnCmd {
     },
 }
 
+fn parse_security(s: &str) -> Result<Security, String> {
+    Security::from_name(s).ok_or_else(|| format!("{s:?} is not open, wep, wpa, wpa3 or enterprise"))
+}
+
 impl NetworkCmd {
     pub fn reports(&self) -> bool {
         match self {
             NetworkCmd::Status => true,
             NetworkCmd::Wifi { cmd } => cmd.as_ref().is_none_or(|c| matches!(c, WifiCmd::List)),
+            NetworkCmd::Wired { .. } => false,
             NetworkCmd::Airplane { state } => state.is_none(),
             NetworkCmd::DnsOverTls { mode } => mode.is_none(),
             NetworkCmd::Vpn { cmd } => cmd.as_ref().is_none_or(|c| matches!(c, VpnCmd::List)),
@@ -206,6 +379,56 @@ fn dns_over_tls(json: bool, mode: Option<String>) -> Result<()> {
     }
 }
 
+fn wifi_connect(
+    s: &NetState,
+    ssid: &str,
+    hidden: bool,
+    security: Option<Security>,
+    password_fd: Option<u32>,
+    eap: &EapArgs,
+) -> Result<()> {
+    let seen = s.aps.iter().find(|a| a.ssid == ssid);
+    let (device, ap, security) = match (seen, hidden) {
+        (Some(a), false) => (a.device.clone(), a.path.clone(), a.security),
+        (_, true) => {
+            let Some(d) = s.devices.iter().find(|d| d.kind == nm::DevKind::Wifi) else {
+                usage!("this computer has no Wi-Fi adapter");
+            };
+            let Some(sec) = security else {
+                usage!("a hidden network needs --security open, wep, wpa, wpa3 or enterprise");
+            };
+            (d.path.clone(), "/".to_string(), sec)
+        }
+        (None, false) => usage!(
+            "{ssid:?} is not in range; run `rot network wifi` to see networks, or add --hidden"
+        ),
+    };
+    let secret;
+    let eap_built;
+    let credential = if security.needs_eap() {
+        eap_built = eap
+            .draft("a WPA-Enterprise network")?
+            .build()
+            .map_err(|e| anyhow!("{e}"))?;
+        nm::Credential::Eap(&eap_built)
+    } else if security.needs_password() && !s.aps.iter().any(|a| a.ssid == ssid && a.known) {
+        secret = rot_sys::term::prompt_secret("Network password: ", password_fd)
+            .map_err(|e| anyhow!("{e}"))?;
+        nm::Credential::Password(&secret)
+    } else {
+        nm::Credential::None
+    };
+    let join = nm::Join {
+        device: &device,
+        ap: Some(&ap),
+        ssid,
+        security,
+        hidden,
+        credential,
+    };
+    block_on_bus(true, async |c| nm::wifi_join(c, &join).await).map_err(|e| anyhow!(e))
+}
+
 pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
     if let NetworkCmd::DnsOverTls { mode } = cmd {
         return dns_over_tls(json, mode);
@@ -255,6 +478,36 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
         NetworkCmd::Airplane { state: Some(state) } => done(block_on_bus(true, async |c| {
             nm::set_airplane(c, state.on()).await
         })),
+        NetworkCmd::Wired {
+            cmd:
+                WiredCmd::Dot1x {
+                    name,
+                    interface,
+                    eap,
+                },
+        } => {
+            let Some(dev) = s.devices.iter().find(|d| {
+                d.kind == nm::DevKind::Ethernet
+                    && interface.as_ref().is_none_or(|i| &d.iface == i)
+            }) else {
+                usage!("no wired interface found; see `rot network status`");
+            };
+            let device = dev.path.clone();
+            let built = eap.draft("802.1X")?.build().map_err(|e| anyhow!("{e}"))?;
+            done(block_on_bus(true, async |c| {
+                nm::wired_connect_8021x(c, &device, &name, &built).await
+            }))
+        }
+        NetworkCmd::Wifi {
+            cmd:
+                Some(WifiCmd::Connect {
+                    ssid,
+                    hidden,
+                    security,
+                    password_fd,
+                    eap,
+                }),
+        } => wifi_connect(&s, &ssid, hidden, security, password_fd, &eap),
         NetworkCmd::Wifi {
             cmd: Some(WifiCmd::On),
         } => done(block_on_bus(true, async |c| nm::set_wifi(c, true).await)),

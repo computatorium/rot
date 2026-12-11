@@ -1,6 +1,6 @@
 use rot_desktop::abus::watch;
 use rot_desktop::backend::Reporter;
-use rot_desktop::nm::{self, NM, read};
+use rot_desktop::nm::{self, NM, Security, read};
 use rot_sys::secret::Secret;
 use rot_ui::Waker;
 use zbus::Connection;
@@ -35,7 +35,44 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
             ap,
             ssid,
             security,
-        } => nm::wifi_connect(conn, device, ap, ssid, *security, secret).await,
+            hidden,
+        } => {
+            nm::wifi_join(
+                conn,
+                &nm::Join {
+                    device,
+                    ap: Some(ap),
+                    ssid,
+                    security: *security,
+                    hidden: *hidden,
+                    credential: secret.map_or(nm::Credential::None, nm::Credential::Password),
+                },
+            )
+            .await
+        }
+        Op::WifiEnterprise {
+            device,
+            ap,
+            ssid,
+            hidden,
+            eap,
+        } => {
+            nm::wifi_join(
+                conn,
+                &nm::Join {
+                    device,
+                    ap: Some(ap),
+                    ssid,
+                    security: Security::Enterprise,
+                    hidden: *hidden,
+                    credential: nm::Credential::Eap(eap),
+                },
+            )
+            .await
+        }
+        Op::WiredEnterprise { device, name, eap } => {
+            nm::wired_connect_8021x(conn, device, name, eap).await
+        }
         Op::WifiDisconnect { device } => nm::wifi_disconnect(conn, device).await,
         Op::WifiForget { ssid } => nm::wifi_forget(conn, ssid).await,
         Op::VpnConnect { uuid } => nm::vpn_connect(conn, uuid).await,

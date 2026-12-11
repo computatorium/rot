@@ -8,7 +8,7 @@ pub const PASSWORD: &str = "password";
 
 pub const CODE: &str = "code";
 
-fn with_buttons(spec: DialogSpec, action: &str) -> DialogSpec {
+pub fn with_buttons(spec: DialogSpec, action: &str) -> DialogSpec {
     spec.button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
         .button(DialogButton::new(CONNECT, action, ButtonRole::Primary))
 }
