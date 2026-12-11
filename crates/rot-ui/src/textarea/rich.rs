@@ -286,7 +286,10 @@ impl Rich {
             r.range.start = e.at;
         }
         tidy(&mut self.runs);
-        let keep = self.paras.get(e.first_line).copied().unwrap_or_default();
+        let mut keep = self.paras.get(e.first_line).copied().unwrap_or_default();
+        if let ListKind::Check { .. } = keep.list {
+            keep.list = ListKind::Check { done: false };
+        }
         let len = self.paras.len();
         let lo = (e.first_line + 1).min(len);
         let hi = (e.first_line + 1 + e.removed_lines).min(len);

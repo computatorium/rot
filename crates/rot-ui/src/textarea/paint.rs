@@ -163,7 +163,6 @@ impl TextArea {
         text_px: PxRect,
     ) {
         let s = cx.scale;
-        let s_scale = s;
         let g = &self.g;
         let lh = self.lh();
         let cw = self.cw();
@@ -302,28 +301,23 @@ impl TextArea {
 
         let show = cx.focused && cx.window_focused;
         let primary = self.sels.primary().caret;
-        for s in self.sels.touching(ls, le) {
-            let is_primary = s.caret == primary;
-            if s.caret < ls || s.caret > le || !(is_primary || (show && s.is_empty())) {
+        for sel in self.sels.touching(ls, le) {
+            let is_primary = sel.caret == primary;
+            if sel.caret < ls || sel.caret > le || !(is_primary || (show && sel.is_empty())) {
                 continue;
             }
             let caret_disp = match pre {
                 Some((at, len, c)) if is_primary => e.to_disp(at + c.map_or(len, |c| c.1.min(len))),
-                _ => disp(s.caret - ls),
+                _ => disp(sel.caret - ls),
             };
             let c = e.layout.caret(caret_disp);
             if is_primary {
-                self.caret_rect = Rect::new(
-                    ox + c.x,
-                    y as f32 / s_scale + c.y,
-                    c.w.max(1.0 / s_scale),
-                    c.h,
-                );
+                self.caret_rect = Rect::new(ox + c.x, y as f32 / s + c.y, c.w.max(1.0 / s), c.h);
             }
-            if show && s.is_empty() {
+            if show && sel.is_empty() {
                 let x = xr(c.x);
-                let top = y + px(c.y, s_scale);
-                let bot = y + px(c.y + c.h, s_scale);
+                let top = y + px(c.y, s);
+                let bot = y + px(c.y + c.h, s);
                 cx.painter
                     .fill(PxRect::new(x, top, x + cx.line(1.0), bot), look.fg);
             }

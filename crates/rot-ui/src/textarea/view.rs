@@ -2,6 +2,7 @@ use rot_text::{TextStyle, TextSystem};
 
 use super::lines::{Line, ROLES, SynStyles, expand_tabs};
 use super::rich::{CharStyle, ListKind, Para};
+use super::sel::LineSpans;
 use super::{Reveal, TextArea};
 use crate::geom::{Bounds, PxRect, line_px, px};
 use crate::theme::{Edge, Look, Theme};
@@ -76,7 +77,7 @@ impl Geom {
 pub(crate) struct Shown {
     view: View,
     cursor: Cursor,
-    lines: Vec<(usize, usize)>,
+    lines: LineSpans,
     content_h: u32,
     max_w: u32,
 }
@@ -608,7 +609,7 @@ impl TextArea {
         {
             cx.repaint_rect(self.g.logical(x0, x1, y0, self.g.px(cx.bounds.y1)));
         }
-        for &(a, b) in before.lines.iter().chain(after.lines.iter()) {
+        for &(a, b) in before.lines.as_slice().iter().chain(after.lines.as_slice()) {
             if let Some((y0, y1)) = self.rows_px(cx.text, a, b) {
                 cx.repaint_rect(self.g.logical(x0, x1, y0, y1));
             }

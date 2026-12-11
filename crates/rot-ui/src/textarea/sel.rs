@@ -33,7 +33,11 @@ impl Sel {
     }
 }
 
-pub(crate) type Snapshot = Vec<(usize, usize)>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Snapshot {
+    One(usize, usize),
+    Many(Box<[(usize, usize)]>),
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Sels {
@@ -52,16 +56,32 @@ impl Default for Sels {
 
 const SHOWN_SPANS: usize = 64;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LineSpans {
+    One((usize, usize)),
+    Many(Box<[(usize, usize)]>),
+}
+
+impl LineSpans {
+    pub(crate) fn as_slice(&self) -> &[(usize, usize)] {
+        match self {
+            LineSpans::One(s) => std::slice::from_ref(s),
+            LineSpans::Many(v) => v,
+        }
+    }
+}
+
 impl Sels {
     pub(crate) fn primary(&self) -> Sel {
         self.all.get(self.main).copied().unwrap_or(Sel::at(0))
     }
 
-    pub(crate) fn set_primary(&mut self, s: Sel) {
+    pub(crate) fn set_primary(&mut self, s: Sel, floor: impl Fn(usize) -> usize) {
         match self.all.get_mut(self.main) {
             Some(p) => *p = s,
             None => self.set_one(s),
         }
+        self.normalise(floor);
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -72,8 +92,18 @@ impl Sels {
         self.all.iter()
     }
 
-    pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, Sel> {
-        self.all.iter_mut()
+    pub(crate) fn map(&mut self, f: impl Fn(usize) -> usize, floor: impl Fn(usize) -> usize) {
+        for s in &mut self.all {
+            s.anchor = f(s.anchor);
+            s.caret = f(s.caret);
+        }
+        self.normalise(floor);
+    }
+
+    pub(crate) fn clear_goals(&mut self) {
+        for s in &mut self.all {
+            s.goal_x = None;
+        }
     }
 
     pub(crate) fn main_index(&self) -> usize {
@@ -86,17 +116,19 @@ impl Sels {
         self.main = 0;
     }
 
-    pub(crate) fn set_all(&mut self, all: Vec<Sel>, main: usize) {
+    pub(crate) fn set_all(&mut self, all: Vec<Sel>, main: usize, floor: impl Fn(usize) -> usize) {
         if all.is_empty() {
             return;
         }
         self.main = main.min(all.len() - 1);
         self.all = all;
+        self.normalise(floor);
     }
 
-    pub(crate) fn add(&mut self, s: Sel) {
+    pub(crate) fn add(&mut self, s: Sel, floor: impl Fn(usize) -> usize) {
         self.all.push(s);
         self.main = self.all.len() - 1;
+        self.normalise(floor);
     }
 
     pub(crate) fn remove_at(&mut self, p: usize) -> bool {
@@ -127,8 +159,12 @@ impl Sels {
     }
 
     pub(crate) fn snapshot(&self) -> Snapshot {
+        let p = self.primary();
+        if self.all.len() < 2 {
+            return Snapshot::One(p.anchor, p.caret);
+        }
         let mut v = Vec::with_capacity(self.all.len());
-        v.push((self.primary().anchor, self.primary().caret));
+        v.push((p.anchor, p.caret));
         v.extend(
             self.all
                 .iter()
@@ -136,16 +172,24 @@ impl Sels {
                 .filter(|(i, _)| *i != self.main)
                 .map(|(_, s)| (s.anchor, s.caret)),
         );
-        v
+        Snapshot::Many(v.into_boxed_slice())
     }
 
-    pub(crate) fn restore(&mut self, snap: &[(usize, usize)], floor: impl Fn(usize) -> usize) {
-        if snap.is_empty() {
-            return;
+    pub(crate) fn same_as(&self, snap: &Snapshot) -> bool {
+        match snap {
+            Snapshot::One(a, c) => {
+                self.all.len() == 1 && self.primary().anchor == *a && self.primary().caret == *c
+            }
+            Snapshot::Many(_) => self.snapshot() == *snap,
         }
+    }
+
+    pub(crate) fn restore(&mut self, snap: &Snapshot, floor: impl Fn(usize) -> usize) {
         self.all.clear();
-        self.all
-            .extend(snap.iter().map(|&(a, c)| Sel::new(floor(a), floor(c))));
+        match snap {
+            Snapshot::One(a, c) => self.all.push(Sel::new(*a, *c)),
+            Snapshot::Many(v) => self.all.extend(v.iter().map(|&(a, c)| Sel::new(a, c))),
+        }
         self.main = 0;
         self.normalise(floor);
     }
@@ -159,20 +203,23 @@ impl Sels {
             .take_while(move |s| s.range().start <= hi)
     }
 
-    pub(crate) fn line_spans(&self, line_of: impl Fn(usize) -> usize) -> Vec<(usize, usize)> {
+    pub(crate) fn line_spans(&self, line_of: impl Fn(usize) -> usize) -> LineSpans {
         let span = |s: &Sel| {
             let (a, b) = (line_of(s.anchor), line_of(s.caret));
             (a.min(b), a.max(b))
         };
-        if self.all.len() > SHOWN_SPANS {
-            let lo = self.all.first().map_or(0, |s| span(s).0);
-            let hi = self.all.last().map_or(0, |s| span(s).1);
-            return vec![(lo, hi)];
+        match self.all.as_slice() {
+            [one] => LineSpans::One(span(one)),
+            all if all.len() > SHOWN_SPANS => {
+                let lo = all.first().map_or(0, |s| span(s).0);
+                let hi = all.last().map_or(0, |s| span(s).1);
+                LineSpans::One((lo, hi))
+            }
+            all => LineSpans::Many(all.iter().map(span).collect()),
         }
-        self.all.iter().map(span).collect()
     }
 
-    pub(crate) fn normalise(&mut self, floor: impl Fn(usize) -> usize) {
+    fn normalise(&mut self, floor: impl Fn(usize) -> usize) {
         for s in &mut self.all {
             s.anchor = floor(s.anchor);
             s.caret = floor(s.caret);

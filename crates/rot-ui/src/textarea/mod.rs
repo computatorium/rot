@@ -105,7 +105,12 @@ enum Drag {
 
     Text,
 
-    Column { line: usize, x: f32 },
+    Column {
+        line: usize,
+        x: f32,
+        press: (f32, f32),
+        live: bool,
+    },
 
     VBar(i32),
     HBar(i32),
@@ -129,6 +134,8 @@ pub struct TextArea {
     scroll_x: f32,
     reveal: Option<Reveal>,
     drag: Drag,
+    column_base: Vec<Sel>,
+    scratch: Vec<ops::Edit>,
 
     m: Option<Metrics>,
     g: Geom,
@@ -184,6 +191,8 @@ impl TextArea {
             scroll_x: 0.0,
             reveal: None,
             drag: Drag::None,
+            column_base: Vec::new(),
+            scratch: Vec::new(),
             m: None,
             g: Geom::default(),
             syn: None,

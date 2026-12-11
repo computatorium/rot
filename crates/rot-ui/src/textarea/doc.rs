@@ -17,10 +17,28 @@ pub trait Highlighter {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Span {
+    at: usize,
+    removed: usize,
+    inserted: usize,
+}
+
+impl Span {
+    fn shift(self) -> isize {
+        self.inserted as isize - self.removed as isize
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Spans {
+    None,
+    One(Span),
+    Many(Vec<(Span, isize)>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EditRec {
-    pub(crate) at: usize,
-    pub(crate) removed: usize,
-    pub(crate) inserted: usize,
+    spans: Spans,
 
     pub(crate) first_line: usize,
 
@@ -29,8 +47,24 @@ pub(crate) struct EditRec {
 }
 
 impl EditRec {
+    pub(crate) fn is_text(&self) -> bool {
+        self.spans != Spans::None
+    }
+
     pub(crate) fn map(&self, p: usize) -> usize {
-        map_pos(p, self.at, self.removed, self.inserted)
+        match &self.spans {
+            Spans::None => p,
+            Spans::One(s) => map_pos(p, s.at, s.removed, s.inserted),
+            Spans::Many(all) => {
+                let i = all.partition_point(|(s, _)| s.at < p);
+                match i.checked_sub(1).and_then(|k| all.get(k)) {
+                    Some((s, before)) => {
+                        map_pos(p, s.at, s.removed, s.inserted).saturating_add_signed(*before)
+                    }
+                    None => p,
+                }
+            }
+        }
     }
 }
 
@@ -46,11 +80,108 @@ pub(crate) fn map_pos(p: usize, at: usize, removed: usize, inserted: usize) -> u
 
 const LOG_LIMIT: usize = 256;
 
+#[derive(Default)]
+struct Batch {
+    spans: VecDeque<Span>,
+    shift: isize,
+    lines: isize,
+    churn: usize,
+    first: usize,
+    last: usize,
+}
+
+impl Batch {
+    fn add(&mut self, at: usize, removed: usize, inserted: usize, lines: (usize, usize, usize)) {
+        let (l0, l1, after) = lines;
+        let span = Span {
+            at,
+            removed,
+            inserted,
+        };
+        let empty = self.spans.is_empty();
+        let back_end = self
+            .spans
+            .back()
+            .map(|b| (b.at + b.removed).saturating_add_signed(self.shift));
+        let (p0, p1) = match (self.spans.front().copied(), back_end) {
+            (Some(f), Some(end)) if at + removed > f.at && at < end => {
+                let lo = f.at.min(at);
+                let hi = end.max(at + removed);
+                let pre_hi = hi.saturating_add_signed(-self.shift);
+                self.spans.clear();
+                self.spans.push_back(Span {
+                    at: lo,
+                    removed: pre_hi - lo,
+                    inserted: (hi - lo + inserted).saturating_sub(removed),
+                });
+                (l0.saturating_sub(self.churn), l1.saturating_add(self.churn))
+            }
+            (_, Some(end)) if at >= end => {
+                self.spans.push_back(Span {
+                    at: at.saturating_add_signed(-self.shift),
+                    ..span
+                });
+                (
+                    l0.saturating_add_signed(-self.lines),
+                    l1.saturating_add_signed(-self.lines),
+                )
+            }
+            _ => {
+                self.spans.push_front(span);
+                (l0, l1)
+            }
+        };
+        if empty {
+            self.first = p0;
+            self.last = p1;
+        } else {
+            self.first = self.first.min(p0);
+            self.last = self.last.max(p1);
+        }
+        let dl = after as isize - l1 as isize;
+        self.shift += span.shift();
+        self.lines += dl;
+        self.churn += dl.unsigned_abs() + (l1 - l0);
+    }
+
+    fn take(&mut self) -> Option<EditRec> {
+        let spans = match self.spans.len() {
+            0 => return None,
+            1 => Spans::One(self.spans.pop_front()?),
+            _ => {
+                let mut before = 0isize;
+                Spans::Many(
+                    self.spans
+                        .drain(..)
+                        .map(|s| {
+                            let at = before;
+                            before += s.shift();
+                            (s, at)
+                        })
+                        .collect(),
+                )
+            }
+        };
+        let removed_lines = self.last - self.first;
+        let rec = EditRec {
+            spans,
+            first_line: self.first,
+            removed_lines,
+            inserted_lines: removed_lines.saturating_add_signed(self.lines),
+        };
+        self.shift = 0;
+        self.lines = 0;
+        self.churn = 0;
+        Some(rec)
+    }
+}
+
 pub(crate) struct Core {
     pub(crate) buf: Buffer,
     pub(crate) hl: Option<Box<dyn Highlighter>>,
     pub(crate) rich: Option<Rich>,
     log: VecDeque<EditRec>,
+    batch: Batch,
 
     base: u64,
 }
@@ -66,10 +197,9 @@ impl Core {
     }
 
     pub(crate) fn touch(&mut self, first_line: usize) {
+        self.flush();
         self.push(EditRec {
-            at: 0,
-            removed: 0,
-            inserted: 0,
+            spans: Spans::None,
             first_line,
             removed_lines: 0,
             inserted_lines: 0,
@@ -84,7 +214,15 @@ impl Core {
         }
     }
 
-    pub(crate) fn replace(&mut self, r: Range<usize>, s: &str) -> (usize, usize, usize) {
+    fn flush(&mut self) {
+        let Some(rec) = self.batch.take() else { return };
+        if let Some(h) = &mut self.hl {
+            h.edited(rec.first_line);
+        }
+        self.push(rec);
+    }
+
+    fn replace(&mut self, r: Range<usize>, s: &str) -> (usize, usize, usize) {
         let start = self.buf.floor(r.start);
         let end = self.buf.floor(r.end).max(start);
         let (l0, l1) = (self.buf.line_of(start), self.buf.line_of(end));
@@ -102,17 +240,7 @@ impl Core {
                 line_start,
             });
         }
-        self.push(EditRec {
-            at: start,
-            removed: end - start,
-            inserted: s.len(),
-            first_line: l0,
-            removed_lines: l1 - l0,
-            inserted_lines: after - l0,
-        });
-        if let Some(h) = &mut self.hl {
-            h.edited(l0);
-        }
+        self.batch.add(start, end - start, s.len(), (l0, l1, after));
         (start, l0, after)
     }
 
@@ -142,6 +270,7 @@ impl Doc {
                 hl: None,
                 rich: None,
                 log: VecDeque::new(),
+                batch: Batch::default(),
                 base: 0,
             },
             history: History::default(),
@@ -179,12 +308,14 @@ impl Doc {
                 fmt,
             });
         }
+        self.core.flush();
         out
     }
 
     pub(crate) fn reset(&mut self, text: &str) {
         let len = self.core.buf.len();
         self.core.replace(0..len, text);
+        self.core.flush();
         if let Some(rich) = &mut self.core.rich {
             *rich = Rich::new(self.core.buf.line_count());
         }
@@ -201,7 +332,7 @@ impl Doc {
 
     pub(crate) fn replay(&mut self, dir: Replay) -> Option<Snapshot> {
         let core = &mut self.core;
-        self.history.replay(dir, |c| {
+        let snap = self.history.replay(dir, |c| {
             let (r, s, slice) = match dir {
                 Replay::Undo => (
                     c.undo_range(),
@@ -216,6 +347,8 @@ impl Doc {
             };
             let (at, l0, _) = core.replace(r, s);
             core.restyle(at, s.len(), l0, slice);
-        })
+        });
+        core.flush();
+        snap
     }
 }

@@ -313,10 +313,9 @@ impl TextArea {
             });
         }
         let main = self.sels.main_index();
-        self.sels.set_all(moved, main);
         let doc = std::rc::Rc::clone(&self.doc);
         let d = doc.borrow();
-        self.sels.normalise(|p| d.core.buf.floor(p));
+        self.sels.set_all(moved, main, |p| d.core.buf.floor(p));
         drop(d);
         self.seal();
         self.reveal = Some(Reveal::Caret);
@@ -515,15 +514,20 @@ impl TextArea {
             }
         }
         if cx.mods.alt && !cx.mods.ctrl && count == 1 {
+            self.column_base.clear();
+            self.column_base.extend(self.sels.iter().copied());
             if !self.sels.remove_at(i) {
-                self.sels.add(Sel::at(i));
+                let doc = std::rc::Rc::clone(&self.doc);
+                let d = doc.borrow();
+                self.sels.add(Sel::at(i), |p| d.core.buf.floor(p));
             }
-            let doc = std::rc::Rc::clone(&self.doc);
-            let d = doc.borrow();
-            self.sels.normalise(|p| d.core.buf.floor(p));
-            drop(d);
             self.seal();
-            self.drag = Drag::Column { line, x: lx };
+            self.drag = Drag::Column {
+                line,
+                x: lx,
+                press: (x, y),
+                live: false,
+            };
             return true;
         }
         match count {
@@ -574,7 +578,22 @@ impl TextArea {
                 }
                 true
             }
-            Drag::Column { line, x: x0 } => {
+            Drag::Column {
+                line,
+                x: x0,
+                press,
+                live,
+            } => {
+                let slop = cx.theme.metrics.md;
+                if !live && (x - press.0).abs() <= slop && (y - press.1).abs() <= slop {
+                    return false;
+                }
+                self.drag = Drag::Column {
+                    line,
+                    x: x0,
+                    press,
+                    live: true,
+                };
                 self.autoscroll(cx, x, y);
                 let (to, x1, _) = self.locate(cx.text, x, y);
                 self.column(cx.text, line, x0, to, x1);
@@ -585,7 +604,10 @@ impl TextArea {
                 let i = self.hit(cx.text, x, y);
                 let p = self.sels.primary();
                 if i != p.caret {
-                    self.sels.set_primary(Sel::new(p.anchor, i));
+                    let doc = std::rc::Rc::clone(&self.doc);
+                    let d = doc.borrow();
+                    self.sels
+                        .set_primary(Sel::new(p.anchor, i), |q| d.core.buf.floor(q));
                 }
                 true
             }
@@ -595,17 +617,18 @@ impl TextArea {
 
     fn column(&mut self, ts: &mut TextSystem, from: usize, x0: f32, to: usize, x1: f32) {
         let (lo, hi) = (from.min(to), from.max(to));
-        let mut all = Vec::with_capacity(hi - lo + 1);
+        let mut all = Vec::with_capacity(self.column_base.len() + hi - lo + 1);
+        all.extend_from_slice(&self.column_base);
+        let first = all.len();
         for line in lo..=hi {
             let a = self.hit_line(ts, line, x0, 0.0);
             let c = self.hit_line(ts, line, x1, 0.0);
             all.push(Sel::new(a, c));
         }
-        let main = if to >= from { all.len() - 1 } else { 0 };
-        self.sels.set_all(all, main);
+        let main = if to >= from { all.len() - 1 } else { first };
         let doc = std::rc::Rc::clone(&self.doc);
         let d = doc.borrow();
-        self.sels.normalise(|p| d.core.buf.floor(p));
+        self.sels.set_all(all, main, |p| d.core.buf.floor(p));
     }
 
     fn autoscroll(&mut self, cx: &mut Cx<'_>, x: f32, y: f32) {

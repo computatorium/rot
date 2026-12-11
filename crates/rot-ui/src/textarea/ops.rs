@@ -23,8 +23,12 @@ fn is_quote(c: char) -> bool {
     matches!(c, '"' | '\'' | '`')
 }
 
-fn normalize(s: &str) -> String {
-    s.replace("\r\n", "\n").replace('\r', "\n")
+fn normalize(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains('\r') {
+        std::borrow::Cow::Owned(s.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
 }
 
 pub(crate) struct Edit {
@@ -81,32 +85,29 @@ impl TextArea {
         if v == self.seen {
             return;
         }
+        let b = &d.core.buf;
         match d.core.since(self.seen) {
             Some(edits) => {
                 for e in edits {
-                    self.follow(e);
+                    self.follow(e, |p| b.floor(p));
                 }
             }
             None => {
+                self.sels.map(|p| p, |p| b.floor(p));
                 self.cache.clear();
                 self.recheck_from = None;
             }
         }
         self.seen = v;
-        let b = &d.core.buf;
-        self.sels.normalise(|p| b.floor(p));
         self.top = self.top.min(b.line_count() - 1);
     }
 
-    fn follow(&mut self, e: &EditRec) {
-        for s in self.sels.iter_mut() {
-            s.caret = e.map(s.caret);
-            s.anchor = e.map(s.anchor);
-        }
+    fn follow(&mut self, e: &EditRec, floor: impl Fn(usize) -> usize) {
+        self.sels.map(|p| e.map(p), floor);
         self.x_primary = None;
         let (l0, l1) = (e.first_line, e.first_line + e.removed_lines);
         let delta = e.inserted_lines as isize - e.removed_lines as isize;
-        if e.removed != 0 || e.inserted != 0 {
+        if e.is_text() {
             let old = std::mem::take(&mut self.cache);
             for (l, line) in old {
                 if l < l0 {
@@ -165,28 +166,25 @@ impl TextArea {
                 out
             })
         });
+        let doc = Rc::clone(&self.doc);
         if let Some(all) = explicit {
             let main = self.sels.main_index();
-            self.sels.set_all(all, main);
-        }
-        let doc = Rc::clone(&self.doc);
-        {
             let d = doc.borrow();
-            self.sels.normalise(|p| d.core.buf.floor(p));
+            self.sels.set_all(all, main, |p| d.core.buf.floor(p));
         }
-        for s in self.sels.iter_mut() {
-            s.goal_x = None;
-        }
+        self.sels.clear_goals();
         let changed = !changes.is_empty();
-        let after = self.sels.snapshot();
-        let moved = after != before;
+        let moved = !self.sels.same_as(&before);
         if changed {
+            let after = self.sels.snapshot();
             doc.borrow_mut()
                 .history
                 .record(changes, kind, before, after);
         } else {
             self.seal();
         }
+        edits.clear();
+        self.scratch = edits;
         self.reveal = Some(Reveal::Caret);
         changed || moved
     }
@@ -198,14 +196,16 @@ impl TextArea {
     ) -> bool {
         self.sync();
         let main = self.sels.main_index();
-        let edits = {
+        let mut edits = std::mem::take(&mut self.scratch);
+        {
             let d = self.doc.borrow();
-            self.sels
-                .iter()
-                .enumerate()
-                .map(|(i, s)| f(&d.core.buf, s, i == main))
-                .collect()
-        };
+            edits.extend(
+                self.sels
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| f(&d.core.buf, s, i == main)),
+            );
+        }
         self.commit(edits, kind)
     }
 
@@ -249,7 +249,7 @@ impl TextArea {
             single
                 .and_then(|c| pair_edit(b, sel, c))
                 .unwrap_or_else(|| {
-                    Edit::caret(sel.range(), s.clone(), s.len()).with_style(typed.clone())
+                    Edit::caret(sel.range(), s.to_string(), s.len()).with_style(typed.clone())
                 })
         })
     }
@@ -540,10 +540,9 @@ impl TextArea {
             }
             b.byte_at(target, col)
         };
-        self.sels.add(Sel::at(to));
         let doc = Rc::clone(&self.doc);
         let d = doc.borrow();
-        self.sels.normalise(|q| d.core.buf.floor(q));
+        self.sels.add(Sel::at(to), |q| d.core.buf.floor(q));
         drop(d);
         self.seal();
         self.reveal = Some(Reveal::Caret);
@@ -556,8 +555,11 @@ impl TextArea {
         if !p.is_empty() {
             return Some(self.doc.borrow().core.buf.slice(p.range()));
         }
-        let w = self.doc.borrow().core.buf.word_at(p.caret)?;
-        self.sels.set_primary(Sel::new(w.start, w.end));
+        let doc = Rc::clone(&self.doc);
+        let d = doc.borrow();
+        let w = d.core.buf.word_at(p.caret)?;
+        self.sels
+            .set_primary(Sel::new(w.start, w.end), |q| d.core.buf.floor(q));
         None
     }
 
@@ -585,10 +587,10 @@ impl TextArea {
         let Some(at) = found else {
             return false;
         };
-        self.sels.add(Sel::new(at, at + needle.len()));
         let doc = Rc::clone(&self.doc);
         let d = doc.borrow();
-        self.sels.normalise(|p| d.core.buf.floor(p));
+        self.sels
+            .add(Sel::new(at, at + needle.len()), |p| d.core.buf.floor(p));
         drop(d);
         self.seal();
         self.reveal = Some(Reveal::Caret);
@@ -610,10 +612,9 @@ impl TextArea {
             .map(|(i, _)| Sel::new(i, i + needle.len()))
             .collect();
         let at = all.iter().position(|s| s.anchor == main).unwrap_or(0);
-        self.sels.set_all(all, at);
         let doc = Rc::clone(&self.doc);
         let d = doc.borrow();
-        self.sels.normalise(|p| d.core.buf.floor(p));
+        self.sels.set_all(all, at, |p| d.core.buf.floor(p));
         drop(d);
         self.seal();
         self.reveal = Some(Reveal::Caret);
@@ -719,8 +720,7 @@ impl TextArea {
         )
     }
 
-    fn line_span(&mut self) -> (usize, usize) {
-        self.sels.collapse();
+    fn line_span(&self) -> (usize, usize) {
         let d = self.doc.borrow();
         let b = &d.core.buf;
         let cover = b.lines_covering(self.selection());
@@ -854,7 +854,6 @@ impl TextArea {
         if self.opts.read_only {
             return false;
         }
-        self.sels.collapse();
         let (at, indent) = {
             let d = self.doc.borrow();
             let b = &d.core.buf;
@@ -957,8 +956,7 @@ impl TextArea {
         if self.opts.read_only || open.is_empty() || close.is_empty() {
             return false;
         }
-        self.sels.collapse();
-        let r = if self.has_selection() {
+        let r = if !self.sels.primary().is_empty() {
             self.selection()
         } else {
             let (first, last) = self.line_span();
