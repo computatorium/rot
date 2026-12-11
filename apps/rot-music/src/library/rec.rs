@@ -130,11 +130,6 @@ impl Format {
     }
 }
 
-pub const AUDIO_EXTENSIONS: [&str; 20] = [
-    "flac", "mp3", "mp2", "aac", "m4a", "mp4", "opus", "ogg", "oga", "wav", "wave", "aiff", "aif",
-    "aifc", "wv", "ape", "dsf", "dff", "wma", "mka",
-];
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Art {

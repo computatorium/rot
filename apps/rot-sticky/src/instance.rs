@@ -1,6 +1,5 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -48,31 +47,19 @@ pub fn claim(r: Request) -> Result<Claim> {
 
 pub fn serve(_owner: &Lock, waker: Waker) -> Result<()> {
     let path = runtime_path("rot-sticky.sock")?;
-    if path.exists() {
-        std::fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
-    }
-    let listener =
-        UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("chmod {}", path.display()))?;
-    std::thread::Builder::new()
-        .name("rot-sticky-ipc".into())
-        .spawn(move || {
-            for stream in listener.incoming().flatten() {
-                if let Some(r) = read_one(&stream) {
-                    waker.send(r);
-                }
+    rot_sys::ipc::Listener::bind(&path)
+        .with_context(|| format!("binding {}", path.display()))?
+        .serve("rot-sticky-ipc", MAX_CLIENTS, move |stream, _| {
+            if let Some(r) = read_one(&stream) {
+                waker.send(r);
             }
         })
-        .context("starting the request listener")?;
-    Ok(())
+        .context("starting the request listener")
 }
 
+const MAX_CLIENTS: usize = 4;
+
 fn read_one(stream: &UnixStream) -> Option<Request> {
-    let uid = rot_sys::ipc::peer_uid(stream).ok()?;
-    if uid != rot_sys::user::euid() {
-        return None;
-    }
     stream.set_read_timeout(Some(TIMEOUT)).ok()?;
     let mut line = String::new();
     BufReader::new(stream.take(MAX_LINE))

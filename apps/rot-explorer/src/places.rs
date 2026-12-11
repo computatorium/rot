@@ -4,49 +4,6 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::process::{Cmd, run_tool as run};
 use rot_sys::secret::Secret;
 
-pub fn user_dirs(home: &Path, config_home: &Path) -> Vec<(&'static str, PathBuf)> {
-    let text = rot_sys::fsutil::read_capped(&config_home.join("user-dirs.dirs"), 1 << 20)
-        .unwrap_or_default();
-    parse_user_dirs(&text, home)
-        .into_iter()
-        .filter(|(_, p)| p.is_dir())
-        .collect()
-}
-
-pub const USER_DIRS: [(&str, &str); 6] = [
-    ("DESKTOP", "Desktop"),
-    ("DOCUMENTS", "Documents"),
-    ("DOWNLOAD", "Downloads"),
-    ("MUSIC", "Music"),
-    ("PICTURES", "Pictures"),
-    ("VIDEOS", "Videos"),
-];
-
-pub fn parse_user_dirs(text: &str, home: &Path) -> Vec<(&'static str, PathBuf)> {
-    let mut out = Vec::new();
-    for (key, label) in USER_DIRS {
-        let var = format!("XDG_{key}_DIR");
-        let Some(v) = text.lines().find_map(|l| {
-            let l = l.trim();
-            let rest = l
-                .strip_prefix(var.as_str())?
-                .trim_start()
-                .strip_prefix('=')?;
-            Some(rest.trim().trim_matches('"').to_string())
-        }) else {
-            continue;
-        };
-        let p = match v.strip_prefix("$HOME") {
-            Some(rest) => home.join(rest.trim_start_matches('/')),
-            None => PathBuf::from(&v),
-        };
-        if p.is_absolute() && p != home {
-            out.push((label, p));
-        }
-    }
-    out
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mount {
     pub mountpoint: PathBuf,

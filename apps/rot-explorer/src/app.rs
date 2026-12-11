@@ -142,18 +142,6 @@ fn crumbs(p: &Path) -> (Vec<String>, Vec<PathBuf>) {
     (labels, paths)
 }
 
-fn place_icon(label: &str) -> &'static str {
-    match label {
-        "Desktop" => "user-desktop",
-        "Documents" => "folder-documents",
-        "Downloads" => "folder-download",
-        "Music" => "folder-music",
-        "Pictures" => "folder-pictures",
-        "Videos" => "folder-videos",
-        _ => "folder",
-    }
-}
-
 enum Msg {
     Chunk {
         rev: u64,
@@ -1061,14 +1049,8 @@ impl Explorer {
             Goto::Loc(Loc::Dir(self.env.home.clone())),
             None,
         );
-        for (label, p) in places::user_dirs(&self.env.home, &self.env.config_home) {
-            add(
-                label.into(),
-                None,
-                place_icon(label),
-                Goto::Loc(Loc::Dir(p)),
-                None,
-            );
+        for p in rot_ui::user_places(&self.env.home) {
+            add(p.name, None, p.icon, Goto::Loc(Loc::Dir(p.path)), None);
         }
         add(
             "Trash".into(),

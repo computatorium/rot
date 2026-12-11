@@ -1,12 +1,11 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rot_ui::Waker;
 use serde_json::{Value, json};
 
@@ -83,47 +82,20 @@ pub fn handle(line: &str, dnd: &AtomicBool) -> (Value, Option<Command>) {
 
 pub fn serve(dnd: Arc<AtomicBool>, tx: Waker) -> Result<PathBuf> {
     let path = socket_path()?;
-    if path.exists() {
-        if UnixStream::connect(&path).is_ok() {
-            bail!("another rot-shell already listens on {}", path.display());
-        }
-        let _ = std::fs::remove_file(&path);
-    }
-    let listener =
-        UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("chmod {}", path.display()))?;
-    accept_loop(listener, dnd, Arc::new(move |c| tx.send(Msg::Command(c))));
+    rot_sys::ipc::Listener::bind(&path)
+        .with_context(|| format!("binding {}", path.display()))?
+        .serve("rot-shell-ipc", MAX_CLIENTS, move |stream, _| {
+            serve_one(&stream, &dnd, |c| {
+                tx.send(Msg::Command(c));
+            });
+        })
+        .context("starting the request listener")?;
     Ok(path)
 }
 
 const MAX_CLIENTS: usize = 8;
 
-fn accept_loop(
-    listener: UnixListener,
-    dnd: Arc<AtomicBool>,
-    changed: Arc<dyn Fn(Command) -> bool + Send + Sync>,
-) {
-    let active = Arc::new(AtomicUsize::new(0));
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            if !same_user(&stream) {
-                continue;
-            }
-            if active.fetch_add(1, Ordering::SeqCst) >= MAX_CLIENTS {
-                active.fetch_sub(1, Ordering::SeqCst);
-                continue;
-            }
-            let (dnd, changed, active) = (dnd.clone(), changed.clone(), active.clone());
-            std::thread::spawn(move || {
-                serve_one(&stream, &dnd, &*changed);
-                active.fetch_sub(1, Ordering::SeqCst);
-            });
-        }
-    });
-}
-
-fn serve_one(mut stream: &UnixStream, dnd: &AtomicBool, changed_cb: &dyn Fn(Command) -> bool) {
+fn serve_one(mut stream: &UnixStream, dnd: &AtomicBool, changed_cb: impl Fn(Command)) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
     let mut line = String::new();
@@ -139,10 +111,6 @@ fn serve_one(mut stream: &UnixStream, dnd: &AtomicBool, changed_cb: &dyn Fn(Comm
         changed_cb(c);
     }
     let _ = writeln!(stream, "{reply}");
-}
-
-fn same_user(s: &UnixStream) -> bool {
-    rot_sys::ipc::peer_uid(s).is_ok_and(|uid| uid == rot_sys::user::euid())
 }
 
 pub fn client(request: &Value) -> Result<Value> {

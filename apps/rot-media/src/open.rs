@@ -1,18 +1,7 @@
-use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
+use rot_playback::{AUDIO_EXTENSIONS, PLAYLIST_EXTENSIONS, VIDEO_EXTENSIONS};
 use walkdir::WalkDir;
-
-pub const AUDIO: [&str; 14] = [
-    "mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "wma", "ape", "wv", "mka", "aiff",
-    "aif",
-];
-
-const VIDEO: [&str; 16] = [
-    "mkv", "mp4", "webm", "avi", "mov", "wmv", "flv", "m4v", "mpg", "mpeg", "ts", "m2ts", "ogv",
-    "3gp", "vob", "mts",
-];
-const LISTS: [&str; 3] = ["m3u", "m3u8", "pls"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -28,40 +17,13 @@ fn ext(path: &Path) -> String {
 
 pub fn is_media(path: &Path) -> bool {
     let e = ext(path);
-    AUDIO.contains(&e.as_str()) || VIDEO.contains(&e.as_str()) || LISTS.contains(&e.as_str())
-}
-
-pub fn natural(a: &str, b: &str) -> Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return Ordering::Equal,
-            (None, Some(_)) => return Ordering::Less,
-            (Some(_), None) => return Ordering::Greater,
-            (Some(p), Some(q)) if p.is_ascii_digit() && q.is_ascii_digit() => {
-                let num = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| {
-                    let mut s = String::new();
-                    while let Some(c) = it.next_if(char::is_ascii_digit) {
-                        s.push(c);
-                    }
-                    let s = s.trim_start_matches('0').to_string();
-                    (s.len(), s)
-                };
-                let o = num(&mut x).cmp(&num(&mut y));
-                if o != Ordering::Equal {
-                    return o;
-                }
-            }
-            (Some(p), Some(q)) => {
-                let o = p.to_lowercase().cmp(q.to_lowercase());
-                if o != Ordering::Equal {
-                    return o;
-                }
-                x.next();
-                y.next();
-            }
-        }
-    }
+    [
+        &AUDIO_EXTENSIONS[..],
+        &VIDEO_EXTENSIONS,
+        &PLAYLIST_EXTENSIONS,
+    ]
+    .iter()
+    .any(|list| list.contains(&e.as_str()))
 }
 
 fn walk(dir: &Path) -> Vec<PathBuf> {
@@ -72,7 +34,7 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_file() && is_media(e.path()))
         .map(walkdir::DirEntry::into_path)
         .collect();
-    files.sort_by(|a, b| natural(&a.to_string_lossy(), &b.to_string_lossy()));
+    files.sort_by(|a, b| rot_base::natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()));
     files
 }
 
@@ -99,7 +61,7 @@ pub fn expand(inputs: &[String]) -> Vec<Item> {
 fn item(p: &Path) -> Item {
     Item {
         target: p.to_string_lossy().into_owned(),
-        list: LISTS.contains(&ext(p).as_str()),
+        list: PLAYLIST_EXTENSIONS.contains(&ext(p).as_str()),
     }
 }
 
@@ -113,10 +75,10 @@ pub fn m3u(paths: &[String]) -> String {
 }
 
 pub fn media_patterns() -> Vec<String> {
-    AUDIO
+    AUDIO_EXTENSIONS
         .iter()
-        .chain(VIDEO.iter())
-        .chain(LISTS.iter())
+        .chain(VIDEO_EXTENSIONS.iter())
+        .chain(PLAYLIST_EXTENSIONS.iter())
         .map(|e| format!("*.{e}"))
         .collect()
 }

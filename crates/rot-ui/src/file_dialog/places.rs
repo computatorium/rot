@@ -7,31 +7,37 @@ pub struct Place {
     pub path: PathBuf,
 }
 
-pub fn places(home: &Path, user_dirs: &[(String, PathBuf)], media: &[PathBuf]) -> Vec<Place> {
+const USER_PLACES: [(&str, &str, &str); 6] = [
+    ("DESKTOP", "Desktop", "user-desktop"),
+    ("DOCUMENTS", "Documents", "folder-documents"),
+    ("DOWNLOAD", "Downloads", "folder-download"),
+    ("MUSIC", "Music", "folder-music"),
+    ("PICTURES", "Pictures", "folder-pictures"),
+    ("VIDEOS", "Videos", "folder-videos"),
+];
+
+pub fn user_places(home: &Path) -> Vec<Place> {
+    let dirs = rot_sys::fsutil::user_dirs(home);
+    USER_PLACES
+        .iter()
+        .filter_map(|(key, name, icon)| {
+            let (_, p) = dirs.iter().find(|(k, _)| k == key)?;
+            (p != home && p.is_dir()).then(|| Place {
+                name: (*name).into(),
+                icon,
+                path: p.clone(),
+            })
+        })
+        .collect()
+}
+
+fn places(home: &Path, media: &[PathBuf]) -> Vec<Place> {
     let mut v = vec![Place {
         name: "Home".into(),
         icon: "user-home",
         path: home.to_path_buf(),
     }];
-    for (key, name, icon) in [
-        ("DESKTOP", "Desktop", "user-desktop"),
-        ("DOCUMENTS", "Documents", "folder-documents"),
-        ("DOWNLOAD", "Downloads", "folder-download"),
-        ("MUSIC", "Music", "folder-music"),
-        ("PICTURES", "Pictures", "folder-pictures"),
-        ("VIDEOS", "Videos", "folder-videos"),
-    ] {
-        if let Some((_, p)) = user_dirs.iter().find(|(k, _)| k == key)
-            && p != home
-            && p.is_dir()
-        {
-            v.push(Place {
-                name: name.into(),
-                icon,
-                path: p.clone(),
-            });
-        }
-    }
+    v.extend(user_places(home));
     v.push(Place {
         name: "File system".into(),
         icon: "drive-harddisk-symbolic;drive-harddisk",
@@ -76,5 +82,5 @@ pub(super) fn home_dir() -> PathBuf {
 }
 
 pub(super) fn system_places(home: &Path) -> Vec<Place> {
-    places(home, &rot_sys::fsutil::user_dirs(home), &media_mounts())
+    places(home, &media_mounts())
 }

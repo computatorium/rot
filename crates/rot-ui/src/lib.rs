@@ -128,7 +128,8 @@ pub use widgets::{
 
 pub use dialog::{DialogLogic, Finish, LogicOut, PATHS_KEY};
 pub use file_dialog::{
-    Choice, FILE_CANCEL, FILE_OK, FILTER_KEY, FileDialog, Filter, choice_key, glob_match,
+    Choice, FILE_CANCEL, FILE_OK, FILTER_KEY, FileDialog, Filter, Place, choice_key, glob_match,
+    user_places,
 };
 pub use widgets::{
     ACTIVATE_DOUBLE, ACTIVATE_MARKS, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, ACTIVATE_TEXT, Ansi,

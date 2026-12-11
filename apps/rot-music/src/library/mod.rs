@@ -6,7 +6,8 @@ pub mod user;
 
 use std::sync::Arc;
 
-pub use rec::{AUDIO_EXTENSIONS, Art, Format, Rec, Stamp, Tally};
+pub use rec::{Art, Format, Rec, Stamp, Tally};
+use rot_playback::{AUDIO_EXTENSIONS, PLAYLIST_EXTENSIONS};
 pub use store::{load, save};
 pub use strings::{Interner, StrId, Strings};
 
@@ -107,7 +108,8 @@ pub fn is_audio(path: &std::path::Path) -> bool {
 pub fn open_patterns() -> Vec<String> {
     AUDIO_EXTENSIONS
         .iter()
-        .chain(["m3u", "m3u8", "pls", "cue"].iter())
+        .chain(PLAYLIST_EXTENSIONS.iter())
+        .chain(["cue"].iter())
         .map(|e| format!("*.{e}"))
         .collect()
 }
