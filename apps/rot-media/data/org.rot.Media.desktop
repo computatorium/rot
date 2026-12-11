@@ -4,6 +4,7 @@ Name=Media
 GenericName=Video Player
 Comment=Play video, locally and from Plex
 Exec=rot-media %U
+TryExec=rot-media
 Icon=org.rot.Media
 Terminal=false
 Categories=AudioVideo;Video;Player;

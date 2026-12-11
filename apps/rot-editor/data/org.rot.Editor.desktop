@@ -4,6 +4,7 @@ Name=Editor
 GenericName=Text Editor
 Comment=Edit text and code files
 Exec=rot-editor %F
+TryExec=rot-editor
 Icon=org.rot.Editor
 Terminal=false
 Categories=Utility;TextEditor;Development;

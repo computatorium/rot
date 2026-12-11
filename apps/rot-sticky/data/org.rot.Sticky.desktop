@@ -4,6 +4,7 @@ Name=Sticky
 GenericName=Sticky Notes
 Comment=Notes that stay on the desktop
 Exec=rot-sticky
+TryExec=rot-sticky
 Icon=org.rot.Sticky
 Terminal=false
 Categories=Utility;

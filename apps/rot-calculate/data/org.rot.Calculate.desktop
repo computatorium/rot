@@ -4,6 +4,7 @@ Name=Calculate
 GenericName=Calculator
 Comment=Calculator with units, currencies, variables and history
 Exec=rot-calculate
+TryExec=rot-calculate
 Icon=org.rot.Calculate
 Terminal=false
 Categories=Utility;Calculator;

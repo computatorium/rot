@@ -4,6 +4,7 @@ Name=Software
 GenericName=Package Manager
 Comment=Install, remove and update software
 Exec=rot-software %u
+TryExec=rot-software
 MimeType=x-scheme-handler/appstream;
 Icon=org.rot.Software
 Terminal=false

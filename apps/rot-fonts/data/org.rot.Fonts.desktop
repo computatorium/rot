@@ -4,6 +4,7 @@ Name=Fonts
 GenericName=Font Manager
 Comment=Browse, preview, compare and install fonts
 Exec=rot-fonts %F
+TryExec=rot-fonts
 Icon=org.rot.Fonts
 Terminal=false
 Categories=Utility;

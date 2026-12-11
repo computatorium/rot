@@ -4,6 +4,7 @@ Name=Explorer
 GenericName=File Manager
 Comment=Browse, open, copy, move and trash files
 Exec=rot-explorer %u
+TryExec=rot-explorer
 Icon=org.rot.Explorer
 Terminal=false
 Categories=System;FileTools;FileManager;

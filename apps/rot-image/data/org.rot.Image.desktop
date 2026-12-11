@@ -4,6 +4,7 @@ Name=Image
 GenericName=Image Viewer
 Comment=View, browse and lightly edit pictures
 Exec=rot-image %F
+TryExec=rot-image
 Icon=org.rot.Image
 Terminal=false
 Categories=Graphics;Viewer;2DGraphics;RasterGraphics;

@@ -4,6 +4,7 @@ Name=Reader
 GenericName=Document Reader
 Comment=Read PDF, EPUB, XPS, comic book and other documents
 Exec=rot-reader %F
+TryExec=rot-reader
 Icon=org.rot.Reader
 Terminal=false
 Categories=Office;Viewer;

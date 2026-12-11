@@ -4,6 +4,7 @@ Name=Settings
 GenericName=System Settings
 Comment=Network, displays, sound, power, appearance, keyboard, users and updates
 Exec=rot-settings
+TryExec=rot-settings
 Icon=org.rot.Settings
 Terminal=false
 Categories=Settings;System;

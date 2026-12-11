@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
 Name=Calendar
-GenericName=Calendar
 Comment=Events, recurring events, reminders and iCalendar files
 Exec=rot-calendar %U
+TryExec=rot-calendar
 Icon=org.rot.Calendar
 Terminal=false
 Categories=Office;Calendar;
