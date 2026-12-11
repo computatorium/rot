@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use rot_sys::process::run_tool as run;
+use rot_sys::cancel::CancelToken;
+use rot_sys::process::{Cmd, run_tool as run};
+use rot_sys::secret::Secret;
 
 pub fn user_dirs(home: &Path, config_home: &Path) -> Vec<(&'static str, PathBuf)> {
     let text = rot_sys::fsutil::read_capped(&config_home.join("user-dirs.dirs"), 1 << 20)
@@ -268,6 +270,7 @@ pub struct Device {
     pub path: String,
     pub label: String,
     pub size: String,
+    pub locked: bool,
 }
 
 fn unescape_hex(s: &str) -> String {
@@ -307,31 +310,44 @@ fn pairs(line: &str) -> Vec<(&str, String)> {
 }
 
 pub fn parse_devices(text: &str) -> Vec<Device> {
+    let rows: Vec<Vec<(&str, String)>> = text.lines().map(pairs).collect();
+    let field = |f: &'_ [(&str, String)], k: &str| {
+        f.iter()
+            .find(|(n, _)| *n == k)
+            .map_or(String::new(), |(_, v)| v.clone())
+    };
+    let hotplug = |name: &str| {
+        rows.iter()
+            .any(|f| field(f, "NAME") == name && field(f, "HOTPLUG") == "1")
+    };
+    let unlocked = |name: &str| {
+        rows.iter()
+            .any(|f| field(f, "TYPE") == "crypt" && field(f, "PKNAME") == name)
+    };
     let mut out = Vec::new();
-    for line in text.lines() {
-        let f = pairs(line);
-        let get = |k: &str| {
-            f.iter()
-                .find(|(n, _)| *n == k)
-                .map_or("", |(_, v)| v.as_str())
-        };
+    for f in &rows {
+        let get = |k: &str| field(f, k);
         let fstype = get("FSTYPE");
+        let kind = get("TYPE");
+        let locked = fstype == "crypto_LUKS";
         let usable = !fstype.is_empty()
-            && !["swap", "crypto_LUKS", "LVM2_member", "linux_raid_member"].contains(&fstype);
-        if get("MOUNTPOINT").is_empty()
-            && get("HOTPLUG") == "1"
-            && usable
-            && matches!(get("TYPE"), "part" | "disk" | "rom")
-        {
-            let path = get("PATH").to_string();
+            && !["swap", "LVM2_member", "linux_raid_member"].contains(&fstype.as_str());
+        let removable = match kind.as_str() {
+            "part" | "disk" | "rom" => get("HOTPLUG") == "1" && !(locked && unlocked(&get("NAME"))),
+            "crypt" => hotplug(&get("PKNAME")),
+            _ => false,
+        };
+        if get("MOUNTPOINT").is_empty() && removable && usable {
+            let path = get("PATH");
             let label = match get("LABEL") {
-                "" => path.rsplit('/').next().unwrap_or("").to_string(),
-                l => l.to_string(),
+                l if l.is_empty() => path.rsplit('/').next().unwrap_or("").to_string(),
+                l => l,
             };
             out.push(Device {
                 path,
                 label,
-                size: get("SIZE").to_string(),
+                size: get("SIZE"),
+                locked,
             });
         }
     }
@@ -345,7 +361,7 @@ pub fn list_devices() -> Vec<Device> {
             "-P",
             "-n",
             "-o",
-            "PATH,LABEL,FSTYPE,MOUNTPOINT,HOTPLUG,TYPE,SIZE",
+            "NAME,PKNAME,PATH,LABEL,FSTYPE,MOUNTPOINT,HOTPLUG,TYPE,SIZE",
         ],
     )
     .map(|t| parse_devices(&t))
@@ -360,6 +376,26 @@ pub fn mount_device(path: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{path} was mounted but its location is unknown."))
 }
 
+pub fn unlock_and_mount(path: &str, passphrase: &Secret) -> Result<PathBuf, String> {
+    let cmd = Cmd::tool("udisksctl")
+        .map_err(|e| format!("{e:#} Install udisks2 to unlock drives."))?
+        .args(["unlock", "-b", path, "--key-file", "/dev/stdin"])
+        .env("LC_ALL", "C")
+        .stdin_secret(passphrase.clone());
+    let done = cmd
+        .capture(&CancelToken::new())
+        .map_err(|e| format!("{e:#}"))?;
+    if !done.success() {
+        return Err(done.describe_failure("udisksctl unlock"));
+    }
+    let out = done.stdout_str();
+    let clear = out
+        .rsplit_once(" as ")
+        .map(|(_, p)| p.trim().trim_end_matches('.').to_string())
+        .ok_or_else(|| format!("{path} was unlocked but its new device is unknown."))?;
+    mount_device(&clear)
+}
+
 pub fn unmount(m: &Mount) -> Result<String, String> {
     if m.fstype == "gvfs" || m.fstype.starts_with("fuse.") || m.fstype == "cifs" {
         crate::connect::disconnect(m)?;
@@ -368,14 +404,22 @@ pub fn unmount(m: &Mount) -> Result<String, String> {
     let mountpoint = m.mountpoint.to_string_lossy();
     run("udisksctl", &["unmount", "-b", &m.source])
         .or_else(|first| run("umount", &[&mountpoint]).map_err(|_| first))?;
-    if m.removable
-        && let Ok(disk) = run("lsblk", &["-dnro", "PKNAME", &m.source])
-        && !disk.trim().is_empty()
-    {
-        let _ = run(
-            "udisksctl",
-            &["power-off", "-b", &format!("/dev/{}", disk.trim())],
-        );
+    if m.removable {
+        let mut device = m.source.clone();
+        if let Ok(info) = run("lsblk", &["-dnro", "TYPE,PKNAME", &device])
+            && let Some(("crypt", parent)) = info.trim().split_once(' ')
+        {
+            device = format!("/dev/{parent}");
+            let _ = run("udisksctl", &["lock", "-b", &device]);
+        }
+        if let Ok(disk) = run("lsblk", &["-dnro", "PKNAME", &device])
+            && !disk.trim().is_empty()
+        {
+            let _ = run(
+                "udisksctl",
+                &["power-off", "-b", &format!("/dev/{}", disk.trim())],
+            );
+        }
     }
     Ok(format!("{} can be removed.", m.label))
 }

@@ -390,6 +390,7 @@ enum Tag {
     NewFile { dir: PathBuf },
     Search { root: PathBuf },
     Connect,
+    Unlock { device: String },
     Batch { paths: Vec<PathBuf> },
     Pattern,
     Chmod { paths: Vec<PathBuf> },
@@ -412,6 +413,7 @@ struct PropsOpen {
 enum Goto {
     Loc(Loc),
     Device(String),
+    Locked(Device),
     Server(Server),
 }
 
@@ -1139,11 +1141,16 @@ impl Explorer {
             );
         }
         for d in &self.devices {
+            let (goto, sub) = if d.locked {
+                (Goto::Locked(d.clone()), format!("Locked, {}", d.size))
+            } else {
+                (Goto::Device(d.path.clone()), d.size.clone())
+            };
             add(
                 d.label.clone(),
-                Some(d.size.clone()),
+                Some(sub),
                 "drive-removable-media-symbolic;drive-removable-media",
-                Goto::Device(d.path.clone()),
+                goto,
                 None,
             );
         }
@@ -3288,6 +3295,20 @@ impl Explorer {
                     }
                 }
             }
+            Tag::Unlock { device } => {
+                let mut result = result;
+                if let (true, Some(pass)) = (
+                    result.is(dialogs::OK),
+                    result
+                        .take_text(dialogs::PASSWORD)
+                        .map(rot_sys::secret::Secret::new),
+                ) {
+                    self.say(ui, format!("Unlocking {device}…"));
+                    self.probe(ui, "unlock", move || {
+                        Msg::Mounted(places::unlock_and_mount(&device, &pass))
+                    });
+                }
+            }
             Tag::Search { root } => {
                 if result.is(dialogs::OK) {
                     self.search_started(ui, root, &result);
@@ -3752,6 +3773,13 @@ impl App for Explorer {
                                 Ok(t) => self.connect_to(ui, t, None, false),
                                 Err(why) => self.problem(ui, why),
                             }
+                        }
+                        Some(Goto::Locked(dev)) => {
+                            let spec = dialogs::unlock(&dev.label);
+                            let tag = Tag::Unlock {
+                                device: dev.path.clone(),
+                            };
+                            ui.open_dialog_tagged(spec, tag);
                         }
                         Some(Goto::Device(dev)) => {
                             let dev = dev.clone();
