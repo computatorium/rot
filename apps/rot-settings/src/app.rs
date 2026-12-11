@@ -233,6 +233,10 @@ fn act(op: &Op) -> Result<(), String> {
         | Op::WiredEnterprise { .. }
         | Op::AskWiredEap { .. }
         | Op::AskHiddenWifi { .. }
+        | Op::AskConnection { .. }
+        | Op::ConnectionApply { .. }
+        | Op::AskHotspot { .. }
+        | Op::Hotspot { .. }
         | Op::WifiDisconnect { .. }
         | Op::WifiForget { .. }
         | Op::Profile(_)
@@ -287,6 +291,8 @@ enum Ask {
     Wifi(Op),
     Eap(Box<netforms::Flow>),
     Vpn(Box<netforms::VpnFlow>),
+    Conn(Box<netforms::ConnFlow>),
+    Hotspot(String),
     ResetPage(Vec<(Target, String)>),
 
     Bluetooth { id: u64, kind: AskKind },
@@ -2237,6 +2243,19 @@ impl Settings {
                 let flow = netforms::Flow::start(netforms::Target::Wired { device, name });
                 ui.open_dialog_tagged(flow.spec(), Ask::Eap(flow));
             }
+            Op::AskConnection { uuid } => {
+                let saved = match &self.data.net {
+                    Feed::Up(n) => n.saved.iter().find(|s| s.uuid == uuid).cloned(),
+                    _ => None,
+                };
+                if let Some(saved) = saved {
+                    let flow = netforms::ConnFlow::start(saved);
+                    ui.open_dialog_tagged(flow.spec(), Ask::Conn(flow));
+                }
+            }
+            Op::AskHotspot { device } => {
+                ui.open_dialog_tagged(netforms::hotspot_spec(), Ask::Hotspot(device));
+            }
             Op::AskHiddenWifi { device } => self.ask(ui, FormKind::HiddenWifi { device }),
             Op::AskVpnImport => self.ask(ui, FormKind::VpnImport),
             Op::AskVpnAdd => {
@@ -2482,6 +2501,26 @@ impl Settings {
                         ui.open_dialog_tagged(flow.spec(), Ask::Vpn(flow));
                     }
                     netforms::VpnNext::Run(op) => self.act_async(ui, *op, None),
+                }
+            }
+            Ask::Conn(flow) => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match flow.answer(r) {
+                    netforms::ConnNext::Ask(flow) => {
+                        ui.open_dialog_tagged(flow.spec(), Ask::Conn(flow));
+                    }
+                    netforms::ConnNext::Run(op) => self.act_async(ui, *op, None),
+                }
+            }
+            Ask::Hotspot(device) => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match netforms::hotspot_op(device, &mut r) {
+                    Ok(op) => self.act_async(ui, op, None),
+                    Err(e) => self.say(ui, &e, true),
                 }
             }
             Ask::Wifi(op) => {

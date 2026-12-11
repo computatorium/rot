@@ -7,6 +7,7 @@ use rot_core::{fmt, usage};
 use rot_desktop::abus::block_on_bus;
 use rot_desktop::nm::{self, NetState, Security, VpnState};
 use rot_desktop::nm_eap::{Draft, Kind, Phase2, Validation};
+use rot_desktop::nm_conn;
 use rot_desktop::nm_vpn;
 use rot_sys::secret::Secret;
 use rot_desktop::store::{Layers, Scope, Target};
@@ -27,6 +28,28 @@ pub enum NetworkCmd {
     Wifi {
         #[command(subcommand)]
         cmd: Option<WifiCmd>,
+    },
+
+    #[command(
+        about = "List or change a saved connection's settings",
+        long_about = "Without a subcommand, list saved Wi-Fi and wired connections. `set` changes automatic connection, data use (metered), IPv4 address, DNS, hardware address, MTU and proxy auto-config. Changes apply the next time the connection starts."
+    )]
+    Connection {
+        #[command(subcommand)]
+        cmd: Option<ConnectionCmd>,
+    },
+
+    #[command(
+        about = "Share this connection over Wi-Fi",
+        long_about = "Start a Wi-Fi access point that shares the internet connection. The password (8 to 63 characters) is asked for with no echo, or read from --password-fd.",
+        after_help = "Examples:\n  rot network hotspot MyHotspot"
+    )]
+    Hotspot {
+        #[arg(help = "Network name other devices will see")]
+        ssid: String,
+
+        #[arg(long, value_name = "FD", help = "Read the password from this file descriptor")]
+        password_fd: Option<u32>,
     },
 
     #[command(
@@ -173,6 +196,45 @@ impl EapArgs {
         }
         Ok(draft)
     }
+}
+
+#[derive(Subcommand)]
+pub enum ConnectionCmd {
+    #[command(about = "List the saved connections")]
+    List,
+
+    #[command(about = "Change a saved connection")]
+    Set {
+        #[arg(help = "Connection name from `rot network connection`")]
+        name: String,
+
+        #[arg(long, value_enum, help = "Connect automatically: on or off")]
+        autoconnect: Option<Switch>,
+
+        #[arg(long, help = "Data use: auto, yes (metered) or no")]
+        metered: Option<nm_conn::Metered>,
+
+        #[arg(long, help = "IPv4 method: auto, manual or disabled")]
+        ipv4: Option<nm_conn::Method>,
+
+        #[arg(long, help = "Manual IPv4 address with prefix, such as 192.168.1.20/24")]
+        address: Option<String>,
+
+        #[arg(long, help = "Manual IPv4 gateway")]
+        gateway: Option<String>,
+
+        #[arg(long, help = "DNS servers, comma separated; empty for automatic")]
+        dns: Option<String>,
+
+        #[arg(long, help = "Hardware address: permanent, random or stable")]
+        mac: Option<nm_conn::Mac>,
+
+        #[arg(long, help = "MTU; empty for automatic")]
+        mtu: Option<String>,
+
+        #[arg(long, help = "Proxy auto-config address; empty for no proxy")]
+        pac: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -355,7 +417,8 @@ impl NetworkCmd {
         match self {
             NetworkCmd::Status => true,
             NetworkCmd::Wifi { cmd } => cmd.as_ref().is_none_or(|c| matches!(c, WifiCmd::List)),
-            NetworkCmd::Wired { .. } => false,
+            NetworkCmd::Wired { .. } | NetworkCmd::Hotspot { .. } => false,
+            NetworkCmd::Connection { cmd } => cmd.as_ref().is_none_or(|c| matches!(c, ConnectionCmd::List)),
             NetworkCmd::Airplane { state } => state.is_none(),
             NetworkCmd::DnsOverTls { mode } => mode.is_none(),
             NetworkCmd::Vpn { cmd } => cmd.as_ref().is_none_or(|c| matches!(c, VpnCmd::List)),
@@ -392,6 +455,16 @@ struct Network {
     security: &'static str,
     connected: bool,
     saved: bool,
+}
+
+#[derive(Serialize)]
+struct SavedRow {
+    name: String,
+    kind: &'static str,
+    autoconnect: bool,
+    metered: &'static str,
+    ipv4: String,
+    dns: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -593,6 +666,91 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
         NetworkCmd::Airplane { state: Some(state) } => done(block_on_bus(true, async |c| {
             nm::set_airplane(c, state.on()).await
         })),
+        NetworkCmd::Connection {
+            cmd: None | Some(ConnectionCmd::List),
+        } => {
+            let rows: Vec<SavedRow> = s
+                .saved
+                .iter()
+                .map(|c| SavedRow {
+                    name: c.name.clone(),
+                    kind: if c.wifi { "Wi-Fi" } else { "Wired" },
+                    autoconnect: c.props.autoconnect,
+                    metered: c.props.metered.name(),
+                    ipv4: match &c.props.ipv4 {
+                        nm_conn::Ipv4::Auto => "auto".to_string(),
+                        nm_conn::Ipv4::Disabled => "disabled".to_string(),
+                        nm_conn::Ipv4::Manual { address, .. } => address.text(),
+                    },
+                    dns: c.props.dns.iter().map(ToString::to_string).collect(),
+                })
+                .collect();
+            emit(json, &rows, |rows| {
+                let mut t = fmt::Table::new(&["Name", "Kind", "Auto", "Data use", "IPv4", "DNS"]);
+                for r in rows {
+                    t.row([
+                        r.name.clone(),
+                        r.kind.to_string(),
+                        if r.autoconnect { "yes" } else { "no" }.to_string(),
+                        r.metered.to_string(),
+                        r.ipv4.clone(),
+                        r.dns.join(", "),
+                    ]);
+                }
+                crate::ui::print_table(&t);
+            })
+        }
+        NetworkCmd::Connection {
+            cmd: Some(ConnectionCmd::Set {
+                name,
+                autoconnect,
+                metered,
+                ipv4,
+                address,
+                gateway,
+                dns,
+                mac,
+                mtu,
+                pac,
+            }),
+        } => {
+            let Some(saved) = s.saved.iter().find(|c| c.name == name) else {
+                let names: Vec<&str> = s.saved.iter().map(|c| c.name.as_str()).collect();
+                usage!("no saved connection named {name:?}; known: {}", names.join(", "));
+            };
+            let mut d = nm_conn::Draft::of(&saved.props);
+            if let Some(a) = autoconnect {
+                d.autoconnect = a.on();
+            }
+            d.metered = metered.unwrap_or(d.metered);
+            d.method = ipv4.unwrap_or(d.method);
+            d.mac = mac.unwrap_or(d.mac);
+            d.address = address.unwrap_or(d.address);
+            d.gateway = gateway.unwrap_or(d.gateway);
+            d.dns = dns.unwrap_or(d.dns);
+            d.mtu = mtu.unwrap_or(d.mtu);
+            d.pac = pac.unwrap_or(d.pac);
+            let props = d.build().map_err(|e| anyhow!("{e}"))?;
+            let uuid = saved.uuid.clone();
+            block_on_bus(true, async |c| {
+                nm_conn::apply(c, &uuid, &props).await.map_err(|e| e.to_string())
+            })
+            .map_err(|e| anyhow!(e))
+        }
+        NetworkCmd::Hotspot { ssid, password_fd } => {
+            let Some(dev) = s.devices.iter().find(|d| d.kind == nm::DevKind::Wifi) else {
+                usage!("this computer has no Wi-Fi adapter");
+            };
+            let device = dev.path.clone();
+            let password = rot_sys::term::prompt_secret("Hotspot password: ", password_fd)
+                .map_err(|e| anyhow!("{e}"))?;
+            block_on_bus(true, async |c| {
+                nm_conn::hotspot(c, &device, &ssid, &password)
+                    .await
+                    .map_err(|e| e.to_string())
+            })
+            .map_err(|e| anyhow!(e))
+        }
         NetworkCmd::Wired {
             cmd:
                 WiredCmd::Dot1x {

@@ -219,6 +219,51 @@ fn up(n: &NetState) -> Vec<Group> {
         }
         groups.push(Group::new("Wi-Fi", items));
     }
+    if let Some(d) = n.devices.iter().find(|d| d.kind == DevKind::Wifi) {
+        groups.push(Group::new(
+            "Share",
+            vec![
+                Item::new(
+                    "network.hotspot",
+                    "Wi-Fi hotspot",
+                    Kind::Do {
+                        button: "Set up\u{2026}".into(),
+                        op: Op::AskHotspot {
+                            device: d.path.clone(),
+                        },
+                        extra: None,
+                        enabled: n.wifi_enabled,
+                    },
+                )
+                .describe("Share this computer's internet connection over Wi-Fi.")
+                .keywords(["hotspot", "tethering", "share", "access point"]),
+            ],
+        ));
+    }
+    if !n.saved.is_empty() {
+        groups.push(Group::new(
+            "Saved connections",
+            n.saved
+                .iter()
+                .map(|s| {
+                    Item::new(
+                        format!("network.saved.{}", s.uuid),
+                        s.name.clone(),
+                        Kind::Do {
+                            button: "Edit\u{2026}".into(),
+                            op: Op::AskConnection {
+                                uuid: s.uuid.clone(),
+                            },
+                            extra: None,
+                            enabled: true,
+                        },
+                    )
+                    .describe("Automatic connection, data use, IP address, DNS, MTU, hardware address and proxy.")
+                    .keywords(["static", "ip", "dns", "mtu", "metered", "mac", "proxy", "autoconnect"])
+                })
+                .collect(),
+        ));
+    }
     groups.push(Group::new("VPN", vpn_items(&n.vpns)));
     groups
 }

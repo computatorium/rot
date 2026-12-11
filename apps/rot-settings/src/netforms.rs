@@ -1,5 +1,6 @@
 use rot_core::schema::{PathKind, Ty};
 use rot_desktop::nm::Security;
+use rot_desktop::nm_conn as conn;
 use rot_desktop::nm_vpn as vpn;
 use rot_desktop::nm_eap::{Draft, Eap, Kind, Phase2, Validation};
 use rot_sys::secret::Secret;
@@ -421,4 +422,108 @@ impl VpnFlow {
             }
         }
     }
+}
+
+pub enum ConnNext {
+    Ask(Box<ConnFlow>),
+    Run(Box<Op>),
+}
+
+pub struct ConnFlow {
+    uuid: String,
+    name: String,
+    draft: conn::Draft,
+    error: Option<String>,
+}
+
+impl ConnFlow {
+    pub fn start(saved: conn::Saved) -> Box<ConnFlow> {
+        Box::new(ConnFlow {
+            draft: conn::Draft::of(&saved.props),
+            uuid: saved.uuid,
+            name: saved.name,
+            error: None,
+        })
+    }
+
+    pub fn spec(&self) -> DialogSpec {
+        let d = &self.draft;
+        let body = match &self.error {
+            Some(e) => format!("{e}\n\nChanges apply the next time the connection starts."),
+            None => "Changes apply the next time the connection starts.".to_string(),
+        };
+        let s = DialogSpec::new(self.name.clone(), DialogBody::Text(body))
+            .check_field("autoconnect", "Connect automatically", d.autoconnect)
+            .pick_field(
+                "metered",
+                "Data use",
+                tags(conn::Metered::ALL, conn::Metered::name, conn::Metered::label),
+                d.metered.name(),
+            )
+            .pick_field(
+                "method",
+                "IPv4 address",
+                tags(conn::Method::ALL, conn::Method::name, conn::Method::label),
+                d.method.name(),
+            )
+            .text_field("address", "Address with prefix (manual), such as 192.168.1.20/24", d.address.clone())
+            .text_field("gateway", "Gateway (manual)", d.gateway.clone())
+            .text_field("dns", "DNS servers (comma separated, empty for automatic)", d.dns.clone())
+            .pick_field(
+                "mac",
+                "Hardware address",
+                tags(conn::Mac::ALL, conn::Mac::name, conn::Mac::label),
+                d.mac.name(),
+            )
+            .text_field("mtu", "MTU (empty for automatic)", d.mtu.clone())
+            .text_field("pac", "Proxy auto-config address (empty for none)", d.pac.clone());
+        dialogs::with_buttons(s, "Save")
+    }
+
+    pub fn answer(mut self: Box<ConnFlow>, r: DialogResult) -> ConnNext {
+        let text = |k: &str| r.text(k).unwrap_or_default().trim().to_string();
+        let d = &mut self.draft;
+        d.autoconnect = r.bool("autoconnect").unwrap_or(d.autoconnect);
+        d.metered = text("metered").parse().unwrap_or(d.metered);
+        d.method = text("method").parse().unwrap_or(d.method);
+        d.mac = text("mac").parse().unwrap_or(d.mac);
+        d.address = text("address");
+        d.gateway = text("gateway");
+        d.dns = text("dns");
+        d.mtu = text("mtu");
+        d.pac = text("pac");
+        match self.draft.build() {
+            Ok(props) => ConnNext::Run(Box::new(Op::ConnectionApply {
+                uuid: self.uuid.clone(),
+                props: Box::new(props),
+            })),
+            Err(e) => {
+                self.error = Some(e.to_string());
+                ConnNext::Ask(self)
+            }
+        }
+    }
+}
+
+pub fn hotspot_spec() -> DialogSpec {
+    let s = DialogSpec::new(
+        "Share this connection",
+        DialogBody::Text(
+            "Turns this computer into a Wi-Fi access point that shares its internet connection. Other devices join with the name and password below.".into(),
+        ),
+    )
+    .text_field("ssid", "Network name", "")
+    .password_field("password", "Password (8 to 63 characters)");
+    dialogs::with_buttons(s, "Start")
+}
+
+pub fn hotspot_op(device: String, r: &mut DialogResult) -> Result<Op, String> {
+    let ssid = r.text("ssid").unwrap_or_default().trim().to_string();
+    let password = Secret::new(r.take_text("password").unwrap_or_default());
+    conn::hotspot_settings(&ssid, &password).map_err(|e| e.to_string())?;
+    Ok(Op::Hotspot {
+        device,
+        ssid,
+        password,
+    })
 }

@@ -78,6 +78,16 @@ pub async fn act(conn: &Connection, op: &Op, secret: Option<&Secret>) -> Result<
         Op::VpnConnect { uuid } => nm::vpn_connect(conn, uuid).await,
         Op::VpnDisconnect { uuid } => nm::vpn_disconnect(conn, uuid).await,
         Op::VpnRemove { uuid } => nm::vpn_delete(conn, uuid).await,
+        Op::ConnectionApply { uuid, props } => rot_desktop::nm_conn::apply(conn, uuid, props)
+            .await
+            .map_err(|e| e.to_string()),
+        Op::Hotspot {
+            device,
+            ssid,
+            password,
+        } => rot_desktop::nm_conn::hotspot(conn, device, ssid, password)
+            .await
+            .map_err(|e| e.to_string()),
         Op::VpnAdd { spec } => rot_desktop::nm_vpn::add(conn, spec).await,
         _ => Ok(()),
     }

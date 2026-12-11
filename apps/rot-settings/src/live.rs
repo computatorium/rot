@@ -7,7 +7,9 @@ use rot_desktop::audio::AudioState;
 use rot_desktop::bluez::BtState;
 use rot_desktop::defaults::MimeState;
 use rot_desktop::nm::{NetState, Security};
+use rot_desktop::nm_conn::Props;
 use rot_desktop::nm_eap::Eap;
+use rot_sys::secret::Secret;
 use rot_desktop::nm_vpn::Spec;
 use rot_desktop::power::Profiles;
 use rot_desktop::printers::{Found, Overview};
@@ -58,6 +60,21 @@ pub enum Op {
     },
     AskHiddenWifi {
         device: String,
+    },
+    AskConnection {
+        uuid: String,
+    },
+    ConnectionApply {
+        uuid: String,
+        props: Box<Props>,
+    },
+    AskHotspot {
+        device: String,
+    },
+    Hotspot {
+        device: String,
+        ssid: String,
+        password: Secret,
     },
     WifiDisconnect {
         device: String,
@@ -286,6 +303,8 @@ impl Op {
                 | Op::VpnDisconnect { .. }
                 | Op::VpnRemove { .. }
                 | Op::VpnAdd { .. }
+                | Op::ConnectionApply { .. }
+                | Op::Hotspot { .. }
                 | Op::Profile(_)
         ) || self.is_bluetooth()
             || self.is_accounts()

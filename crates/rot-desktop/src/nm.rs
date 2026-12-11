@@ -590,6 +590,7 @@ pub struct NetState {
     pub devices: Vec<Device>,
     pub aps: Vec<Ap>,
     pub vpns: Vec<Vpn>,
+    pub saved: Vec<crate::nm_conn::Saved>,
 }
 
 impl NetState {
@@ -691,6 +692,7 @@ pub async fn read(conn: &Connection) -> zbus::Result<NetState> {
         wifi_enabled,
         wwan_enabled,
         vpns: vpns(conn).await.unwrap_or_default(),
+        saved: crate::nm_conn::saved(conn).await.unwrap_or_default(),
         ..NetState::default()
     };
     for p in paths {
