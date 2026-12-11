@@ -1,3 +1,4 @@
+mod adjust;
 mod app;
 mod cli;
 mod config;

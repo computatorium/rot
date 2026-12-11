@@ -349,6 +349,13 @@ label = "Grayscale"
 menu = "Edit"
 
 [[command]]
+name = "set_wallpaper"
+chord = ""
+scope = "focused"
+label = "Set as desktop picture"
+menu = "File"
+
+[[command]]
 name = "sepia"
 chord = ""
 scope = "focused"
