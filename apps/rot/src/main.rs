@@ -283,7 +283,7 @@ enum Cmd {
 
     #[command(
         about = "Upgrade the system",
-        long_about = "Upgrade every package. Unread Arch news is shown first and needs confirmation, because some upgrades need manual steps. After the upgrade run `rot doctor` to look for .pacnew files and a pending reboot.\n\nWith --check nothing is installed: the pending upgrades are listed instead.",
+        long_about = "Upgrade every package. Unread Arch news is shown first and needs confirmation, because some upgrades need manual steps. After the upgrade run `rot doctor` to look for .pacnew files and a pending reboot.\n\nWith --check nothing is installed: the pending upgrades are listed instead.\n\nThe daily check runs from rot-update-check.timer; turn it on or off with `sudo rot service enable rot-update-check.timer` (or `disable`).",
         after_help = "Examples:\n  rot update\n  rot update --check\n  rot update --check --json"
     )]
     Update {

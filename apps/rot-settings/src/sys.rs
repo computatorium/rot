@@ -1,14 +1,9 @@
 use rot_core::service::{self, Manager, UnitState};
 
 pub const TIMER: &str = rot_core::helper::UPDATE_TIMER;
-pub const FIREWALL: &str = rot_core::firewall::UNIT;
 
 pub fn timer_state() -> Result<UnitState, String> {
     service::unit_state(Manager::System, TIMER)
-}
-
-pub fn firewall_state() -> Result<UnitState, String> {
-    service::unit_state(Manager::System, FIREWALL)
 }
 
 pub fn restart_unit(unit: &str) -> Result<(), String> {

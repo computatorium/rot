@@ -225,21 +225,8 @@ pub fn state() -> State {
     }
 }
 
-fn systemctl(args: &[&str]) -> Result<(), String> {
-    let f = Cmd::tool("systemctl")
-        .map_err(|e| format!("systemctl: {e:#}"))?
-        .args(args)
-        .capture(&CancelToken::new())
-        .map_err(|e| format!("systemctl: {e:#}"))?;
-    if f.success() {
-        Ok(())
-    } else {
-        Err(f.describe_failure(&format!("systemctl {}", args.join(" "))))
-    }
-}
-
 pub fn switch(on: bool) -> Result<(), String> {
-    systemctl(&[if on { "enable" } else { "disable" }, "--now", UNIT])
+    service::set_enabled(Manager::System, UNIT, on)
 }
 
 pub fn install(text: &str) -> Result<(), String> {
@@ -265,7 +252,7 @@ pub fn install(text: &str) -> Result<(), String> {
         });
     }
     if service::is_active(Manager::System, UNIT) {
-        systemctl(&["reload", UNIT])?;
+        service::reload(Manager::System, UNIT)?;
     }
     Ok(())
 }

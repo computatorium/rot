@@ -4,8 +4,7 @@ use crate::backends::fingerprint;
 use crate::live::Op;
 use crate::model::{Group, Item, Kind, Page, Toggle};
 use crate::schemas;
-use crate::sys::FIREWALL;
-use rot_core::service::UnitState;
+use rot_core::firewall;
 
 pub const ID: &str = "privacy";
 
@@ -31,26 +30,25 @@ fn action(id: &str, label: &str, button: &str, op: Op, text: &str) -> Item {
     .describe(text)
 }
 
-fn firewall(state: &Option<Result<UnitState, String>>) -> Item {
+fn firewall(state: &Option<firewall::State>) -> Item {
     let id = "privacy.firewall";
     let label = "Firewall";
     match state {
         None => Item::new(id, label, Kind::Value("Reading\u{2026}".into())),
-        Some(Err(e)) => Item::new(id, label, Kind::Value(e.clone())),
-        Some(Ok(UnitState::NotInstalled)) => Item::new(
+        Some(s) if !s.installed => Item::new(
             id,
             label,
-            Kind::Value(format!("{FIREWALL} is not installed (the firewall group).")),
+            Kind::Value(format!(
+                "{} is not installed (the firewall group).",
+                firewall::UNIT
+            )),
         ),
-        Some(Ok(UnitState::Other(s))) => {
-            Item::new(id, label, Kind::Value(format!("{FIREWALL}: {s}")))
-        }
-        Some(Ok(s)) => Item::new(
+        Some(s) => Item::new(
             id,
             label,
             Kind::Switch {
                 toggle: Toggle::Firewall,
-                on: *s == UnitState::Enabled,
+                on: s.enabled,
             },
         )
         .describe(
@@ -103,7 +101,7 @@ fn fingerprint() -> Vec<Item> {
     ]
 }
 
-pub fn page(state: &Option<Result<UnitState, String>>) -> Page {
+pub fn page(state: &Option<firewall::State>) -> Page {
     let location = if Path::new(LOCATION_AGENT).exists() {
         from("wm", &["privacy.location"])
     } else {

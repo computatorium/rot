@@ -6,11 +6,10 @@ use rot_sys::secret::Secret;
 use rot_ui::prefs::controls::{ListCtl, ListEdit, Mark, NumberCtl, SubsetCtl, applies_note};
 use rot_ui::{
     Align, App, Button, ButtonStyle, Checkbox, ComboBox, Container, DialogId, DialogResult,
-    DialogWidth, Event,
-    FormFill, Icon, Id, JobFailed, KeyCapture, Label, Layout, List, ListRow, LookOverride,
-    MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, RadioGroup, SearchField,
-    Separator, SidebarStack, Space, StatusBar, Switch, TextInput, Tone, Ui, Waker, WidgetId, Wire,
-    detail_grid, detail_row, form_row,
+    DialogWidth, Event, FormFill, Icon, Id, JobFailed, KeyCapture, Label, Layout, List, ListRow,
+    LookOverride, MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, RadioGroup,
+    SearchField, Separator, SidebarStack, Space, StatusBar, Switch, TextInput, Tone, Ui, Waker,
+    WidgetId, Wire, detail_grid, detail_row, form_row,
 };
 
 use crate::arrange::Arrange;
@@ -34,6 +33,7 @@ use crate::programs::{self, ProgramsCtl};
 use crate::store::{self, Env, Layers, Target};
 use crate::sys;
 use rot_core::config::{LayerTexts, Loaded};
+use rot_core::firewall;
 use rot_core::pacman::Recorded;
 use rot_core::schema::{Applies, PathKind, Source, Ty};
 use rot_core::service::UnitState;
@@ -338,7 +338,7 @@ enum Msg {
     },
     Firewall {
         set: Result<(), String>,
-        state: Result<UnitState, String>,
+        state: firewall::State,
     },
     Restarted {
         unit: String,
@@ -805,7 +805,7 @@ impl Settings {
     fn start_firewall(&mut self, ui: &mut Ui) {
         self.start(ui, Job::Firewall, || Msg::Firewall {
             set: Ok(()),
-            state: sys::firewall_state(),
+            state: firewall::state(),
         });
     }
 
@@ -1082,8 +1082,12 @@ impl Settings {
                         let item = Item::new(
                             format!("{}.catalog.{}", page.id, e.label),
                             e.label,
-                            Kind::Value(OPEN_PAGE.into()),
-                        );
+                            Kind::Action {
+                                action: Action::OpenPage(page.id),
+                                button: "Open page".into(),
+                            },
+                        )
+                        .describe(OPEN_PAGE);
                         (item, e.group.to_string())
                     }
                 };
@@ -1870,10 +1874,7 @@ impl Settings {
             dialog = dialog.change(format!("and {} more", n - RESET_LISTED));
         }
         let keys = modified.into_iter().map(|(t, k, _)| (t, k)).collect();
-        ui.open_dialog_tagged(
-            dialog.spec().width(DialogWidth::Wide),
-            Ask::ResetPage(keys),
-        );
+        ui.open_dialog_tagged(dialog.spec().width(DialogWidth::Wide), Ask::ResetPage(keys));
     }
 
     fn written(
@@ -1949,7 +1950,7 @@ impl Settings {
             }),
             Toggle::Firewall => self.start(ui, Job::Firewall, move || Msg::Firewall {
                 set: rot_core::firewall::set_enabled(on),
-                state: sys::firewall_state(),
+                state: firewall::state(),
             }),
             Toggle::UpdateTimer => self.start(ui, Job::Timer, move || Msg::Timer {
                 on,

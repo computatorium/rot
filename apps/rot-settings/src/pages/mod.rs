@@ -58,7 +58,7 @@ pub struct Data {
     pub printers: Feed<rot_desktop::printers::Overview>,
     pub found: Vec<rot_desktop::printers::Found>,
     pub alerts: Feed<AlertState>,
-    pub firewall: Option<Result<rot_core::service::UnitState, String>>,
+    pub firewall: Option<rot_core::firewall::State>,
     pub wallpaper: wallpaper::Preview,
 }
 

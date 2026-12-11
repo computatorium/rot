@@ -65,13 +65,37 @@ pub fn is_active(m: Manager, unit: &str) -> bool {
     active_state(m, unit).is_some_and(|s| s == "active")
 }
 
-pub fn set_enabled(m: Manager, unit: &str, on: bool) -> Result<(), String> {
-    let verb = if on { "enable" } else { "disable" };
-    match systemctl(m, &[verb, "--now", "--", unit]) {
-        Some((true, _)) => Ok(()),
-        Some((false, _)) => Err(format!("systemctl {verb} {unit} failed")),
-        None => Err("systemctl is not available".to_string()),
+fn change(m: Manager, args: &[&str]) -> Result<(), String> {
+    let what = format!("systemctl {}", args.join(" "));
+    let mut c = Cmd::tool("systemctl").map_err(|e| format!("systemctl: {e:#}"))?;
+    if m == Manager::User {
+        c = c.arg("--user");
     }
+    let f = c
+        .args(["--no-pager"])
+        .args(args)
+        .capture(&CancelToken::new())
+        .map_err(|e| format!("{what}: {e:#}"))?;
+    if f.success() {
+        Ok(())
+    } else {
+        Err(f.describe_failure(&what))
+    }
+}
+
+pub fn set_enabled(m: Manager, unit: &str, on: bool) -> Result<(), String> {
+    change(
+        m,
+        &[if on { "enable" } else { "disable" }, "--now", "--", unit],
+    )
+}
+
+pub fn reload(m: Manager, unit: &str) -> Result<(), String> {
+    change(m, &["reload", "--", unit])
+}
+
+pub fn restart(m: Manager, unit: &str) -> Result<(), String> {
+    change(m, &["restart", "--", unit])
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -90,12 +114,4 @@ pub fn unit_state(m: Manager, unit: &str) -> Result<UnitState, String> {
         "not-found" => UnitState::NotInstalled,
         other => UnitState::Other(other.to_string()),
     })
-}
-
-pub fn restart(m: Manager, unit: &str) -> Result<(), String> {
-    match systemctl(m, &["restart", "--", unit]) {
-        Some((true, _)) => Ok(()),
-        Some((false, _)) => Err(format!("systemctl restart {unit} failed")),
-        None => Err("systemctl is not available".to_string()),
-    }
 }
