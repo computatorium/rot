@@ -52,9 +52,7 @@ let
       inherit (cfg.appearance) theme mode;
       inherit (cfg.boot) splash;
       inherit (cfg.hardware) machine nvidia laptop;
-      groups = lib.sort lib.lessThan (
-        builtins.attrNames (lib.filterAttrs (_: g: g.enable) cfg.groups)
-      );
+      groups = lib.sort lib.lessThan (builtins.attrNames (lib.filterAttrs (_: g: g.enable) cfg.groups));
       inherit (config.system) stateVersion;
       host = {
         inherit (cfg.host) name flake input;

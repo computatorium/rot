@@ -124,7 +124,8 @@ let
   };
 
   sdBoot = config.boot.loader.systemd-boot;
-  timeout = if config.boot.loader.timeout == null then "menu-force" else toString config.boot.loader.timeout;
+  timeout =
+    if config.boot.loader.timeout == null then "menu-force" else toString config.boot.loader.timeout;
 
   espTree =
     pkgs.runCommand "${baseName}-esp"
@@ -211,9 +212,16 @@ let
 
   icon = pkgs.runCommand "rot.icns" { nativeBuildInputs = [ pkgs.libicns ]; } ''
     png2icns $out ${
-      lib.concatMapStringsSep " " (
-        size: "${config.rot.packages.rot-branding}/share/rot/branding/png/rot-icon-${toString size}.png"
-      ) [ 16 32 48 128 256 512 ]
+      lib.concatMapStringsSep " "
+        (size: "${config.rot.packages.rot-branding}/share/rot/branding/png/rot-icon-${toString size}.png")
+        [
+          16
+          32
+          48
+          128
+          256
+          512
+        ]
     }
   '';
 

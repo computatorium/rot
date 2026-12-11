@@ -59,8 +59,7 @@ let
 
   # Group shortcuts: only for enabled groups, launching the application the
   # group made the default for its MIME type.
-  groupBinding =
-    key: id: lib.optionalString (id != null) "bindsym ${key} exec ${wl.launch id}\n";
+  groupBinding = key: id: lib.optionalString (id != null) "bindsym ${key} exec ${wl.launch id}\n";
   groupBindings =
     groupBinding "$mod+b" wl.groupApps.browser + groupBinding "$mod+n" wl.groupApps.files;
 

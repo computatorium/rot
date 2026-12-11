@@ -55,20 +55,36 @@ let
     ''
   ) (lib.range 1 10);
 
-  directions = concatMapStrings (
-    d:
-    ''
-      bindsym $mod+${d.vi} focus ${d.dir}
-      bindsym $mod+${d.arrow} focus ${d.dir}
-      bindsym $mod+Shift+${d.vi} move ${d.dir}
-      bindsym $mod+Shift+${d.arrow} move ${d.dir}
-    ''
-  ) [
-    { vi = "h"; arrow = "Left"; dir = "left"; }
-    { vi = "j"; arrow = "Down"; dir = "down"; }
-    { vi = "k"; arrow = "Up"; dir = "up"; }
-    { vi = "l"; arrow = "Right"; dir = "right"; }
-  ];
+  directions =
+    concatMapStrings
+      (d: ''
+        bindsym $mod+${d.vi} focus ${d.dir}
+        bindsym $mod+${d.arrow} focus ${d.dir}
+        bindsym $mod+Shift+${d.vi} move ${d.dir}
+        bindsym $mod+Shift+${d.arrow} move ${d.dir}
+      '')
+      [
+        {
+          vi = "h";
+          arrow = "Left";
+          dir = "left";
+        }
+        {
+          vi = "j";
+          arrow = "Down";
+          dir = "down";
+        }
+        {
+          vi = "k";
+          arrow = "Up";
+          dir = "up";
+        }
+        {
+          vi = "l";
+          arrow = "Right";
+          dir = "right";
+        }
+      ];
 
   i3Config = ''
     # Rot i3 session (modules/desktops/i3.nix).
@@ -109,17 +125,9 @@ let
 
     # Screenshots (selection bindings act on release so that slop can grab
     # the pointer and keyboard)
-    ${exec "Print" c.screenshotFull}${exec "--release Shift+Print" c.screenshotArea}${
-      exec "--release $mod+Shift+s" c.screenshotArea
-    }${exec "--release Control+Print" c.screenshotWindow}
+    ${exec "Print" c.screenshotFull}${exec "--release Shift+Print" c.screenshotArea}${exec "--release $mod+Shift+s" c.screenshotArea}${exec "--release Control+Print" c.screenshotWindow}
     # Media, brightness and display keys
-    ${exec "XF86AudioRaiseVolume" c.volumeUp}${exec "XF86AudioLowerVolume" c.volumeDown}${
-      exec "XF86AudioMute" c.volumeMute
-    }${exec "XF86AudioMicMute" c.micMute}${exec "XF86MonBrightnessUp" c.brightnessUp}${
-      exec "XF86MonBrightnessDown" c.brightnessDown
-    }${exec "XF86AudioPlay" c.mediaPlay}${exec "XF86AudioPause" c.mediaPlay}${
-      exec "XF86AudioNext" c.mediaNext
-    }${exec "XF86AudioPrev" c.mediaPrevious}${exec "XF86Display" c.displays}
+    ${exec "XF86AudioRaiseVolume" c.volumeUp}${exec "XF86AudioLowerVolume" c.volumeDown}${exec "XF86AudioMute" c.volumeMute}${exec "XF86AudioMicMute" c.micMute}${exec "XF86MonBrightnessUp" c.brightnessUp}${exec "XF86MonBrightnessDown" c.brightnessDown}${exec "XF86AudioPlay" c.mediaPlay}${exec "XF86AudioPause" c.mediaPlay}${exec "XF86AudioNext" c.mediaNext}${exec "XF86AudioPrev" c.mediaPrevious}${exec "XF86Display" c.displays}
     # Windows
     bindsym $mod+Shift+q kill
     ${directions}

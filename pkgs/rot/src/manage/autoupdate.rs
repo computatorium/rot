@@ -499,10 +499,6 @@ pub fn forget_failure(ctx: &Ctx) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// rot status and rot doctor
-// ---------------------------------------------------------------------------
-
 /// Seconds since the epoch when the running kernel booted.
 fn boot_time() -> Option<i64> {
     fs::read_to_string("/proc/stat")

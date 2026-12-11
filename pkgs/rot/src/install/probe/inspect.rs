@@ -10,11 +10,13 @@ use anyhow::{Context, Result, bail};
 
 use crate::common::cancel::CancelToken;
 use crate::common::fsutil::fs_space;
-use crate::common::process::{Cmd, Elevation};
+use crate::common::process::{Cmd, Elevation, Finished};
 use crate::install::log::{WORK_DIR, private_dir};
 use crate::install::probe::storage::{BlockDev, Disk, GPT_ESP, Storage};
 
 const SUDO: Elevation = Elevation::Sudo { interactive: false };
+/// A failing disk can stall the read-only file system queries for minutes.
+const QUERY_TIMEOUT: u32 = 120;
 
 pub const XBOOTLDR: &str = "bc13c2ff-59e6-4262-a352-b275fd6f7172";
 pub const WINDOWS_RECOVERY: &str = "de94bba4-06d1-4d40-a16a-bfd50179d6ac";
@@ -225,18 +227,34 @@ pub fn parse_ntfsresize_info(out: &str) -> Option<u64> {
     })
 }
 
-fn ntfs_min(dev: &str, cancel: &CancelToken) -> Result<FsMin> {
-    let probe = Cmd::tool("ntfs-3g.probe")?
-        .args(["--readwrite", dev])
+/// Run a privileged read-only query; `Ok(Err(reason))` when it hung.
+fn query(tool: &str, args: &[&str], cancel: &CancelToken) -> Result<Result<Finished, String>> {
+    let out = Cmd::tool(tool)?
+        .args(args)
         .elevate(SUDO)
+        .timeout(QUERY_TIMEOUT)?
         .capture(cancel)?;
+    if out.timed_out() {
+        return Ok(Err(format!(
+            "{tool} did not finish within {} minutes; the disk may be failing",
+            QUERY_TIMEOUT / 60
+        )));
+    }
+    Ok(Ok(out))
+}
+
+fn ntfs_min(dev: &str, cancel: &CancelToken) -> Result<FsMin> {
+    let probe = match query("ntfs-3g.probe", &["--readwrite", dev], cancel)? {
+        Ok(f) => f,
+        Err(why) => return Ok(Err(why)),
+    };
     if let Some(why) = ntfs_probe_refusal(probe.status.code()) {
         return Ok(Err(why));
     }
-    let info = Cmd::tool("ntfsresize")?
-        .args(["--info", "--no-progress-bar", dev])
-        .elevate(SUDO)
-        .capture(cancel)?;
+    let info = match query("ntfsresize", &["--info", "--no-progress-bar", dev], cancel)? {
+        Ok(f) => f,
+        Err(why) => return Ok(Err(why)),
+    };
     let text = format!("{}\n{}", info.stdout_str(), info.stderr_str());
     if text.contains("scheduled for check") {
         return Ok(Err(
@@ -266,10 +284,10 @@ pub fn parse_ext4_min(resize2fs_p: &str, dumpe2fs_h: &str) -> Option<u64> {
 }
 
 fn ext4_min(dev: &str, cancel: &CancelToken) -> Result<FsMin> {
-    let p = Cmd::tool("resize2fs")?
-        .args(["-P", dev])
-        .elevate(SUDO)
-        .capture(cancel)?;
+    let p = match query("resize2fs", &["-P", dev], cancel)? {
+        Ok(f) => f,
+        Err(why) => return Ok(Err(why)),
+    };
     if !p.success() {
         let text = format!("{}\n{}", p.stderr_str(), p.stdout_str());
         return Ok(Err(if text.contains("e2fsck") {
@@ -278,10 +296,10 @@ fn ext4_min(dev: &str, cancel: &CancelToken) -> Result<FsMin> {
             format!("resize2fs refused it: {}", first_line(&text))
         }));
     }
-    let h = Cmd::tool("dumpe2fs")?
-        .args(["-h", dev])
-        .elevate(SUDO)
-        .capture(cancel)?;
+    let h = match query("dumpe2fs", &["-h", dev], cancel)? {
+        Ok(f) => f,
+        Err(why) => return Ok(Err(why)),
+    };
     if !h.success() {
         return Ok(Err(format!(
             "dumpe2fs could not read it: {}",

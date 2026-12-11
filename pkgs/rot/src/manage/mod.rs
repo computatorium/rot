@@ -10,9 +10,11 @@ mod clean;
 mod doctor;
 mod edit;
 mod generations;
+mod hostfile;
 mod lockfile;
 mod mcp;
 mod nix;
+mod option;
 mod packages;
 mod palettes;
 mod pkg;
@@ -95,7 +97,8 @@ enum Command {
     #[command(
         after_help = "Shows the new Rot version, the Nixpkgs date, what the changelog says \
                       since the installed version and the package changes. Automatic updates \
-                      (`rot set updates on|off`, /run/current-system/sw/share/doc/rot/updating.md) do the same in the \
+                      (`rot set updates on|off`, \
+                      /run/current-system/sw/share/doc/rot/updating.md) do the same in the \
                       background and only ever prepare the next boot."
     )]
     Update(update::UpdateArgs),
@@ -132,11 +135,11 @@ enum Command {
                       palette an id from `rot theme list`, accent palette, a named accent or \
                       #rrggbb, mode dark|light, font, mono-font, serif-font and emoji-font an id \
                       from `rot theme fonts`, font-size points, font-coverage auto|basic|full, \
-                      splash and laptop on|off, machine an id from `rot list \
-                      machines`, nvidia none|open|proprietary, updates on|off, update-schedule \
-                      daily|weekly.\n\n`rot set mode` changes the \
-                      system default (new sessions, login screen, boot splash); `rot theme` \
-                      switches only your own session, at once."
+                      splash and laptop on|off, machine an id from `rot list machines`, nvidia \
+                      none|open|proprietary, updates on|off, update-schedule daily|weekly.\n\n\
+                      `rot set mode` changes the system default (new sessions, login screen, \
+                      boot splash); `rot theme dark|light|toggle` switches only your own \
+                      session, at once."
     )]
     Set {
         #[arg(value_enum)]
@@ -227,8 +230,8 @@ enum Command {
         after_help = "AI coding agents start this themselves: configure the command \
                       `/run/current-system/sw/bin/rot mcp` (stdio transport) in the agent, or \
                       run `rot agents setup`. Changes are previewed unless the agent asks to \
-                      write or apply; /etc/rot/agents/AGENTS.md and /run/current-system/sw/share/doc/rot/agents.md describe the \
-                      tools."
+                      write or apply; /etc/rot/agents/AGENTS.md and \
+                      /run/current-system/sw/share/doc/rot/agents.md describe the tools."
     )]
     Mcp,
 
@@ -447,7 +450,7 @@ fn dispatch(ctx: &Ctx, command: Option<Command>) -> Result<()> {
         Command::Get { key } => settings::get(ctx, key),
         Command::Group { command } => settings::group(ctx, command),
         Command::List { what } => settings::list(ctx, what),
-        Command::OptionInfo { name } => settings::option(ctx, &name),
+        Command::OptionInfo { name } => option::option(ctx, &name),
         Command::Build { diff } => {
             let built = build::build(ctx, diff)?;
             println!("{}", built.path.display());

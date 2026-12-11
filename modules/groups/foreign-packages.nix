@@ -92,15 +92,23 @@ let
           internal = true;
           description = "The string form of the repository, when it was written as one.";
         };
-        name = repoOption nullStr null "Name of the repository (required for url repositories; on Arch Linux its database name).";
+        name =
+          repoOption nullStr null
+            "Name of the repository (required for url repositories; on Arch Linux its database name).";
         ppa = repoOption nullStr null "Ubuntu PPA, `<owner>/<name>`.";
         copr = repoOption nullStr null "Fedora COPR project, `<owner>/<project>` or `@<group>/<project>`.";
         obs = repoOption nullStr null "openSUSE Build Service repository, `<project>/<repository>`.";
-        url = repoOption nullStr null "Base address of a signed repository (apt URIs, rpm baseurl, pacman Server).";
+        url =
+          repoOption nullStr null
+            "Base address of a signed repository (apt URIs, rpm baseurl, pacman Server).";
         key = repoOption nullStr null "HTTPS address of the repository's OpenPGP signing key.";
         fingerprint = repoOption nullStr null "Full fingerprint of the signing key that Rot may trust.";
-        suites = repoOption (types.listOf types.str) [ ] "Debian and Ubuntu: the suites; `{codename}` is the container's release.";
-        components = repoOption (types.nullOr (types.listOf types.str)) null "Debian and Ubuntu: the components (default `[ \"main\" ]`; `[ ]` for a flat repository).";
+        suites =
+          repoOption (types.listOf types.str) [ ]
+            "Debian and Ubuntu: the suites; `{codename}` is the container's release.";
+        components = repoOption (types.nullOr (
+          types.listOf types.str
+        )) null "Debian and Ubuntu: the components (default `[ \"main\" ]`; `[ ]` for a flat repository).";
       };
     }
   );
@@ -111,8 +119,7 @@ let
     "url"
   ];
   repoNameRe = "[A-Za-z0-9][A-Za-z0-9._+-]{0,63}";
-  normFingerprint =
-    f: if f == null then null else lib.toUpper (lib.replaceStrings [ " " ] [ "" ] f);
+  normFingerprint = f: if f == null then null else lib.toUpper (lib.replaceStrings [ " " ] [ "" ] f);
 
   normaliseRepo =
     id: e:
@@ -161,8 +168,9 @@ let
       problems =
         lib.optional (e.shorthand != null && parsed == null)
           "a repository written as a string starts with ppa:, copr: or obs:; describe other repositories with url, key and fingerprint"
-        ++ lib.optional (e.shorthand == null && builtins.length given != 1)
-          "set exactly one of ${lib.concatStringsSep ", " sourceKeys}"
+        ++ lib.optional (
+          e.shorthand == null && builtins.length given != 1
+        ) "set exactly one of ${lib.concatStringsSep ", " sourceKeys}"
         ++ lib.optionals (kind != null) (
           lib.optional (!(builtins.elem kind kinds)) (
             if kinds == [ ] then
@@ -176,12 +184,19 @@ let
             kind != "url" && builtins.match repoKinds.${kind}.pattern source == null
           ) "${kind} repositories are written ${repoKinds.${kind}.example}"
           ++ lib.optionals (kind == "url") (
-            lib.optional (builtins.match "https?://[^[:space:]]+" e.url == null) "url must be an http(s) address"
-            ++ lib.optional (e.key == null || builtins.match "https://[^[:space:]]+" e.key == null)
-              "key must be the https address of the repository's signing key"
-            ++ lib.optional (fingerprint == null) "fingerprint (of the signing key) is required for url repositories"
+            lib.optional (
+              builtins.match "https?://[^[:space:]]+" e.url == null
+            ) "url must be an http(s) address"
+            ++ lib.optional (
+              e.key == null || builtins.match "https://[^[:space:]]+" e.key == null
+            ) "key must be the https address of the repository's signing key"
+            ++ lib.optional (
+              fingerprint == null
+            ) "fingerprint (of the signing key) is required for url repositories"
             ++ lib.optional (e.name == null) "name is required for url repositories"
-            ++ lib.optional (apt && e.suites == [ ]) "suites is required for apt repositories, for example [ \"stable\" ] or [ \"{codename}\" ]"
+            ++ lib.optional (
+              apt && e.suites == [ ]
+            ) "suites is required for apt repositories, for example [ \"stable\" ] or [ \"{codename}\" ]"
           )
           ++ lib.optional (kind != "url" && e.key != null) "key is only for url repositories"
           ++ lib.optional (
@@ -243,9 +258,7 @@ let
   declaredIds = lib.unique (builtins.attrNames configured ++ builtins.attrNames configuredRepos);
   generated = lib.filter (id: available ? ${id}) declaredIds;
 
-  normalUsers = builtins.attrNames (
-    lib.filterAttrs (_: u: u.isNormalUser) config.users.users
-  );
+  normalUsers = builtins.attrNames (lib.filterAttrs (_: u: u.isNormalUser) config.users.users);
   users = lib.sort lib.lessThan (if cfg.users == null then normalUsers else lib.unique cfg.users);
 
   # Every distribution; those without an image for this system carry the
@@ -433,7 +446,9 @@ in
         {
           assertion = cfg.users == null || lib.all (u: config.users.users ? ${u}) cfg.users;
           message = "rot.foreign.users names users that do not exist: ${
-            lib.concatStringsSep ", " (lib.filter (u: !(config.users.users ? ${u})) (if cfg.users == null then [ ] else cfg.users))
+            lib.concatStringsSep ", " (
+              lib.filter (u: !(config.users.users ? ${u})) (if cfg.users == null then [ ] else cfg.users)
+            )
           }.";
         }
         {

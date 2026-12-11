@@ -1,7 +1,8 @@
-# Release metadata. Edited by release/prepare.sh and
-# release/pin-asahi-installer.sh, read by lib/default.nix. Building and
-# publishing a release refuse while flakeUrl or a value of asahiInstaller is
-# null. The website needs no address: it finds its own on every request.
+# Release metadata. Edited by release/bump.sh (version), release/prepare.sh
+# (flakeUrl) and release/pin-asahi-installer.sh (asahiInstaller), read by
+# lib/default.nix. Building and publishing a release refuse while flakeUrl or
+# a value of asahiInstaller is null. The website needs no address: it finds
+# its own on every request.
 {
   # Rot version for this source tree.
   version = "0.1.0";

@@ -8,12 +8,13 @@ use serde_json::Value;
 
 use crate::common::fsutil;
 use crate::common::process::Cmd;
+use crate::common::text::{pad, width};
 use crate::common::tools;
 
 use super::Ctx;
 use super::palettes::{self, Appearance, FONT_ROLES, Palettes};
 use super::settings::{self, ApplyArgs, Key};
-use super::util::{Cancelled, note, pad, usage, warn};
+use super::util::{Cancelled, note, usage, warn};
 
 #[derive(Debug, Subcommand)]
 pub enum ThemeCommand {
@@ -94,13 +95,10 @@ pub fn command(ctx: &Ctx, command: ThemeCommand) -> Result<()> {
         } => set(ctx, &palette, accent.as_deref(), mode.as_deref(), apply),
         ThemeCommand::Fonts { role } => fonts(role.as_deref()),
         ThemeCommand::Font { role, value, apply } => {
-            let key = match role.as_str() {
-                "ui" => Key::Font,
-                "monospace" => Key::MonoFont,
-                "serif" => Key::SerifFont,
-                "emoji" => Key::EmojiFont,
-                _ => Key::FontSize,
-            };
+            let key = Key::ALL
+                .into_iter()
+                .find(|k| k.font_role() == Some(role.as_str()))
+                .unwrap_or(Key::FontSize);
             settings::set(ctx, key, &value, apply)
         }
     }
@@ -206,7 +204,7 @@ fn list(mode: Option<&str>, terms: &[String]) -> Result<()> {
     if rows.is_empty() {
         bail!("no palette matches; `rot theme list` shows every palette");
     }
-    let w = rows.iter().map(|r| r.1.len()).max().unwrap_or(0);
+    let w = rows.iter().map(|r| width(r.1)).max().unwrap_or(0);
     let mut out = vec![format!(
         "{} palette{} (* = this system's)",
         rows.len(),
@@ -250,8 +248,8 @@ fn fonts(role: Option<&str>) -> Result<()> {
     let mut out = Vec::new();
     for r in FONT_ROLES.iter().filter(|r| role.is_none_or(|x| x == **r)) {
         let fonts = catalog.of_role(r);
-        let w = fonts.iter().map(|f| f.id.len()).max().unwrap_or(0);
-        let n = fonts.iter().map(|f| f.name.len()).max().unwrap_or(0);
+        let w = fonts.iter().map(|f| width(&f.id)).max().unwrap_or(0);
+        let n = fonts.iter().map(|f| width(&f.name)).max().unwrap_or(0);
         if !out.is_empty() {
             out.push(String::new());
         }

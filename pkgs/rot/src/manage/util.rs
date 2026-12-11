@@ -186,12 +186,6 @@ pub fn current_system() -> String {
         .unwrap_or_else(|| format!("{}-linux", std::env::consts::ARCH))
 }
 
-/// Left-align `s` in a column of `width` characters.
-pub fn pad(s: &str, width: usize) -> String {
-    let n = s.chars().count();
-    format!("{s}{}", " ".repeat(width.saturating_sub(n)))
-}
-
 /// A private temporary file or directory of the invoking user, removed on drop.
 pub struct Temp(pub PathBuf);
 

@@ -311,8 +311,8 @@ of the result), and stage it (`boot`, or `switch` with `--now`; `rot pkg`
 always switches). A failed or interrupted build restores the previous file;
 `--no-apply` only writes. `rot get`, `rot group list` and `rot list` read
 rot.json, release.json of the active and next-boot generations and the
-catalog only. `rot option <name>` is one offline `nix eval --apply` on
-`nixosConfigurations.<host>` that returns type, value, default, example,
+catalog only. `rot option <name>` is one `nix eval --apply` (offline unless
+an input is not in the store) on `nixosConfigurations.<host>` that returns type, value, default, example,
 declarations and definitions as strings.
 
 Generations carry `$out/rot/host-source` → the evaluated host flake source

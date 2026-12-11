@@ -84,19 +84,22 @@ stdenvNoCC.mkDerivation {
       fi
     }
 
-    ${lib.concatMapStrings (
-      name:
-      lib.concatMapStrings (size: ''
-        render ${name} ${toString size} ${if square name then "square" else "aspect"}
-      '') sizes
-    ) (
-      lib.concatMap (n: [
-        n
-        "${n}-light"
-        "${n}-dark"
-      ]) (builtins.attrNames sources)
-      ++ [ "rot-icon" ]
-    )}
+    ${lib.concatMapStrings
+      (
+        name:
+        lib.concatMapStrings (size: ''
+          render ${name} ${toString size} ${if square name then "square" else "aspect"}
+        '') sizes
+      )
+      (
+        lib.concatMap (n: [
+          n
+          "${n}-light"
+          "${n}-dark"
+        ]) (builtins.attrNames sources)
+        ++ [ "rot-icon" ]
+      )
+    }
 
     resvg --skip-system-fonts -w 256 -h 256 ${m1n1Logo} "$brand/m1n1-logo-256.png"
 

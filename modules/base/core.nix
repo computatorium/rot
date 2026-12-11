@@ -56,14 +56,13 @@ let
   # Members of `wheel`, however they were declared.
   wheelMembers =
     lib.attrNames (
-      lib.filterAttrs (
-        _: u: u.group == "wheel" || builtins.elem "wheel" u.extraGroups
-      ) config.users.users
+      lib.filterAttrs (_: u: u.group == "wheel" || builtins.elem "wheel" u.extraGroups) config.users.users
     )
     ++ (config.users.groups.wheel.members or [ ]);
 
-  hasAdministrator =
-    lib.any (name: name != "root" && (config.users.users.${name}.isNormalUser or false)) wheelMembers;
+  hasAdministrator = lib.any (
+    name: name != "root" && (config.users.users.${name}.isNormalUser or false)
+  ) wheelMembers;
 in
 {
   config = lib.mkMerge [

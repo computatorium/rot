@@ -17,8 +17,6 @@ use crate::install::probe::{Probe, RunMode};
 use crate::install::settings::ConfigSource;
 use crate::install::storage::{self, Ids, MAPPER, MNT, Mode, Plan, SUDO};
 
-pub const NIX_FEATURES: [&str; 2] = ["--extra-experimental-features", "nix-command flakes"];
-
 pub struct PreflightInput {
     pub catalog: Arc<Catalog>,
     pub probe: Arc<Probe>,
@@ -136,17 +134,13 @@ pub fn check_flake(
     plan: &Plan,
     run: &mut dyn FnMut(Cmd, &str) -> Result<Finished>,
 ) -> Result<Vec<String>> {
-    let eval = Cmd::tool("nix")?
-        .args(NIX_FEATURES)
-        .args(["eval", "--raw"])
-        .arg(installable(
-            flake,
-            attr,
-            "config.system.build.toplevel.drvPath",
-        ));
+    let eval = Cmd::nix()?.args(["eval", "--raw"]).arg(installable(
+        flake,
+        attr,
+        "config.system.build.toplevel.drvPath",
+    ));
     run(eval, "evaluating the host flake")?;
-    let fs_eval = Cmd::tool("nix")?
-        .args(NIX_FEATURES)
+    let fs_eval = Cmd::nix()?
         .args(["eval", "--json"])
         .arg(installable(flake, attr, "config.fileSystems"))
         .args([
@@ -320,8 +314,7 @@ pub fn run(
                     );
                 }
                 progress("Locking flake inputs (network)".into());
-                let lock = Cmd::tool("nix")?
-                    .args(NIX_FEATURES)
+                let lock = Cmd::nix()?
                     .args(["flake", "lock"])
                     .arg(format!("path:{}", dir.display()));
                 run_logged(lock, "nix flake lock", log, cancel, progress)?;
@@ -425,8 +418,7 @@ pub fn run(
             (None, None) => deploy.flake.clone(),
         };
         progress("Checking what will be downloaded and built (nix build --dry-run)".into());
-        let mut cmd = Cmd::tool("nix")?
-            .args(NIX_FEATURES)
+        let mut cmd = Cmd::nix()?
             .args(["build", "--dry-run", "--no-link"])
             .arg(installable(
                 &src,

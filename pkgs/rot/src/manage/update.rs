@@ -42,7 +42,8 @@ pub struct UpdateArgs {
     pub verbose: bool,
 
     /// What rot-update.service runs: as root, only when the machine can
-    /// spare it, always for the next boot (see /run/current-system/sw/share/doc/rot/updating.md)
+    /// spare it, always for the next boot (see
+    /// /run/current-system/sw/share/doc/rot/updating.md)
     #[arg(long, conflicts_with_all = ["now", "dry_run", "verbose"])]
     pub auto: bool,
 }
@@ -162,12 +163,11 @@ pub(super) fn update_locked(ctx: &Ctx, mode: Mode, verbose: bool) -> Result<Outc
         "checking for a new Rot release (input `{input}` of {})",
         dir.display()
     ));
-    let cmd = Cmd::tool("nix")?
+    let cmd = Cmd::nix()?
         .args(["flake", "update"])
         .arg(input)
         .arg("--flake")
         .arg(dir)
-        .args(["--extra-experimental-features", "nix-command flakes"])
         .elevate(SUDO);
     if let Err(e) = run_attached(ctx, &cmd, "updating the lockfile") {
         restore_if_changed(ctx, &lock_path, before_text.as_deref(), backup.as_ref());
@@ -291,7 +291,7 @@ fn update_dry_run(ctx: &Ctx, mode: Mode, verbose: bool) -> Result<()> {
         "checking for a new Rot release (input `{input}` of {})",
         dir.display()
     ));
-    let cmd = nix::cmd()?
+    let cmd = Cmd::nix()?
         .args(["flake", "update"])
         .arg(input)
         .arg("--flake")
@@ -325,10 +325,6 @@ fn update_dry_run(ctx: &Ctx, mode: Mode, verbose: bool) -> Result<()> {
     build::preview(ctx, Proposed::Lock(&new_lock_path), mode)
 }
 
-// ---------------------------------------------------------------------------
-// What an update brings
-// ---------------------------------------------------------------------------
-
 /// Versions, Nixpkgs dates and changelog entries between the installed
 /// system and the newly locked Rot revision.
 struct ReleaseNotes {
@@ -355,7 +351,7 @@ impl ReleaseNotes {
         let installed = SystemState::read()
             .ok()
             .and_then(|s| s.target)
-            .and_then(|t| ReleaseInfo::load_from(&t.join("rot/release.json")).ok())
+            .and_then(|t| ReleaseInfo::of_generation(&t).ok())
             .or_else(|| ctx.release.clone());
         let nixpkgs =
             |lock: Option<&Value>| lock.and_then(|v| lockfile::locked_input(v, "nixpkgs").ok());
@@ -487,7 +483,7 @@ impl ReleaseNotes {
 /// Store path of the Rot input as `flake.lock` (or `reference`) locks it.
 /// `nix flake update` fetched it already, so `--dry-run` only computes it.
 fn release_source(ctx: &Ctx, dir: &Path, reference: Option<&Path>) -> Result<PathBuf> {
-    let mut cmd = nix::cmd()?.args([
+    let mut cmd = Cmd::nix()?.args([
         "flake",
         "archive",
         "--json",
@@ -685,7 +681,7 @@ fn between(sections: Vec<Section>, from: Option<&str>, to: Option<&str>) -> Vec<
 /// Package version changes between two system closures
 /// (`nix store diff-closures`). Only warns on failure.
 fn package_changes(ctx: &Ctx, base: &Path, new: &Path, verbose: bool) {
-    let out = nix::cmd().and_then(|cmd| {
+    let out = Cmd::nix().and_then(|cmd| {
         cmd.args(["store", "diff-closures"])
             .arg(base)
             .arg(new)

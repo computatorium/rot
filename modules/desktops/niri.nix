@@ -149,7 +149,9 @@ let
         // Applications and session
         Mod+Return hotkey-overlay-title="Terminal: foot" { ${spawn [ foot ]} }
         Mod+D hotkey-overlay-title="Applications: fuzzel" { ${spawn [ fuzzel ]} }
-        Mod+P hotkey-overlay-title="Display Settings: wdisplays" { ${spawn [ "${pkgs.wdisplays}/bin/wdisplays" ]} }
+        Mod+P hotkey-overlay-title="Display Settings: wdisplays" { ${
+          spawn [ "${pkgs.wdisplays}/bin/wdisplays" ]
+        } }
         Mod+Shift+E hotkey-overlay-title="Power Menu" { ${spawn [ powerMenu ]} }
         Mod+Alt+L hotkey-overlay-title="Lock the Screen" { ${spawn [ lock ]} }
     ${groupBinds}

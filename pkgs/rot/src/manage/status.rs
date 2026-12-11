@@ -97,7 +97,7 @@ fn host_section(ctx: &Ctx, state: &SystemState, out: &mut Vec<String>) {
                 let built = state
                     .target
                     .as_deref()
-                    .and_then(|t| ReleaseInfo::load_from(&t.join("rot/release.json")).ok())
+                    .and_then(|t| ReleaseInfo::of_generation(t).ok())
                     .or_else(|| ctx.release.clone());
                 if let (Some(locked), Some(built_rev)) = (
                     input.rev.as_deref(),

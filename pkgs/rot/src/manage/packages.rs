@@ -8,13 +8,15 @@ use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::common::process::Cmd;
+use crate::common::text::{fit, pad, width};
 use crate::install::config::nix_str;
 
 use super::Ctx;
 use super::build;
 use super::nix;
 use super::settings::{ApplyArgs, Baseline, Document, edit_settings};
-use super::util::{note, pad, usage};
+use super::util::{note, usage};
 
 /// The rot.json key (a list of Nixpkgs attribute names).
 pub const SETTINGS_KEY: &str = "packages";
@@ -318,7 +320,7 @@ pub fn search(ctx: &Ctx, terms: &[String]) -> Result<()> {
     }
     let dir = ctx.flake_dir()?;
     note("searching this system's Nixpkgs (the first search takes a minute)");
-    let cmd = nix::cmd()?
+    let cmd = Cmd::nix()?
         .args(["search", "--json", "--quiet", "--inputs-from"])
         .arg(dir)
         .arg("nixpkgs")
@@ -347,29 +349,28 @@ pub fn search(ctx: &Ctx, terms: &[String]) -> Result<()> {
         let exact = |x: &String| !terms.contains(x);
         exact(a).cmp(&exact(b)).then_with(|| a.cmp(b))
     });
-    let name_w = rows.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
+    let name_w = rows.iter().map(|(n, _)| width(n)).max().unwrap_or(0);
     let ver_w = rows
         .iter()
-        .map(|(_, h)| h.version.chars().count())
+        .map(|(_, h)| width(&h.version))
         .max()
         .unwrap_or(0);
-    let width = std::io::stdout()
+    let columns = std::io::stdout()
         .is_terminal()
         .then(|| ratatui::crossterm::terminal::size().ok())
         .flatten()
         .map(|(w, _)| usize::from(w));
     for (name, hit) in &rows {
-        let mut line = format!(
+        let line = format!(
             "{}  {}  {}",
             pad(name, name_w),
             pad(&hit.version, ver_w),
             hit.description
         );
-        if let Some(w) = width
-            && line.chars().count() > w
-        {
-            line = line.chars().take(w.saturating_sub(1)).collect::<String>() + "…";
-        }
+        let line = match columns {
+            Some(w) => fit(&line, w),
+            None => line,
+        };
         println!("{}", line.trim_end());
     }
     note(format_args!(

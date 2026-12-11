@@ -62,7 +62,16 @@ let
       schema = "org.gnome.desktop.${schemaName}";
       path = "/org/gnome/desktop/${schemaName}/";
       p = if isNative then null else full.palette mode;
-      set = key: value: full.gsetting { inherit schema path key value; };
+      set =
+        key: value:
+        full.gsetting {
+          inherit
+            schema
+            path
+            key
+            value
+            ;
+        };
     in
     [
       (set "picture-options" (if isNative then null else "none"))

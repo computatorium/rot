@@ -89,19 +89,58 @@ let
   fallback = f: lib.optional (!builtins.elem f chosen) f;
 
   # Languages of the configured locales ("de_DE.UTF-8" -> "de").
-  locales =
-    [ config.i18n.defaultLocale ]
-    ++ builtins.attrValues config.i18n.extraLocaleSettings
-    ++ lib.optionals (builtins.isList config.i18n.extraLocales) config.i18n.extraLocales;
-  languages = lib.unique (map (l: builtins.head (builtins.match "([a-z]+).*" l)) (
-    lib.filter (l: builtins.match "[a-z]+.*" l != null) locales
-  ));
+  locales = [
+    config.i18n.defaultLocale
+  ]
+  ++ builtins.attrValues config.i18n.extraLocaleSettings
+  ++ lib.optionals (builtins.isList config.i18n.extraLocales) config.i18n.extraLocales;
+  languages = lib.unique (
+    map (l: builtins.head (builtins.match "([a-z]+).*" l)) (
+      lib.filter (l: builtins.match "[a-z]+.*" l != null) locales
+    )
+  );
   # Written in scripts beyond Latin, Greek and Cyrillic that DejaVu covers
   # poorly or not at all; Noto has them all.
   otherScripts = [
-    "am" "ar" "as" "bn" "bo" "brx" "ckb" "dv" "dz" "fa" "gu" "he" "hi" "iu" "km"
-    "kn" "kok" "ks" "lo" "mai" "ml" "mni" "mr" "my" "ne" "or" "pa" "ps" "sa" "sat"
-    "sd" "si" "ta" "te" "th" "ti" "ug" "ur" "yi"
+    "am"
+    "ar"
+    "as"
+    "bn"
+    "bo"
+    "brx"
+    "ckb"
+    "dv"
+    "dz"
+    "fa"
+    "gu"
+    "he"
+    "hi"
+    "iu"
+    "km"
+    "kn"
+    "kok"
+    "ks"
+    "lo"
+    "mai"
+    "ml"
+    "mni"
+    "mr"
+    "my"
+    "ne"
+    "or"
+    "pa"
+    "ps"
+    "sa"
+    "sat"
+    "sd"
+    "si"
+    "ta"
+    "te"
+    "th"
+    "ti"
+    "ug"
+    "ur"
+    "yi"
   ];
   cjk = [
     "ja"
@@ -179,9 +218,15 @@ let
         [ "themes/toolkits.nix has no row for the desktop ${id}" ]
       else
         map (k: "themes/toolkits.nix ${id}: missing ${k}") (lib.filter (k: !(r ? ${k})) keys)
-        ++ lib.optional (r ? libadwaita && bad "libadwaita" v.libadwaita) "themes/toolkits.nix ${id}: libadwaita = ${r.libadwaita} is not one of ${toString v.libadwaita}"
-        ++ lib.optional (r ? accent && bad "accent" v.accent) "themes/toolkits.nix ${id}: accent = ${r.accent} is not one of ${toString v.accent}"
-        ++ lib.optional (r ? qt && bad "qt" v.qt) "themes/toolkits.nix ${id}: qt = ${r.qt} is not one of ${toString v.qt}"
+        ++ lib.optional (
+          r ? libadwaita && bad "libadwaita" v.libadwaita
+        ) "themes/toolkits.nix ${id}: libadwaita = ${r.libadwaita} is not one of ${toString v.libadwaita}"
+        ++ lib.optional (
+          r ? accent && bad "accent" v.accent
+        ) "themes/toolkits.nix ${id}: accent = ${r.accent} is not one of ${toString v.accent}"
+        ++ lib.optional (
+          r ? qt && bad "qt" v.qt
+        ) "themes/toolkits.nix ${id}: qt = ${r.qt} is not one of ${toString v.qt}"
         ++ lib.optional (
           r ? terminal && !(builtins.elem (r.terminal.colors or null) v.terminalColors)
         ) "themes/toolkits.nix ${id}: terminal.colors must be one of ${toString v.terminalColors}"
@@ -257,7 +302,12 @@ in
             message = "QT_QPA_PLATFORMTHEME is set twice with different values: environment.variables has ${builtins.toJSON qtVar}, environment.sessionVariables ${builtins.toJSON qtSessionVar}. Set it in one place (or set qt.platformTheme).";
           }
           {
-            assertion = row.qt != "gtk3" -> !(builtins.elem "gtk3" [ qtVar qtSessionVar ]);
+            assertion =
+              row.qt != "gtk3"
+              -> !(builtins.elem "gtk3" [
+                qtVar
+                qtSessionVar
+              ]);
             message = "rot.desktop = \"${cfg.desktop}\" brings its own Qt platform theme (${row.qt}); QT_QPA_PLATFORMTHEME = gtk3 would replace it in every Qt application.";
           }
         ];
@@ -269,9 +319,15 @@ in
             "rot.appearance.accent: ${x.accent} has a contrast of ${showRatio x.ratio} against the ${x.m} background ${x.background} of the ${cfg.appearance.palette} palette (3:1 is the minimum for borders and indicators); focused windows and selections will be hard to see."
           ) weakAccents
         )
-        ++ lib.optional (graphical && gtkThemeSet) "GTK_THEME is set: it forces one stylesheet on every GTK application, libadwaita applications draw it incorrectly, and dark/light switching stops working. Remove it; Rot sets the GTK theme through ${row.gtk3}."
-        ++ lib.optional (graphical && row.qt != "gtk3" && config.qt.platformTheme != null) "qt.platformTheme = \"${config.qt.platformTheme}\" replaces the ${desktop.name} Qt integration (${row.qt}); Qt applications stop following the desktop's colours, fonts and dark/light switching."
-        ++ lib.optional (graphical && row.qt != "gtk3" && config.qt.style != null) "qt.style = \"${config.qt.style}\" overrides the ${desktop.name} widget style in every Qt application (QT_STYLE_OVERRIDE); the desktop's own style settings stop applying.";
+        ++
+          lib.optional (graphical && gtkThemeSet)
+            "GTK_THEME is set: it forces one stylesheet on every GTK application, libadwaita applications draw it incorrectly, and dark/light switching stops working. Remove it; Rot sets the GTK theme through ${row.gtk3}."
+        ++
+          lib.optional (graphical && row.qt != "gtk3" && config.qt.platformTheme != null)
+            "qt.platformTheme = \"${config.qt.platformTheme}\" replaces the ${desktop.name} Qt integration (${row.qt}); Qt applications stop following the desktop's colours, fonts and dark/light switching."
+        ++
+          lib.optional (graphical && row.qt != "gtk3" && config.qt.style != null)
+            "qt.style = \"${config.qt.style}\" overrides the ${desktop.name} widget style in every Qt application (QT_STYLE_OVERRIDE); the desktop's own style settings stop applying.";
 
       environment.etc."rot/palettes.json".text = pal.json;
     }

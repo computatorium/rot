@@ -31,8 +31,7 @@ let
   desktop = catalog.desktops.${cfg.desktop};
   graphical = desktop.preset != "console";
 
-  groupApplicable =
-    g: builtins.elem system g.platforms && (!g.graphical || graphical);
+  groupApplicable = g: builtins.elem system g.platforms && (!g.graphical || graphical);
 
   groupDefault =
     id:
@@ -48,25 +47,23 @@ let
     in
     builtins.elem id desktop.themes && (t.desktops == null || builtins.elem cfg.desktop t.desktops);
 
-  groupOption =
-    id: g:
-    {
-      enable = mkOption {
-        type = types.bool;
-        default = groupDefault id;
-        defaultText = literalExpression "catalog default for the selected desktop preset (${
-          lib.concatStringsSep ", " (lib.mapAttrsToList (p: v: "${p}: ${lib.boolToString v}") g.defaults)
-        })";
-        description = ''
-          ${g.name}: ${g.description}
+  groupOption = id: g: {
+    enable = mkOption {
+      type = types.bool;
+      default = groupDefault id;
+      defaultText = literalExpression "catalog default for the selected desktop preset (${
+        lib.concatStringsSep ", " (lib.mapAttrsToList (p: v: "${p}: ${lib.boolToString v}") g.defaults)
+      })";
+      description = ''
+        ${g.name}: ${g.description}
 
-          The default follows the selected desktop's preset; setting this
-          option explicitly keeps the choice when the desktop changes.
-          Disabling a group removes its contributions while shared required
-          components stay.
-        '';
-      };
+        The default follows the selected desktop's preset; setting this
+        option explicitly keeps the choice when the desktop changes.
+        Disabling a group removes its contributions while shared required
+        components stay.
+      '';
     };
+  };
 
   displayType = types.submodule {
     options = {
@@ -227,8 +224,11 @@ in
               type = types.enum (
                 builtins.attrNames (lib.filterAttrs (_: f: f.category == category) fontCatalog.fonts)
               );
-              default = toolkits.desktops.${cfg.desktop}.defaultFonts.${category} or fontCatalog.defaults.${category};
-              defaultText = literalExpression "the desktop's own font, else ${builtins.toJSON fontCatalog.defaults.${category}}";
+              default =
+                toolkits.desktops.${cfg.desktop}.defaultFonts.${category} or fontCatalog.defaults.${category};
+              defaultText = literalExpression "the desktop's own font, else ${
+                builtins.toJSON fontCatalog.defaults.${category}
+              }";
               description = ''
                 ${what} from Rot's font catalog (`rot theme fonts`,
                 docs/fonts.md); its package is installed and it becomes the
@@ -387,46 +387,44 @@ in
   };
 
   config = {
-    assertions =
-      [
-        {
-          assertion = supportedSystem;
-          message = "Rot supports x86-64 UEFI PCs (nixpkgs.hostPlatform = \"x86_64-linux\", rot.platform = \"pc\"), Apple Silicon Macs (\"aarch64-linux\", rot.platform = \"apple-silicon\") and virtual machines on either (rot.platform = \"vm\"); this configuration's nixpkgs.hostPlatform is ${system}.";
-        }
-        {
-          assertion = builtins.elem system desktop.platforms;
-          message = "rot.desktop = \"${cfg.desktop}\" is not available on ${system}.";
-        }
-        {
-          assertion = themeApplicable cfg.appearance.theme;
-          message = "rot.appearance.theme = \"${cfg.appearance.theme}\" is not offered for the ${desktop.name} profile (available: ${lib.concatStringsSep ", " desktop.themes}).";
-        }
-        {
-          assertion = supportedSystem -> cfg.platform == "apple-silicon" -> system == "aarch64-linux";
-          message = "rot.platform = \"apple-silicon\" requires nixpkgs.hostPlatform = \"aarch64-linux\".";
-        }
-        {
-          assertion = supportedSystem -> cfg.platform == "pc" -> system == "x86_64-linux";
-          message = "rot.platform = \"pc\" targets x86-64 UEFI PCs; use nixpkgs.hostPlatform = \"x86_64-linux\".";
-        }
-        {
-          assertion = cfg.hardware.nvidia != "none" -> system == "x86_64-linux";
-          message = "rot.hardware.nvidia is only supported on x86-64 PCs.";
-        }
-        {
-          assertion =
-            cfg.hardware.machine == null
-            || catalog.machines.${cfg.hardware.machine}.platform == cfg.platform;
-          message = "rot.hardware.machine = \"${toString cfg.hardware.machine}\" belongs to a different platform than rot.platform = \"${cfg.platform}\".";
-        }
-      ]
-      ++ lib.mapAttrsToList (id: g: {
-        assertion = cfg.groups.${id}.enable -> groupApplicable g;
-        message =
-          if !(builtins.elem system g.platforms) then
-            "rot.groups.${id} (${g.name}) is not available on ${system}."
-          else
-            "rot.groups.${id} (${g.name}) needs a graphical desktop; rot.desktop = \"console\". Choose a graphical desktop or disable the group.";
-      }) catalog.groups;
+    assertions = [
+      {
+        assertion = supportedSystem;
+        message = "Rot supports x86-64 UEFI PCs (nixpkgs.hostPlatform = \"x86_64-linux\", rot.platform = \"pc\"), Apple Silicon Macs (\"aarch64-linux\", rot.platform = \"apple-silicon\") and virtual machines on either (rot.platform = \"vm\"); this configuration's nixpkgs.hostPlatform is ${system}.";
+      }
+      {
+        assertion = builtins.elem system desktop.platforms;
+        message = "rot.desktop = \"${cfg.desktop}\" is not available on ${system}.";
+      }
+      {
+        assertion = themeApplicable cfg.appearance.theme;
+        message = "rot.appearance.theme = \"${cfg.appearance.theme}\" is not offered for the ${desktop.name} profile (available: ${lib.concatStringsSep ", " desktop.themes}).";
+      }
+      {
+        assertion = supportedSystem -> cfg.platform == "apple-silicon" -> system == "aarch64-linux";
+        message = "rot.platform = \"apple-silicon\" requires nixpkgs.hostPlatform = \"aarch64-linux\".";
+      }
+      {
+        assertion = supportedSystem -> cfg.platform == "pc" -> system == "x86_64-linux";
+        message = "rot.platform = \"pc\" targets x86-64 UEFI PCs; use nixpkgs.hostPlatform = \"x86_64-linux\".";
+      }
+      {
+        assertion = cfg.hardware.nvidia != "none" -> system == "x86_64-linux";
+        message = "rot.hardware.nvidia is only supported on x86-64 PCs.";
+      }
+      {
+        assertion =
+          cfg.hardware.machine == null || catalog.machines.${cfg.hardware.machine}.platform == cfg.platform;
+        message = "rot.hardware.machine = \"${toString cfg.hardware.machine}\" belongs to a different platform than rot.platform = \"${cfg.platform}\".";
+      }
+    ]
+    ++ lib.mapAttrsToList (id: g: {
+      assertion = cfg.groups.${id}.enable -> groupApplicable g;
+      message =
+        if !(builtins.elem system g.platforms) then
+          "rot.groups.${id} (${g.name}) is not available on ${system}."
+        else
+          "rot.groups.${id} (${g.name}) needs a graphical desktop; rot.desktop = \"console\". Choose a graphical desktop or disable the group.";
+    }) catalog.groups;
   };
 }

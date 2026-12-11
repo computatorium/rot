@@ -51,9 +51,7 @@ in
   # Image identity. iso-image.nix defines image.baseName with a plain
   # (normal-priority) definition naming it "nixos-..."; mkForce replaces
   # that single value.
-  image.baseName = lib.mkForce "rot-${version}-pc${
-    lib.optionalString config.rot.installer.offline.enable "-offline"
-  }-x86_64-linux";
+  image.baseName = lib.mkForce "rot-${version}-pc${lib.optionalString config.rot.installer.offline.enable "-offline"}-x86_64-linux";
 
   # The volume label is how stage 1 finds the boot medium
   # (/dev/disk/by-label/<volumeID>); iso-image.nix asserts the ISO 9660

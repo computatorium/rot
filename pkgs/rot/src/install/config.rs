@@ -1,6 +1,5 @@
 //! No secret is ever written to these files.
 
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use anyhow::{Context, Result, bail};
@@ -389,6 +388,7 @@ fn rot_nix(i: &HostInputs<'_>) -> String {
     } else if c.hardware.bluetooth == Some(false) && i.rec.bluetooth.value {
         lines.push("  hardware.bluetooth.enable = false;".to_string());
     }
+    lines.extend(hardware::rot_nix_lines(&hw));
 
     let mut s = String::new();
     s.push_str(ROT_NIX_HEADER);
@@ -594,13 +594,4 @@ pub fn flake_lock(release: &Release) -> Result<Option<String>> {
     let mut s = serde_json::to_string_pretty(&lock).context("serializing flake.lock")?;
     s.push('\n');
     Ok(Some(s))
-}
-
-pub fn enabled_group_names(catalog: &Catalog, enabled: &BTreeSet<String>) -> Vec<String> {
-    catalog
-        .groups
-        .iter()
-        .filter(|g| enabled.contains(&g.id))
-        .map(|g| g.name.clone())
-        .collect()
 }

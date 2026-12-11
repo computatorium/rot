@@ -86,9 +86,9 @@ let
       check =
         v:
         builtins.isAttrs v
-        && lib.all (
-          l: builtins.isList l && lib.all (r: builtins.isString r || builtins.isAttrs r) l
-        ) (builtins.attrValues v);
+        && lib.all (l: builtins.isList l && lib.all (r: builtins.isString r || builtins.isAttrs r) l) (
+          builtins.attrValues v
+        );
       expect = ''an object of repository lists, for example { "ubuntu": [ "ppa:owner/name" ] }'';
     };
     packages = {
@@ -242,10 +242,13 @@ in
         palette = setting "appearance.palette";
         accent = setting "appearance.accent";
         mode = setting "appearance.mode";
-        fonts = lib.genAttrs (fontCategories ++ [
-          "size"
-          "coverage"
-        ]) (k: setting "appearance.fonts.${k}");
+        fonts = lib.genAttrs (
+          fontCategories
+          ++ [
+            "size"
+            "coverage"
+          ]
+        ) (k: setting "appearance.fonts.${k}");
       };
       boot.splash = setting "boot.splash";
       hardware = {

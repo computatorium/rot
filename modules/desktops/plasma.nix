@@ -73,8 +73,7 @@ let
 
   inherit (full.look) fonts;
   # QFont::toString in Qt 5 form, which Qt 6 reads as well.
-  qtFont =
-    family: size: "${full.checkName "font" family},${toString size},-1,5,50,0,0,0,0,0";
+  qtFont = family: size: "${full.checkName "font" family},${toString size},-1,5,50,0,0,0,0,0";
   uiFont = qtFont fonts.font fonts.fontSize;
   rendering = full.themeLib.fontRendering cfg.hardware.internalDisplay;
 

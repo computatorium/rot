@@ -49,6 +49,15 @@ pub fn read_opt(path: &Path) -> Result<Option<String>> {
     }
 }
 
+/// Read a file's bytes, returning `None` if it does not exist.
+pub fn read_bytes_opt(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(b) => Ok(Some(b)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
 /// Read a sysfs/procfs attribute, trimmed; `None` when absent or unreadable.
 pub fn read_attr(path: impl AsRef<Path>) -> Option<String> {
     fs::read(path.as_ref()).ok().map(|b| {

@@ -239,10 +239,11 @@ $ rot option rot.groups.office.enable
 $ rot option 'fileSystems."/boot".device'
 ```
 
-It evaluates your configuration offline and needs no root. Naming a set of
-options (`rot option services.openssh`) lists the options in it. Options
-themselves go in `configuration.nix`; `man configuration.nix` and
-search.nixos.org list them all.
+It evaluates your configuration, offline unless an input is not downloaded
+yet, and needs no root. Naming a set of options (`rot option
+services.openssh`) lists the options in it. Options themselves go in
+`configuration.nix`; `man configuration.nix` and search.nixos.org list them
+all.
 
 Every generation built by `rot` records the exact host flake source it was
 built from (`<generation>/rot/host-source`, including `flake.lock`). That is
@@ -390,9 +391,9 @@ returns to the desktop's default. `rot theme show` prints what is in effect.
 | `rot install NAME...` / `rot remove NAME...` | Adds Nixpkgs packages to `rot.json` or removes them, checks the names, builds and prepares the next boot. |
 | `rot list packages\|desktops\|themes\|machines` | What `rot install` added, or the choices for `rot set`, marking the configured one. |
 | `rot get [SETTING]` | Shows each setting in `rot.json` next to its value in the active (and, if different, next-boot) system, and whether `rot.json` has changes that are not built yet. |
-| `rot set SETTING VALUE` / `rot unset SETTING` | Changes `desktop`, `theme`, `palette`, `accent`, `mode`, `splash`, `machine`, `nvidia`, `laptop`, `updates` or `update-schedule` in `rot.json` (or returns it to the default), checks the value, builds and prepares the next boot. |
+| `rot set SETTING VALUE` / `rot unset SETTING` | Changes `desktop`, `theme`, `palette`, `accent`, `mode`, `font`, `mono-font`, `serif-font`, `emoji-font`, `font-size`, `font-coverage`, `splash`, `machine`, `nvidia`, `laptop`, `updates` or `update-schedule` in `rot.json` (or returns it to the default), checks the value, builds and prepares the next boot. |
 | `rot group list\|enable\|disable\|reset` | Lists the application groups with their state and its origin, or turns groups on, off, or back to the desktop's default; builds and prepares the next boot. |
-| `rot option NAME` | Explains any NixOS option of this host: type, current value, default, example, where it is declared and where it is set. Offline. |
+| `rot option NAME` | Explains any NixOS option of this host: type, current value, default, example, where it is declared and where it is set. Offline unless an input is not downloaded yet. |
 | `rot edit [FILE]` | Opens `configuration.nix` (or `rot` for `rot.json`, `rot.nix`, `hardware`, `flake`, or any path inside the host flake) in `$VISUAL`/`$EDITOR` (default `nano`). Root-owned files are edited with `sudo -e`, so the editor itself never runs as root. A saved `rot.json` is checked at once. |
 | `rot build [--diff]` | Builds the host system from the locked flake without activating it. Prints the result path; `--diff` lists package changes against the active system. |
 | `rot apply` | Builds your edits of `/etc/nixos` and makes them the next-boot default. |

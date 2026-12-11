@@ -210,10 +210,6 @@ pub fn run(ctx: &Ctx, command: PkgCommand) -> Result<()> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Data published by the group module
-// ---------------------------------------------------------------------------
-
 /// One entry of `/etc/rot/foreign/distros.json`.
 #[derive(Clone, Debug)]
 pub struct Distro {
@@ -616,10 +612,6 @@ pub fn current_user() -> Option<String> {
     Some(name.to_string_lossy().into_owned())
 }
 
-// ---------------------------------------------------------------------------
-// Names
-// ---------------------------------------------------------------------------
-
 /// Distribution ids are file and container name components.
 pub fn valid_distro_id(id: &str) -> bool {
     !id.is_empty()
@@ -720,10 +712,6 @@ fn set_foreign_lists(doc: &mut Document, lists: &Lists) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Privilege policy
-// ---------------------------------------------------------------------------
-
 fn refuse_sudo() -> Result<()> {
     if tools::is_root() && std::env::var_os("SUDO_USER").is_some() {
         return Err(usage(
@@ -743,10 +731,6 @@ fn require_user(what: &str) -> Result<()> {
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// add / remove
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Op {
@@ -911,10 +895,6 @@ fn sync_after_switch<'a>(ctx: &Ctx, ids: impl IntoIterator<Item = &'a String>) -
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// list
-// ---------------------------------------------------------------------------
-
 fn list() -> Result<()> {
     let Some(distros) = load_distros()? else {
         println!("Packages from other distributions are not enabled on this system.");
@@ -1072,10 +1052,6 @@ fn describe_state(id: &str, declared: Option<&Declared>) -> Vec<String> {
     }
     out
 }
-
-// ---------------------------------------------------------------------------
-// search / sync / upgrade
-// ---------------------------------------------------------------------------
 
 /// Run `rot-foreign-sync <flags> <distro>` as the invoking user, attached
 /// to the terminal.
@@ -1298,10 +1274,6 @@ fn upgrade(ctx: &Ctx, distro: Option<&str>, dry_run: bool) -> Result<()> {
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// review / clean
-// ---------------------------------------------------------------------------
 
 fn review(ctx: &Ctx, distro: &str, package: &str) -> Result<()> {
     require_user("review")?;

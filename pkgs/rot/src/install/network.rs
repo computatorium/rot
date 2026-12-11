@@ -45,24 +45,22 @@ impl NetStatus {
 
 /// Split one line of `nmcli -t` output (':' separated, '\:' escaped).
 fn split_terse(line: &str) -> Vec<String> {
-    let mut out = vec![String::new()];
+    let mut out = Vec::new();
+    let mut field = String::new();
     let mut chars = line.chars();
     while let Some(c) = chars.next() {
         match c {
-            '\\' => {
-                if let Some(n) = chars.next() {
-                    out.last_mut().expect("non-empty").push(n);
-                }
-            }
-            ':' => out.push(String::new()),
-            c => out.last_mut().expect("non-empty").push(c),
+            '\\' => field.extend(chars.next()),
+            ':' => out.push(std::mem::take(&mut field)),
+            c => field.push(c),
         }
     }
+    out.push(field);
     out
 }
 
 pub fn status(cancel: &CancelToken) -> NetStatus {
-    let nmcli = match Cmd::tool("nmcli") {
+    let nmcli = match Cmd::tool("nmcli").and_then(|c| c.timeout(15)) {
         Ok(c) => c,
         Err(e) => {
             return NetStatus {
@@ -115,5 +113,17 @@ pub fn status(cancel: &CancelToken) -> NetStatus {
         connectivity,
         devices,
         error,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn split_terse_unescapes() {
+        assert_eq!(
+            super::split_terse(r"wlan0:wifi:connected:Cafe\: Guest"),
+            ["wlan0", "wifi", "connected", "Cafe: Guest"]
+        );
+        assert_eq!(super::split_terse(""), [""]);
     }
 }

@@ -35,7 +35,10 @@ let
   matches = re: s: builtins.match re s != null;
   checked =
     name: re: value:
-    if matches re value then value else throw "installer/bootstrap: ${name} has an unexpected form: ${value}";
+    if matches re value then
+      value
+    else
+      throw "installer/bootstrap: ${name} has an unexpected form: ${value}";
 
   files = {
     PC_ISO = "rot-${version}-pc-x86_64-linux.iso";
@@ -57,9 +60,7 @@ let
     else
       checksums;
 
-  assignments = lib.concatStrings (
-    lib.mapAttrsToList (name: value: "${name}='${value}'\n") header
-  );
+  assignments = lib.concatStrings (lib.mapAttrsToList (name: value: "${name}='${value}'\n") header);
 
   fileEntries = lib.concatStrings (
     lib.mapAttrsToList (key: file: "entry ${lib.escapeShellArg file} ${key}\n") files

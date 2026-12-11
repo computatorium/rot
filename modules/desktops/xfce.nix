@@ -65,11 +65,20 @@ let
       r = full.themeLib.fontRendering cfg.hardware.internalDisplay;
       typed =
         channel: property: type: value:
-        full.xfconf { inherit channel property type value; };
+        full.xfconf {
+          inherit
+            channel
+            property
+            type
+            value
+            ;
+        };
     in
     [
       (prop "xsettings" "/Gtk/FontName" "${ui} ${toString f.fontSize}")
-      (prop "xsettings" "/Gtk/MonospaceFontName" "${full.checkName "monospace font" f.monoFont} ${toString f.fontSize}")
+      (prop "xsettings" "/Gtk/MonospaceFontName"
+        "${full.checkName "monospace font" f.monoFont} ${toString f.fontSize}"
+      )
       (prop "xfwm4" "/general/title_font" "${ui} Bold ${toString (lib.max 6 (f.fontSize - 1))}")
       (typed "xsettings" "/Xft/Antialias" "int" "1")
       (typed "xsettings" "/Xft/Hinting" "int" (if r.hidpi then "0" else "1"))

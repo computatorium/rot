@@ -208,7 +208,9 @@ let
       parts = lib.splitString "/" f;
     in
     f != ""
-    && lib.all (c: c != "" && c != "." && c != ".." && builtins.match "[A-Za-z0-9._@+-]+" c != null) parts;
+    && lib.all (
+      c: c != "" && c != "." && c != ".." && builtins.match "[A-Za-z0-9._@+-]+" c != null
+    ) parts;
 
   checkFiles =
     what: attrs:

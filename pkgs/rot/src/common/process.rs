@@ -19,6 +19,8 @@ use super::cancel::CancelToken;
 use super::secret::Secret;
 use super::tools;
 
+pub const NIX_FEATURES: [&str; 2] = ["--extra-experimental-features", "nix-command flakes"];
+
 /// How a command gains root privileges, if it needs them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Elevation {
@@ -114,6 +116,11 @@ impl Cmd {
     /// A command for a packaged tool, resolved with [`tools::require`].
     pub fn tool(name: &str) -> Result<Self> {
         Ok(Self::path(tools::require(name)?))
+    }
+
+    /// `nix` with the flake commands enabled, whatever nix.conf says.
+    pub fn nix() -> Result<Self> {
+        Ok(Self::tool("nix")?.args(NIX_FEATURES))
     }
 
     /// A command for an explicit executable path.

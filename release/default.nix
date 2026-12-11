@@ -30,8 +30,9 @@ let
 
   missing =
     lib.optional (release.flakeUrl == null) "flakeUrl (release/prepare.sh)"
-    ++ lib.optional (lib.any (v: v == null) (lib.attrValues release.asahiInstaller))
-      "asahiInstaller (release/pin-asahi-installer.sh)";
+    ++ lib.optional (lib.any (v: v == null) (
+      lib.attrValues release.asahiInstaller
+    )) "asahiInstaller (release/pin-asahi-installer.sh)";
 
   iso = configuration: {
     name = configuration.config.image.fileName;
@@ -59,8 +60,7 @@ let
   scripts = bootstrap { inherit pkgs release checksums; };
 
   problems =
-    missing
-    ++ lib.optional (sourceInfo.rev == null) "a clean Git commit (the source has no revision)";
+    missing ++ lib.optional (sourceInfo.rev == null) "a clean Git commit (the source has no revision)";
 in
 if problems != [ ] then
   runCommand "rot-${version}-release-incomplete" { } ''
@@ -71,14 +71,14 @@ if problems != [ ] then
     exit 1
   ''
 else
-runCommand "rot-${version}-release" { nativeBuildInputs = [ pkgs.jq ]; } ''
-  mkdir -p $out
-  for path in ${images}/* ${scripts}/*; do
-    ln -s "$(readlink -f "$path")" "$out/''${path##*/}"
-  done
-  cp ${checksums} $out/checksums.json
-  jq -r '.files | to_entries[] | "\(.value.sha256)  \(.key)"' $out/checksums.json > sums
-  (cd $out && sha256sum --quiet -c "$NIX_BUILD_TOP/sums")
-  [ "$(jq '.files | length' $out/checksums.json)" -eq "$(find ${images}/ -mindepth 1 | wc -l)" ]
-  [ -f $out/install ]
-''
+  runCommand "rot-${version}-release" { nativeBuildInputs = [ pkgs.jq ]; } ''
+    mkdir -p $out
+    for path in ${images}/* ${scripts}/*; do
+      ln -s "$(readlink -f "$path")" "$out/''${path##*/}"
+    done
+    cp ${checksums} $out/checksums.json
+    jq -r '.files | to_entries[] | "\(.value.sha256)  \(.key)"' $out/checksums.json > sums
+    (cd $out && sha256sum --quiet -c "$NIX_BUILD_TOP/sums")
+    [ "$(jq '.files | length' $out/checksums.json)" -eq "$(find ${images}/ -mindepth 1 | wc -l)" ]
+    [ -f $out/install ]
+  ''

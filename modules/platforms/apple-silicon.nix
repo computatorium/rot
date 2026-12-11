@@ -311,9 +311,7 @@ in
     # sets `wantedBy` at normal priority; remove this block when Rot moves to
     # a release that contains the upstream fix.
     (lib.mkIf
-      (
-        config.networking.networkmanager.enable && config.networking.networkmanager.wifi.backend == "iwd"
-      )
+      (config.networking.networkmanager.enable && config.networking.networkmanager.wifi.backend == "iwd")
       {
         systemd.services.iwd.wantedBy = lib.mkForce [ ];
         boot.kernelModules = [ "pkcs8_key_parser" ];
@@ -345,7 +343,8 @@ in
         }
         {
           assertion =
-            config.boot.loader.systemd-boot.enable -> config.boot.loader.systemd-boot.xbootldrMountPoint == null;
+            config.boot.loader.systemd-boot.enable
+            -> config.boot.loader.systemd-boot.xbootldrMountPoint == null;
           message = ''
             boot.loader.systemd-boot.xbootldrMountPoint is not supported on Apple Silicon:
             systemd-boot would install m1n1/boot.bin on the XBOOTLDR partition, but the

@@ -361,14 +361,6 @@ impl Catalog {
         self.machines.iter().find(|m| m.id == id)
     }
 
-    pub fn category_name<'a>(&'a self, id: &'a str) -> &'a str {
-        self.categories
-            .iter()
-            .find(|c| c.id == id)
-            .map(|c| c.name.as_str())
-            .unwrap_or(id)
-    }
-
     pub fn default_desktop(&self, system: &str) -> Option<&Desktop> {
         self.desktop("sway")
             .filter(|d| d.supports(system))

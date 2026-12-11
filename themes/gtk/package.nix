@@ -38,7 +38,9 @@ let
   }) look.modes;
 
   # gtk-dark.css: the dark variant where the palette has one.
-  darkRoles = look.roles (if builtins.elem "dark" look.modes then "dark" else builtins.head look.modes);
+  darkRoles = look.roles (
+    if builtins.elem "dark" look.modes then "dark" else builtins.head look.modes
+  );
 
   # A state colour as text on the background: itself when readable,
   # otherwise the text colour.
@@ -317,8 +319,7 @@ let
           ${glyph.${button} s.fg}</draw_ops>
         '';
       allButtonOps = lib.concatMapStrings (
-        b:
-        lib.concatMapStrings (s: buttonOps b s true + buttonOps b s false) (builtins.attrNames states)
+        b: lib.concatMapStrings (s: buttonOps b s true + buttonOps b s false) (builtins.attrNames states)
       ) buttons;
       buttonLines =
         focused:
@@ -328,26 +329,37 @@ let
             <button function="${b}" state="${s}" draw_ops="${opsName b s focused}"/>
           '') (builtins.attrNames states)
         ) buttons;
-      frameStyle =
-        styleName: geometry: focused: withBorder:
-        ''
-          <frame_style name="${styleName}" geometry="${geometry}">
-            <piece position="entire_background" draw_ops="background"/>
-            <piece position="titlebar" draw_ops="titlebar_separator"/>
-            <piece position="title" draw_ops="title_${focusName focused}"/>
-            ${lib.optionalString withBorder ''<piece position="overlay" draw_ops="border_${focusName focused}"/>''}
-          ${buttonLines focused}</frame_style>
-        '';
+      frameStyle = styleName: geometry: focused: withBorder: ''
+        <frame_style name="${styleName}" geometry="${geometry}">
+          <piece position="entire_background" draw_ops="background"/>
+          <piece position="titlebar" draw_ops="titlebar_separator"/>
+          <piece position="title" draw_ops="title_${focusName focused}"/>
+          ${lib.optionalString withBorder ''<piece position="overlay" draw_ops="border_${focusName focused}"/>''}
+        ${buttonLines focused}</frame_style>
+      '';
       styleSet = setName: prefix: ''
         <frame_style_set name="${setName}">
-          ${lib.concatMapStrings (
-            resize:
-            lib.concatMapStrings (focus: ''
-              <frame focus="${focus}" state="normal" resize="${resize}" style="${prefix}_${
-                if focus == "yes" then "focused" else "unfocused"
-              }"/>
-            '') [ "yes" "no" ]
-          ) [ "both" "none" "vertical" "horizontal" ]}
+          ${lib.concatMapStrings
+            (
+              resize:
+              lib.concatMapStrings
+                (focus: ''
+                  <frame focus="${focus}" state="normal" resize="${resize}" style="${prefix}_${
+                    if focus == "yes" then "focused" else "unfocused"
+                  }"/>
+                '')
+                [
+                  "yes"
+                  "no"
+                ]
+            )
+            [
+              "both"
+              "none"
+              "vertical"
+              "horizontal"
+            ]
+          }
           <frame focus="yes" state="maximized" style="${prefix}_max_focused"/>
           <frame focus="no" state="maximized" style="${prefix}_max_unfocused"/>
           <frame focus="yes" state="shaded" style="${prefix}_focused"/>

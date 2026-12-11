@@ -31,10 +31,6 @@ impl Origin {
     pub fn line(&self) -> String {
         format!("{}: {}", self.tag(), self.reason())
     }
-
-    pub fn is_changed(&self) -> bool {
-        matches!(self, Origin::Changed(_))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

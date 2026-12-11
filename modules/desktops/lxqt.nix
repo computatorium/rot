@@ -117,7 +117,8 @@ let
         { cat ${themeTree}/${mode}/lxqt-general.conf; echo; cat ${escapeShellArg palette}; } >"$out"
       '';
 
-  gtkTheme = mode: if isNative then "Adwaita" else full.checkName "GTK theme" (full.names mode).gtkTheme;
+  gtkTheme =
+    mode: if isNative then "Adwaita" else full.checkName "GTK theme" (full.names mode).gtkTheme;
   gtkIcons =
     mode:
     if isNative then
@@ -246,7 +247,8 @@ in
         # `login` PAM stack that SDDM includes.
         services.gnome.gnome-keyring.enable = lib.mkDefault true;
         xdg.portal.config.lxqt."org.freedesktop.impl.portal.Secret" =
-          lib.mkIf config.services.gnome.gnome-keyring.enable [ "gnome-keyring" ];
+          lib.mkIf config.services.gnome.gnome-keyring.enable
+            [ "gnome-keyring" ];
 
         assertions = [
           {

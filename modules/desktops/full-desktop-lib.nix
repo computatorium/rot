@@ -138,7 +138,13 @@ let
       fail "unsupported xfconf type ${builtins.toJSON type} for ${channel} ${property}"
     else if !(builtins.isString value) || !(plainText value) || value == "" then
       fail "the value of ${channel} ${property} must be a non-empty single-line string"
-    else if type == "bool" && !(builtins.elem value [ "true" "false" ]) then
+    else if
+      type == "bool"
+      && !(builtins.elem value [
+        "true"
+        "false"
+      ])
+    then
       fail "the bool value of ${channel} ${property} must be \"true\" or \"false\""
     else if type == "int" && !(matches "-?[0-9]+" value) then
       fail "the int value of ${channel} ${property} must be decimal digits"
@@ -163,7 +169,10 @@ let
       ids = map entryId entries;
       dups = lib.unique (filter (i: lib.count (j: j == i) ids > 1) ids);
     in
-    if dups == [ ] then entries else fail "${what}: settings listed twice: ${concatStringsSep ", " dups}";
+    if dups == [ ] then
+      entries
+    else
+      fail "${what}: settings listed twice: ${concatStringsSep ", " dups}";
 
   gsettingsLine =
     e: "${e.schema}\t${e.key}\t${if e.value == null then "@upstream" else gvariantText e.value}\n";
@@ -233,18 +242,15 @@ let
       xs = ofKind "xfconf" (checkUnique "xfconf defaults" entries);
       byChannel = lib.groupBy (e: e.channel) xs;
     in
-    lib.mapAttrs (
-      channel: es:
-      ''
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!-- Rot ${cfg.appearance.palette} ${systemMode} defaults; user settings in ~/.config/xfce4 take precedence. -->
-        <channel name="${channel}" version="1.0">
-        ${renderProperties "  " (
-          map (e: e // { parts = filter (p: p != "") (lib.splitString "/" e.property); }) es
-        )}
-        </channel>
-      ''
-    ) byChannel;
+    lib.mapAttrs (channel: es: ''
+      <?xml version="1.0" encoding="UTF-8"?>
+      <!-- Rot ${cfg.appearance.palette} ${systemMode} defaults; user settings in ~/.config/xfce4 take precedence. -->
+      <channel name="${channel}" version="1.0">
+      ${renderProperties "  " (
+        map (e: e // { parts = filter (p: p != "") (lib.splitString "/" e.property); }) es
+      )}
+      </channel>
+    '') byChannel;
 
   # Compiled schemas of the packages a profile writes to, for build-time
   # validation and as a fallback for sessions whose environment does not
@@ -297,8 +303,7 @@ let
         printf '%s' ${escapeShellArg (concatMapStrings xfconfLine (xEntries mode))} > "$out/${mode}/xfconf.tsv"
         ${concatStringsSep "\n" (
           lib.mapAttrsToList (
-            rel: src:
-            "copy_file ${escapeShellArg "${src}"} ${escapeShellArg "${mode}/${checkFile mode rel}"}"
+            rel: src: "copy_file ${escapeShellArg "${src}"} ${escapeShellArg "${mode}/${checkFile mode rel}"}"
           ) (files mode)
         )}
         ${concatMapStrings (
@@ -334,23 +339,23 @@ let
           }
 
           ${lib.optionalString usesGsettings ''
-          check_gsetting() {
-            local schema="$1" key="$2" value="$3" keys
-            if ! keys=$(GSETTINGS_SCHEMA_DIR=${schemaDir} ${lib.getExe' pkgs.glib "gsettings"} list-keys "$schema" 2>&1); then
-              echo "rot-desktop-${name}: GSettings schema $schema is not provided by the schema packages: $keys" >&2
-              exit 1
-            fi
-            if ! grep -qxF -- "$key" <<<"$keys"; then
-              echo "rot-desktop-${name}: GSettings schema $schema has no key $key" >&2
-              exit 1
-            fi
-            if [ "$value" != @upstream ] &&
-              ! GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR=${schemaDir} \
-                ${lib.getExe' pkgs.glib "gsettings"} set "$schema" "$key" "$value"; then
-              echo "rot-desktop-${name}: $value is not a valid value for $schema $key" >&2
-              exit 1
-            fi
-          }
+            check_gsetting() {
+              local schema="$1" key="$2" value="$3" keys
+              if ! keys=$(GSETTINGS_SCHEMA_DIR=${schemaDir} ${lib.getExe' pkgs.glib "gsettings"} list-keys "$schema" 2>&1); then
+                echo "rot-desktop-${name}: GSettings schema $schema is not provided by the schema packages: $keys" >&2
+                exit 1
+              fi
+              if ! grep -qxF -- "$key" <<<"$keys"; then
+                echo "rot-desktop-${name}: GSettings schema $schema has no key $key" >&2
+                exit 1
+              fi
+              if [ "$value" != @upstream ] &&
+                ! GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR=${schemaDir} \
+                  ${lib.getExe' pkgs.glib "gsettings"} set "$schema" "$key" "$value"; then
+                echo "rot-desktop-${name}: $value is not a valid value for $schema $key" >&2
+                exit 1
+              fi
+            }
           ''}
 
           ${concatMapStrings buildMode modes}

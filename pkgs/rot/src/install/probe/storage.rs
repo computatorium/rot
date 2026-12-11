@@ -178,7 +178,7 @@ pub fn lsblk(device: Option<&str>, cancel: &CancelToken) -> Result<Vec<BlockDev>
     if let Some(d) = device {
         cmd = cmd.arg(d);
     }
-    let out = cmd.run_checked(cancel, "lsblk")?;
+    let out = cmd.timeout(30)?.run_checked(cancel, "lsblk")?;
     parse_lsblk(&out.stdout_str())
 }
 

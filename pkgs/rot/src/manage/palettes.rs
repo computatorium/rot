@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-pub const PALETTES_JSON: &str = "/etc/rot/palettes.json";
+pub use crate::install::palettes::PALETTES_JSON;
 pub const CURRENT_APPEARANCE: &str = "/run/current-system/rot/appearance.json";
 
 #[derive(Clone, Debug, Deserialize)]

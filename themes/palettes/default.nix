@@ -130,7 +130,9 @@ let
     let
       ok = filter (c: colors.contrast c bg >= 4.5) candidates;
       all = candidates ++ fallback;
-      best = lib.foldl' (a: b: if colors.contrast b bg > colors.contrast a bg then b else a) (head all) all;
+      best = lib.foldl' (
+        a: b: if colors.contrast b bg > colors.contrast a bg then b else a
+      ) (head all) all;
     in
     if ok != [ ] then head ok else best;
 
@@ -148,7 +150,13 @@ let
       surface = c.base01;
       separator = c.base02;
       unfocused = c.base03;
-      muted = readableOn background [ c.base04 (colors.mix c.base04 text 0.5) ] [ text ];
+      muted =
+        readableOn background
+          [
+            c.base04
+            (colors.mix c.base04 text 0.5)
+          ]
+          [ text ];
       selectionText = readableOn selection [ text c.base07 background ] [ "#000000" "#ffffff" ];
       urgent = c.base08;
       urgentText = on c.base08;
@@ -251,11 +259,14 @@ let
       focused = color;
       inherit accentText;
       # The accent as text or line on the background, made readable.
-      accentFg = readableOn own.background [
-        color
-        (colors.mix color own.text 0.35)
-        (colors.mix color own.text 0.7)
-      ] [ own.text ];
+      accentFg =
+        readableOn own.background
+          [
+            color
+            (colors.mix color own.text 0.35)
+            (colors.mix color own.text 0.7)
+          ]
+          [ own.text ];
     }
     // lib.optionalAttrs explicit {
       selection = color;
@@ -336,9 +347,9 @@ let
           ]
         else
           [
-            ''rot.appearance.palette = ${builtins.toJSON palette} is not a known palette${
+            "rot.appearance.palette = ${builtins.toJSON palette} is not a known palette${
               if close == [ ] then "" else " (close matches: ${quoted close})"
-            }. `rot theme list` shows every palette.''
+            }. `rot theme list` shows every palette."
           ];
       accentProblem =
         if parseAccent accent != null then
@@ -383,15 +394,16 @@ let
           ]
         else
           [
-            ''rot.appearance.fonts.${cat} = ${builtins.toJSON id} is not in Rot's font catalog${
+            "rot.appearance.fonts.${cat} = ${builtins.toJSON id} is not in Rot's font catalog${
               if close == [ ] then "" else " (close matches: ${quoted close})"
-            }. `rot theme fonts` lists them; any other installed family can be set with fonts.fontconfig.defaultFonts.''
+            }. `rot theme fonts` lists them; any other installed family can be set with fonts.fontconfig.defaultFonts."
           ]
       ) fontCategories;
       size = fonts.size or null;
-      sizeProblem = lib.optional (
-        size != null && !(builtins.isInt size && size >= fontSizes.min && size <= fontSizes.max)
-      ) "rot.appearance.fonts.size = ${builtins.toJSON size} must be a whole number of points from ${toString fontSizes.min} to ${toString fontSizes.max}.";
+      sizeProblem =
+        lib.optional
+          (size != null && !(builtins.isInt size && size >= fontSizes.min && size <= fontSizes.max))
+          "rot.appearance.fonts.size = ${builtins.toJSON size} must be a whole number of points from ${toString fontSizes.min} to ${toString fontSizes.max}.";
     in
     paletteProblem ++ accentProblem ++ modeProblem ++ fontProblem ++ sizeProblem;
 

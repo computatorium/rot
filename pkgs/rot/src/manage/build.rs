@@ -46,7 +46,7 @@ pub fn build(ctx: &Ctx, diff: bool) -> Result<Built> {
 
     note(format_args!("building {host} from {}", dir.display()));
     // The out link GC-roots the result and gives its path.
-    let cmd = nix::cmd()?
+    let cmd = Cmd::nix()?
         .arg("build")
         .arg(&installable)
         .args([
@@ -165,7 +165,7 @@ pub fn show_diff(ctx: &Ctx, new: &Path) {
         warn("no active system to compare with");
         return;
     }
-    let result = nix::cmd().and_then(|cmd| {
+    let result = Cmd::nix().and_then(|cmd| {
         let cmd = cmd.args(["store", "diff-closures"]).arg(current).arg(new);
         run_attached(ctx, &cmd, "comparing closures")
     });
@@ -337,7 +337,7 @@ pub fn preview(ctx: &Ctx, proposed: Proposed<'_>, mode: Mode) -> Result<()> {
         note(format_args!("already built: {}", t.out.display()));
         show_diff(ctx, &t.out);
     } else {
-        let cmd = nix::cmd()?
+        let cmd = Cmd::nix()?
             .args(["build", "--dry-run", "--no-link"])
             .arg(format!("{}^*", t.drv));
         let out = nix::offline_first(ctx, &cmd)?;

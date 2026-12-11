@@ -106,11 +106,13 @@ let
   windowScale = lib.max 1 (builtins.floor scale);
   # Font rendering (themes/lib.nix fontRendering) and, with a known panel,
   # its DPI and GTK window scale.
-  dpiSettings = (themeLib.fontRendering display).xsettings + optionalString (display != null) ''
-    Xft/DPI ${toString (round (96 * scale * 1024))}
-    Gdk/WindowScalingFactor ${toString windowScale}
-    Gdk/UnscaledDPI ${toString (round (96.0 * scale / windowScale * 1024))}
-  '';
+  dpiSettings =
+    (themeLib.fontRendering display).xsettings
+    + optionalString (display != null) ''
+      Xft/DPI ${toString (round (96 * scale * 1024))}
+      Gdk/WindowScalingFactor ${toString windowScale}
+      Gdk/UnscaledDPI ${toString (round (96.0 * scale / windowScale * 1024))}
+    '';
 
   nativeXsettings =
     m:
@@ -626,7 +628,8 @@ in
         audio = "${pkgs.pavucontrol}/bin/pavucontrol";
         themeFile = bin "rot-x11-theme-file";
         # The enabled groups' default applications (their MIME defaults).
-        browser = if session.groupApps.browser == null then null else session.launch session.groupApps.browser;
+        browser =
+          if session.groupApps.browser == null then null else session.launch session.groupApps.browser;
         files = if session.groupApps.files == null then null else session.launch session.groupApps.files;
       };
     };

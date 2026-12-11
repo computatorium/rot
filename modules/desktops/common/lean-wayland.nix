@@ -108,8 +108,9 @@ let
     // lib.listToAttrs (
       lib.genList (
         i:
-        lib.nameValuePair "${if i < 8 then "regular" else "bright"}${toString (lib.mod i 8)}"
-          t."hexAnsi${toString i}"
+        lib.nameValuePair "${
+          if i < 8 then "regular" else "bright"
+        }${toString (lib.mod i 8)}" t."hexAnsi${toString i}"
       ) 16
     );
 

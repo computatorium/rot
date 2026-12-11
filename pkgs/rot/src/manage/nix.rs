@@ -10,11 +10,6 @@ use crate::common::process::{Cmd, Finished};
 use super::Ctx;
 use super::util::{Cancelled, warn};
 
-/// `nix` with the flake commands enabled, whatever nix.conf says.
-pub fn cmd() -> Result<Cmd> {
-    Ok(Cmd::tool("nix")?.args(["--extra-experimental-features", "nix-command flakes"]))
-}
-
 /// `nix eval --json <installable> --apply <apply> <extra>`, decoded. It
 /// runs offline, and online only when an input is not in the store yet.
 /// Lix's warnings are passed on; a failure carries its final error message.
@@ -25,7 +20,7 @@ pub fn eval_json<T: DeserializeOwned>(
     extra: &[&OsStr],
     what: &str,
 ) -> Result<T> {
-    let cmd = cmd()?
+    let cmd = Cmd::nix()?
         .args(["eval", "--json"])
         .arg(installable)
         .arg("--apply")

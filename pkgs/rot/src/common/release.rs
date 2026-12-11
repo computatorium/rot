@@ -69,6 +69,11 @@ impl ReleaseInfo {
         Self::load_from(Path::new(RELEASE_JSON))
     }
 
+    /// What a built system carries in `<toplevel>/rot/release.json`.
+    pub fn of_generation(toplevel: &Path) -> Result<ReleaseInfo> {
+        Self::load_from(&toplevel.join("rot/release.json"))
+    }
+
     pub fn load_from(path: &Path) -> Result<ReleaseInfo> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading {} (is this a Rot system?)", path.display()))?;

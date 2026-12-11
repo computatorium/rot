@@ -6,5 +6,6 @@ pub mod lock;
 pub mod process;
 pub mod release;
 pub mod secret;
+pub mod text;
 pub mod tools;
 pub mod units;

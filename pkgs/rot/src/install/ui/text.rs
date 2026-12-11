@@ -1,11 +1,8 @@
 //! Widths from unicode-width, breaks on grapheme clusters; nothing here truncates.
 
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
-pub fn width(s: &str) -> usize {
-    UnicodeWidthStr::width(s)
-}
+pub use crate::common::text::{pad, width};
 
 fn clean(s: &str) -> String {
     s.chars()
@@ -100,13 +97,4 @@ pub fn tail_fit(s: &str, max: usize) -> (String, usize) {
         rest = &rest[g.len()..];
     }
     (rest.to_string(), cut)
-}
-
-pub fn pad(s: &str, w: usize) -> String {
-    let cur = width(s);
-    if cur >= w {
-        s.to_string()
-    } else {
-        format!("{s}{}", " ".repeat(w - cur))
-    }
 }

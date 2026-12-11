@@ -49,7 +49,8 @@ let
   # Native renditions replace the tokens with the upstream program's own
   # values; one text serves both modes.
   renderWith =
-    values: text: builtins.replaceStrings (map (k: "@${k}@") (attrNames values)) (attrValues values) text;
+    values: text:
+    builtins.replaceStrings (map (k: "@${k}@") (attrNames values)) (attrValues values) text;
 
   # --- Key bindings and root menu ---------------------------------------
   execute = command: ''<action name="Execute"><command>${escapeXML command}</command></action>'';
@@ -60,8 +61,9 @@ let
   # active; slop (area selection) needs the keyboard, so wait for release.
   afterRelease = command: "/bin/sh -c 'sleep 0.2; exec ${command}'";
 
-  halfScreen = x: ''
-    <action name="UnmaximizeFull"/><action name="MoveResizeTo"><x>${x}</x><y>0</y><width>50%</width><height>100%</height></action>'';
+  halfScreen =
+    x:
+    ''<action name="UnmaximizeFull"/><action name="MoveResizeTo"><x>${x}</x><y>0</y><width>50%</width><height>100%</height></action>'';
 
   keyboard = ''
     <?xml version="1.0" encoding="UTF-8"?>
@@ -70,46 +72,48 @@ let
          window manager has an equivalent. -->
     <keyboard>
       <chainQuitKey>C-g</chainQuitKey>
-    ${concatStrings [
-      (run "W-Return" c.terminal)
-      (run "W-d" c.launcher)
-      (optionalString (c.browser != null) (run "W-b" c.browser))
-      (optionalString (c.files != null) (run "W-n" c.files))
-      (run "W-p" c.displays)
-      (run "W-A-l" c.lock)
-      (run "W-S-e" c.power)
-      (keybind "W-S-c" ''<action name="Reconfigure"/>'')
-      (keybind "W-S-r" ''<action name="Reconfigure"/>'')
-      (keybind "W-space" ''<action name="ShowMenu"><menu>root-menu</menu></action>'')
-      (run "Print" c.screenshotFull)
-      (run "S-Print" (afterRelease c.screenshotArea))
-      (run "W-S-s" (afterRelease c.screenshotArea))
-      (run "C-Print" c.screenshotWindow)
-      (run "XF86AudioRaiseVolume" c.volumeUp)
-      (run "XF86AudioLowerVolume" c.volumeDown)
-      (run "XF86AudioMute" c.volumeMute)
-      (run "XF86AudioMicMute" c.micMute)
-      (run "XF86MonBrightnessUp" c.brightnessUp)
-      (run "XF86MonBrightnessDown" c.brightnessDown)
-      (run "XF86AudioPlay" c.mediaPlay)
-      (run "XF86AudioPause" c.mediaPlay)
-      (run "XF86AudioNext" c.mediaNext)
-      (run "XF86AudioPrev" c.mediaPrevious)
-      (run "XF86Display" c.displays)
-      (keybind "W-S-q" ''<action name="Close"/>'')
-      (keybind "W-f" ''<action name="ToggleFullscreen"/>'')
-      (keybind "W-Up" ''<action name="ToggleMaximize"/>'')
-      (keybind "W-Down" ''<action name="Iconify"/>'')
-      (keybind "W-Left" (halfScreen "0"))
-      (keybind "W-Right" (halfScreen "-0"))
-      (keybind "A-Tab" ''<action name="NextWindow"/>'')
-      (keybind "A-S-Tab" ''<action name="PreviousWindow"/>'')
-      (concatMapStrings (
-        n:
-        keybind "W-${toString n}" ''<action name="GoToDesktop"><to>${toString n}</to></action>''
-        + keybind "W-S-${toString n}" ''<action name="SendToDesktop"><to>${toString n}</to><follow>no</follow></action>''
-      ) (lib.range 1 4))
-    ]}</keyboard>
+    ${
+      concatStrings [
+        (run "W-Return" c.terminal)
+        (run "W-d" c.launcher)
+        (optionalString (c.browser != null) (run "W-b" c.browser))
+        (optionalString (c.files != null) (run "W-n" c.files))
+        (run "W-p" c.displays)
+        (run "W-A-l" c.lock)
+        (run "W-S-e" c.power)
+        (keybind "W-S-c" ''<action name="Reconfigure"/>'')
+        (keybind "W-S-r" ''<action name="Reconfigure"/>'')
+        (keybind "W-space" ''<action name="ShowMenu"><menu>root-menu</menu></action>'')
+        (run "Print" c.screenshotFull)
+        (run "S-Print" (afterRelease c.screenshotArea))
+        (run "W-S-s" (afterRelease c.screenshotArea))
+        (run "C-Print" c.screenshotWindow)
+        (run "XF86AudioRaiseVolume" c.volumeUp)
+        (run "XF86AudioLowerVolume" c.volumeDown)
+        (run "XF86AudioMute" c.volumeMute)
+        (run "XF86AudioMicMute" c.micMute)
+        (run "XF86MonBrightnessUp" c.brightnessUp)
+        (run "XF86MonBrightnessDown" c.brightnessDown)
+        (run "XF86AudioPlay" c.mediaPlay)
+        (run "XF86AudioPause" c.mediaPlay)
+        (run "XF86AudioNext" c.mediaNext)
+        (run "XF86AudioPrev" c.mediaPrevious)
+        (run "XF86Display" c.displays)
+        (keybind "W-S-q" ''<action name="Close"/>'')
+        (keybind "W-f" ''<action name="ToggleFullscreen"/>'')
+        (keybind "W-Up" ''<action name="ToggleMaximize"/>'')
+        (keybind "W-Down" ''<action name="Iconify"/>'')
+        (keybind "W-Left" (halfScreen "0"))
+        (keybind "W-Right" (halfScreen "-0"))
+        (keybind "A-Tab" ''<action name="NextWindow"/>'')
+        (keybind "A-S-Tab" ''<action name="PreviousWindow"/>'')
+        (concatMapStrings (
+          n:
+          keybind "W-${toString n}" ''<action name="GoToDesktop"><to>${toString n}</to></action>''
+          + keybind "W-S-${toString n}" ''<action name="SendToDesktop"><to>${toString n}</to><follow>no</follow></action>''
+        ) (lib.range 1 4))
+      ]
+    }</keyboard>
   '';
 
   item = label: command: ''
@@ -123,17 +127,21 @@ let
          ~/.config/openbox/menu.xml takes its place. -->
     <openbox_menu xmlns="http://openbox.org/3.4/menu">
     <menu id="root-menu" label="Rot">
-    ${concatStrings [
-      (item "Terminal" c.terminal)
-      (item "Applications" c.launcher)
-      (optionalString (c.browser != null) (item "Web browser" c.browser))
-      (optionalString (c.files != null) (item "Files" c.files))
-    ]}<separator/>
-    ${concatStrings [
-      (item "Displays" c.displays)
-      (item "Network" c.network)
-      (item "Sound" c.audio)
-    ]}<separator/>
+    ${
+      concatStrings [
+        (item "Terminal" c.terminal)
+        (item "Applications" c.launcher)
+        (optionalString (c.browser != null) (item "Web browser" c.browser))
+        (optionalString (c.files != null) (item "Files" c.files))
+      ]
+    }<separator/>
+    ${
+      concatStrings [
+        (item "Displays" c.displays)
+        (item "Network" c.network)
+        (item "Sound" c.audio)
+      ]
+    }<separator/>
     <item label="Reload Openbox"><action name="Reconfigure"/></item>
     ${item "Lock" c.lock}<item label="Log out"><action name="Exit"><prompt>no</prompt></action></item>
     ${item "Power" c.power}</menu>
@@ -159,21 +167,25 @@ let
     #-------------------------------------
     # Items, executors and buttons (modules/desktops/openbox.nix)
     panel_items = TE${optionalString ppd "E"}${optionalString laptop "B"}SCP
-    ${executor {
-      command = "${c.volume} get";
-      interval = "2";
-      tooltip = "Click: mixer. Right-click: mute. Scroll: volume.";
-      lclick_command = c.audio;
-      rclick_command = c.volumeMute;
-      uwheel_command = c.volumeUp;
-      dwheel_command = c.volumeDown;
-    }}${optionalString ppd (executor {
-      # Run with sh -c by tint2.
-      command = "echo \"PROFILE $(${c.powerProfile} get)\"";
-      interval = "10";
-      tooltip = "Power profile. Click: next profile.";
-      lclick_command = "${c.powerProfile} next";
-    })}
+    ${
+      executor {
+        command = "${c.volume} get";
+        interval = "2";
+        tooltip = "Click: mixer. Right-click: mute. Scroll: volume.";
+        lclick_command = c.audio;
+        rclick_command = c.volumeMute;
+        uwheel_command = c.volumeUp;
+        dwheel_command = c.volumeDown;
+      }
+    }${
+      optionalString ppd (executor {
+        # Run with sh -c by tint2.
+        command = "echo \"PROFILE $(${c.powerProfile} get)\"";
+        interval = "10";
+        tooltip = "Power profile. Click: next profile.";
+        lclick_command = "${c.powerProfile} next";
+      })
+    }
     button = new
     button_text = POWER
     button_font = @font@ @fontSize@
@@ -206,10 +218,12 @@ let
     urgentText = "#ffffff";
     font = "sans";
     fontSize = "9";
-    barHeightPx = toString (themeLib.sizes {
-      fonts.fontSize = 9;
-      pixelScale = if display == null then 1 else display.scale;
-    }).barHeightPx;
+    barHeightPx =
+      toString
+        (themeLib.sizes {
+          fonts.fontSize = 9;
+          pixelScale = if display == null then 1 else display.scale;
+        }).barHeightPx;
   } tint2Template;
 
   # Openbox's stock theme and fonts.

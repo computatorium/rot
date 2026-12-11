@@ -134,22 +134,21 @@ let
   );
 
   # --- polybar -----------------------------------------------------------
-  rightModules =
-    [
-      "network-wired"
-      "network-wireless"
-      "audio"
-    ]
-    ++ optionals laptop [
-      "backlight"
-      "battery"
-    ]
-    ++ optionals ppd [ "power-profile" ]
-    ++ [
-      "tray"
-      "date"
-      "power"
-    ];
+  rightModules = [
+    "network-wired"
+    "network-wireless"
+    "audio"
+  ]
+  ++ optionals laptop [
+    "backlight"
+    "battery"
+  ]
+  ++ optionals ppd [ "power-profile" ]
+  ++ [
+    "tray"
+    "date"
+    "power"
+  ];
 
   action = command: label: "%{A1:${command}:}${label}%{A}";
 

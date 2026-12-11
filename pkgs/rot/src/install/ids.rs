@@ -35,12 +35,3 @@ pub fn fat_volume_id() -> Result<(String, String)> {
     let uuid = format!("{}-{}", &hex[0..4], &hex[4..8]);
     Ok((hex, uuid))
 }
-
-pub fn is_uuid(s: &str) -> bool {
-    let parts: Vec<&str> = s.split('-').collect();
-    parts.len() == 5
-        && [8, 4, 4, 4, 12]
-            .iter()
-            .zip(&parts)
-            .all(|(n, p)| p.len() == *n && p.chars().all(|c| c.is_ascii_hexdigit()))
-}

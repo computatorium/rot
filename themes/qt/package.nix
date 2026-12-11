@@ -44,12 +44,13 @@ let
   fgOf = p: c: if colors.contrast c p.background >= 4.5 then c else p.text;
 
   # Both modes, a one-variant palette using its variant for the other.
-  variantFor =
-    mode: lib.findFirst (v: v.mode == mode) (builtins.head variants) variants;
-  bothModes = map (mode: (variantFor mode) // { slot = if mode == "dark" then "Dark" else "Light"; }) [
-    "dark"
-    "light"
-  ];
+  variantFor = mode: lib.findFirst (v: v.mode == mode) (builtins.head variants) variants;
+  bothModes =
+    map (mode: (variantFor mode) // { slot = if mode == "dark" then "Dark" else "Light"; })
+      [
+        "dark"
+        "light"
+      ];
 
   # Konsole's colour scheme format, also read by QTermWidget (QTerminal):
   # ANSI 0-7 as Color0-7, 8-15 as the Intense entries, Faint entries a
@@ -70,7 +71,11 @@ let
     + entry "BackgroundFaint" p.background
     + entry "BackgroundIntense" p.background
     + lib.concatStrings (
-      lib.genList (i: let c = builtins.elemAt ansi i; in
+      lib.genList (
+        i:
+        let
+          c = builtins.elemAt ansi i;
+        in
         entry "Color${toString i}" c
         + entry "Color${toString i}Faint" (faint c)
         + entry "Color${toString i}Intense" (builtins.elemAt ansi (i + 8))

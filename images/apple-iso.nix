@@ -45,9 +45,7 @@ in
 
   rot.installer.offline.reference = lib.mkDefault rotFlake.nixosConfigurations.macbook-pro-m1;
 
-  image.baseName = lib.mkForce "rot-${version}-apple-silicon-recovery${
-    lib.optionalString config.rot.installer.offline.enable "-offline"
-  }-aarch64-linux";
+  image.baseName = lib.mkForce "rot-${version}-apple-silicon-recovery${lib.optionalString config.rot.installer.offline.enable "-offline"}-aarch64-linux";
   isoImage.volumeID = "rot-${version}-apple";
 
   # Deviations from the upstream Asahi installer, deliberately not copied:
