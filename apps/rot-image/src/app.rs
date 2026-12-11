@@ -14,6 +14,7 @@ use rot_core::watch::{self, Batch, Guard};
 use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::MimeDb;
 use rot_desktop::thumbs::{self, Size};
+use rot_ui::StatusReport;
 use rot_ui::{
     ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Align, App, Backdrop, ButtonRole, Cell,
     Change, ClipData, Column, ColumnWidth, Container, DialogBody, DialogButton, DialogId,
@@ -497,16 +498,6 @@ impl Viewer {
         if let Some(e) = self.component.open_preferences(ui, focus) {
             self.problem(ui, e);
         }
-    }
-
-    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn spawn<F>(&mut self, ui: &mut Ui, name: &str, job: F) -> bool
@@ -2540,5 +2531,11 @@ impl App for Viewer {
             Event::Dropped(_, data, _) => self.dropped(ui, &data),
             _ => {}
         }
+    }
+}
+
+impl StatusReport for Viewer {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
     }
 }

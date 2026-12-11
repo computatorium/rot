@@ -5,6 +5,7 @@ use rot_core::catalog::{Catalog, Selection, Source};
 use rot_core::news;
 use rot_core::pacman::{self, Package, Recorded, Transaction};
 use rot_sys::cancel::CancelToken;
+use rot_ui::StatusReport;
 use rot_ui::{
     Align, App, Button, Checkbox, Column, ColumnWidth, Container, Empty, Event, Field, Finder, Id,
     JobFailed, Label, Layout, MenuBar, MenuItem, MenuSpec, Message, Progress, SearchField,
@@ -620,16 +621,6 @@ impl Software {
             cancel,
             close,
         }
-    }
-
-    fn say(&mut self, ui: &mut Ui, t: impl Into<String>) {
-        let t = t.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, t: impl Into<String>) {
-        let t = t.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn bind_keys(&mut self, ui: &mut Ui) {
@@ -1951,4 +1942,10 @@ fn tools_menu() -> Vec<MenuItem> {
         items.push(MenuItem::new("Update firmware", "update-firmware"));
     }
     items
+}
+
+impl StatusReport for Software {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
+    }
 }

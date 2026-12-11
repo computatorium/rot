@@ -3,10 +3,11 @@ use std::time::{Duration, Instant};
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
+use rot_ui::StatusReport;
 use rot_ui::{
     App, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec, Event, JobFailed, Layout,
     MESSAGE_CONFIRM, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator, SidebarStack,
-    StatusBar, Tone, ToolItem, Toolbar, Ui, Waker,
+    StatusBar, ToolItem, Toolbar, Ui, Waker,
 };
 
 use crate::config::{self, Config};
@@ -192,16 +193,6 @@ impl Clock {
         if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
         }
-    }
-
-    fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn now(&self) -> Zoned {
@@ -1175,5 +1166,11 @@ impl Clock {
     fn start_stop_watch(&mut self, ui: &mut Ui) {
         self.stopwatch.toggle(Instant::now());
         self.stopwatch_changed(ui);
+    }
+}
+
+impl StatusReport for Clock {
+    fn status_bar(&self) -> rot_ui::Id<rot_ui::StatusBar> {
+        self.status
     }
 }

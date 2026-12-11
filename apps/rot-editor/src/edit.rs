@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use rot_ui::StatusReport;
 use rot_ui::{
     Case, ClipData, Event, FileDialog, FindOpts, Mark, Matcher, ProgressState, RecentChoice,
     SortOpts, TextArea, Ui, WidgetId,

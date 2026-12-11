@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::undo::Undo;
+use rot_ui::StatusReport;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, ButtonRole, ClipData, ColorButton, ColorPicker, Column, ColumnWidth,
@@ -260,16 +261,6 @@ impl ColorApp {
         if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
         }
-    }
-
-    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn style(&self) -> Style {
@@ -1020,5 +1011,11 @@ impl App for ColorApp {
             Event::DialogClosed(id, r) => self.tracked(ui, |s, ui| s.dialog_closed(ui, id, r)),
             _ => {}
         }
+    }
+}
+
+impl StatusReport for ColorApp {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
     }
 }

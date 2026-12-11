@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-use rot_ui::{Tone, ToolItem, Ui};
+use rot_ui::StatusReport;
+use rot_ui::{ToolItem, Ui};
 
 use super::{HideControls, Media, PAGES, Page, SEEK_MAX, VideoFailed};
 use crate::config::Config;
@@ -15,16 +16,6 @@ use rot_core::fmt::clock;
 use rot_ui::standard::problem_line;
 
 impl Media {
-    pub(super) fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.ids.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    pub(super) fn problem(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into();
-        ui.update(self.ids.status, |s| s.set_message(t, Tone::Urgent));
-    }
-
     pub(super) fn bind_keys(&mut self, ui: &mut Ui) {
         if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
@@ -426,5 +417,11 @@ impl Media {
             Ok(v) => self.video = Some(v),
             Err(e) => self.problem(ui, e),
         }
+    }
+}
+
+impl StatusReport for Media {
+    fn status_bar(&self) -> rot_ui::Id<rot_ui::StatusBar> {
+        self.ids.status
     }
 }

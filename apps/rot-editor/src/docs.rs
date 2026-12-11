@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use rot_ui::StatusReport;
 use rot_ui::{FileDialog, ListRow, MessageDialog, TextAreaOptions, Ui};
 
 use crate::app::{After, Chain, Editor, OpenReq, Pending, Target};

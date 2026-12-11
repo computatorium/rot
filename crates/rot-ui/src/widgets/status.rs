@@ -3,7 +3,8 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 
 use crate::geom::{Bounds, PxRect, px};
 use crate::theme::Tone;
-use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, PaintCx, Role, Widget};
+use crate::ui::Ui;
+use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Id, Input, PaintCx, Role, Widget};
 
 use super::progress::{Sweep, paint_bar};
 use super::{control_frame_ring, text_origin, within};
@@ -318,4 +319,22 @@ impl Widget for StatusBar {
             ..Access::default()
         }
     }
+}
+
+pub trait StatusReport {
+    fn status_bar(&self) -> Id<StatusBar>;
+
+    fn say(&self, ui: &mut Ui, text: impl Into<String>) {
+        let text = one_line(&text.into());
+        ui.update(self.status_bar(), |s| s.set_message(text, Tone::Normal));
+    }
+
+    fn problem(&self, ui: &mut Ui, text: impl Into<String>) {
+        let text = one_line(&text.into());
+        ui.update(self.status_bar(), |s| s.set_message(text, Tone::Urgent));
+    }
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }

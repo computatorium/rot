@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::watch::{self, Guard};
+use rot_ui::StatusReport;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, Canvas, ClipData, Column, ColumnWidth, ComboBox, Container, DialogId,
@@ -448,16 +449,6 @@ impl Fonts {
         if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
         }
-    }
-
-    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn preview_file(&mut self, ui: &mut Ui, path: &std::path::Path) -> Result<String, String> {
@@ -1582,5 +1573,11 @@ fn disambiguate(faces: &mut [Face]) {
         {
             f.style = format!("{} ({name}#{})", f.style, f.index);
         }
+    }
+}
+
+impl StatusReport for Fonts {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
     }
 }

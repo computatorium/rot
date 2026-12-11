@@ -3,6 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use rot_ui::StatusReport;
 use rot_ui::{
     Align, App, Button, ButtonRole, Checkbox, Column, ColumnWidth, ComboBox, Container, DialogBody,
     DialogButton, DialogId, DialogResult, DialogSpec, Event, Field, Finder, Id, JobFailed, Label,
@@ -556,16 +557,6 @@ impl Monitor {
         if let Some(e) = self.component.open_preferences(ui, focus) {
             self.problem(ui, e);
         }
-    }
-
-    fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn update_summary(&mut self, ui: &mut Ui) {
@@ -1616,5 +1607,11 @@ impl App for Monitor {
             Event::Clicked(w) if w == self.ls.clear => self.clear_log(ui),
             _ => {}
         }
+    }
+}
+
+impl StatusReport for Monitor {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
     }
 }

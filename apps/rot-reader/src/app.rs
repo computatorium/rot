@@ -9,6 +9,7 @@ use rot_base::{Lru, round_step};
 use rot_core::fmt;
 use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::MimeDb;
+use rot_ui::StatusReport;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, ButtonRole, Canvas, Cell, Change, ClipData, Column, ColumnWidth, ComboBox,
@@ -664,16 +665,6 @@ impl Reader {
         if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
         }
-    }
-
-    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn with_view<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut View) -> R) -> Option<R> {
@@ -2287,5 +2278,11 @@ impl App for Reader {
             Event::Dropped(_, data, _) => self.dropped(ui, &data),
             _ => {}
         }
+    }
+}
+
+impl StatusReport for Reader {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
     }
 }

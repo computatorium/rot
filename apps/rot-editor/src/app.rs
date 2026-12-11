@@ -4,10 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 
+use rot_ui::StatusReport;
 use rot_ui::{
     Align, App, Column, ColumnWidth, Container, DialogId, DialogResult, Empty, Event, Id,
     JobFailed, Layout, List, MenuBar, Message, Separator, SplitPane, StatusBar, Table, Tabs,
-    TextArea, Tone, Toolbar, Tree, TreeData, Ui, Waker,
+    TextArea, Toolbar, Tree, TreeData, Ui, Waker,
 };
 
 use crate::chrome::{self, Toggles};
@@ -281,16 +282,6 @@ impl Editor {
         }
     }
 
-    pub fn say(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into().split_whitespace().collect::<Vec<_>>().join(" ");
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    pub fn problem(&mut self, ui: &mut Ui, note: impl Into<String>) {
-        let t = note.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
-    }
-
     pub fn index_of(&self, id: u64) -> Option<usize> {
         self.pages.iter().position(|p| p.id == id)
     }
@@ -401,5 +392,11 @@ impl App for Editor {
 
     fn event(&mut self, ui: &mut Ui, e: Event) {
         self.handle(ui, e);
+    }
+}
+
+impl StatusReport for Editor {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
     }
 }

@@ -1,4 +1,5 @@
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
+use rot_ui::StatusReport;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
     Align, App, Button, ClipData, Container, DialogId, DialogResult, Event, FILE_OK, FileDialog,
@@ -262,16 +263,6 @@ impl Calculator {
         if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
         }
-    }
-
-    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn with_text<R>(&self, ui: &mut Ui, f: impl FnOnce(&mut TextArea) -> R) -> Option<R> {
@@ -799,5 +790,11 @@ impl App for Calculator {
             }
             _ => {}
         }
+    }
+}
+
+impl StatusReport for Calculator {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
     }
 }

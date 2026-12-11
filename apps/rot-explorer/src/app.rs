@@ -9,11 +9,12 @@ use std::time::Duration;
 use rot_core::fmt;
 use rot_core::watch::MountWatch;
 use rot_desktop::Entry as AppEntry;
+use rot_ui::StatusReport;
 use rot_ui::{
     Align, App, Breadcrumbs, Container, DialogId, DialogResult, DragAction, DragActions, Event, Id,
     Key, KeyPress, Layout, List, ListRow, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec,
     Message, MessageDialog, ProgressState, SearchField, Separator, SortDir, Space, SplitPane,
-    StatusBar, Tabs, TextInput, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker,
+    StatusBar, Tabs, TextInput, ThumbReady, Thumbs, ToolItem, Toolbar, Ui, Waker,
 };
 
 use crate::actions::{self, Target as ActionTarget};
@@ -855,16 +856,6 @@ impl Explorer {
         if let Some(msg) = problem_line(&self.component.bind(ui, &self.cfg.keys)) {
             self.problem(ui, msg);
         }
-    }
-
-    fn say(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Normal));
-    }
-
-    fn problem(&mut self, ui: &mut Ui, text: impl Into<String>) {
-        let t = text.into();
-        ui.update(self.status, |s| s.set_message(t, Tone::Urgent));
     }
 
     fn trash_dir(&self) -> TrashDir {
@@ -3821,5 +3812,11 @@ impl App for Explorer {
             Event::FocusLost(w) if w == self.loc_edit.id() => self.end_location_edit(ui, false),
             _ => {}
         }
+    }
+}
+
+impl StatusReport for Explorer {
+    fn status_bar(&self) -> Id<StatusBar> {
+        self.status
     }
 }

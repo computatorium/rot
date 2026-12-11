@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use rot_desktop::Entry as AppEntry;
 use rot_desktop::mime::MimeDb;
+use rot_ui::StatusReport;
 use rot_ui::{
     Align, App, Column, Container, DialogId, Event, FileActions, Icon, IconGrid, Id, Label, Layout,
     List, ListRow, Menu, MenuBar, MenuItem, Message, NativeSurface, SearchField, Separator, Slider,

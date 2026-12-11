@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use rot_ui::StatusReport;
 use rot_ui::{
     Align, ButtonRole, Container, DialogBody, DialogButton, DialogId, DialogResult, DialogSpec,
     DialogWidth, Event, FILE_OK, FileDialog, FileOutcome, JobFailed, Label, Layout, Message,

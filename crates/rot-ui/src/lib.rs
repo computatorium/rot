@@ -97,10 +97,10 @@ pub use widgets::{
     LevelMeter, LineChart, List, ListRow, Menu, MenuBar, MenuItem, MenuNav, MenuPanel, NavKey,
     NavOut, Pane, PointerArea, PointerEvent, Progress, ProgressState, RadioGroup, Ring,
     SEARCH_THRESHOLD, ScrollBar, SearchField, Selection, Separator, SidebarStack, Slider, SortDir,
-    Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, Switch, Table, TableModel, Tabs, TagInput,
-    TextInput, ToolItem, ToolStrip, Toolbar, TooltipPanel, Tree, TreeCells, TreeData, TreeNode,
-    fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row, resize_width,
-    snap_to_step, split_mnemonic, thumb_pos, visible_rows,
+    Sparkline, SpinBox, SpinModel, SplitPane, StatusBar, StatusReport, Switch, Table, TableModel,
+    Tabs, TagInput, TextInput, ToolItem, ToolStrip, Toolbar, TooltipPanel, Tree, TreeCells,
+    TreeData, TreeNode, fill_px, filter_items, frac_at, max_row_offset, next_sort, offset_for_row,
+    resize_width, snap_to_step, split_mnemonic, thumb_pos, visible_rows,
 };
 pub use zeroize::Zeroizing;
 pub use zoom::{Fit, MAX_ZOOM, MIN_ZOOM, STEPS, WHEEL_STEP, Zoom};
