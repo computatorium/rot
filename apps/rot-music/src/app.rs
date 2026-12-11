@@ -123,6 +123,26 @@ pub struct Corpus {
     pub plex: Option<PlexInfo>,
 }
 
+impl Corpus {
+    pub fn suggestions(&self, f: Field) -> Vec<String> {
+        let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for t in self.lib.tracks() {
+            let text = f.text(&t);
+            seen.extend(
+                text.split("; ")
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned),
+            );
+            if seen.len() >= SUGGESTION_LIMIT {
+                break;
+            }
+        }
+        seen.into_iter().collect()
+    }
+}
+
+const SUGGESTION_LIMIT: usize = 5000;
+
 pub type FacetSlot = (Id<Label>, Id<Table<FacetModel>>, Id<Container>);
 
 pub struct Ids {

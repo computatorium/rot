@@ -243,6 +243,15 @@ impl TagInput {
 }
 
 impl Widget for TagInput {
+    fn form_value(&self) -> Option<crate::dialog::Value> {
+        let mut all = self.tags.clone();
+        let pending = self.input.value().trim();
+        if !pending.is_empty() && !all.iter().any(|t| t.eq_ignore_ascii_case(pending)) {
+            all.push(pending.to_owned());
+        }
+        Some(crate::dialog::Value::List(all))
+    }
+
     fn measure(&mut self, cx: &mut MeasureCx<'_>, c: Constraint) -> Measured {
         let look = cx.look(&cx.theme.input);
         let m = cx.theme.metrics;

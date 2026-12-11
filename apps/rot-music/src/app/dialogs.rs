@@ -234,12 +234,21 @@ impl Music {
         let mut spec = DialogSpec::new(
             format!("Edit tags ({})", count(ids.len(), "track", "tracks")),
             DialogBody::Text(
-                "Fields left empty on a mixed selection are kept. Separate several artists, genres or composers with a semicolon and a space.".into(),
+                "Fields left empty on a mixed selection are kept. Artists, genres and composers hold several values: type one and press Enter.".into(),
             ),
         )
         .width(DialogWidth::Wide);
         for (f, v) in &initial {
-            spec = spec.text_field(f.info().key, f.info().title, v.clone());
+            if tags::MULTI_FIELDS.contains(f) {
+                let chips = v
+                    .split("; ")
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                spec = spec.tags_field(f.info().key, f.info().title, chips, c.suggestions(*f));
+            } else {
+                spec = spec.text_field(f.info().key, f.info().title, v.clone());
+            }
         }
         let spec = spec
             .check_field(
@@ -522,15 +531,19 @@ impl Music {
         let mut changes: Vec<(Field, String)> = Vec::new();
         let mut lines: Vec<String> = Vec::new();
         for (f, before) in &initial {
-            let now = r.text(f.info().key).unwrap_or_default().trim();
+            let (now, stored) = if tags::MULTI_FIELDS.contains(f) {
+                let chips = r.list(f.info().key).unwrap_or_default();
+                (
+                    chips.join("; "),
+                    chips.join(&crate::library::MULTI.to_string()),
+                )
+            } else {
+                let text = r.text(f.info().key).unwrap_or_default().trim();
+                (text.to_owned(), text.to_owned())
+            };
             if now == before.trim() {
                 continue;
             }
-            let stored = if tags::MULTI_FIELDS.contains(f) {
-                now.replace("; ", &crate::library::MULTI.to_string())
-            } else {
-                now.to_owned()
-            };
             lines.push(format!(
                 "{}: \"{}\" becomes \"{}\"",
                 f.info().title,

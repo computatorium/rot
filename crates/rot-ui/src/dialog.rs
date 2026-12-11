@@ -6,7 +6,7 @@ use crate::fields::Field;
 use crate::layout::{Align, Layout, Space};
 use crate::ui::Ui;
 use crate::widget::{Container, Event, Id, Key, WidgetId};
-use crate::widgets::{Button, ButtonStyle, Checkbox, Label, SpinBox, TextInput};
+use crate::widgets::{Button, ButtonStyle, Checkbox, Label, SpinBox, TagInput, TextInput};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -17,6 +17,7 @@ pub enum Value {
     Number(f64),
 
     Paths(Vec<PathBuf>),
+    List(Vec<String>),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -52,6 +53,13 @@ impl DialogResult {
             _ => None,
         })
     }
+    pub fn list(&self, key: &str) -> Option<&[String]> {
+        match self.get(key)? {
+            Value::List(l) => Some(l),
+            _ => None,
+        }
+    }
+
     pub fn bool(&self, key: &str) -> Option<bool> {
         match self.get(key)? {
             Value::Bool(b) => Some(*b),
@@ -132,6 +140,12 @@ enum FormField {
         key: String,
         label: String,
         value: bool,
+    },
+    Tags {
+        key: String,
+        label: String,
+        value: Vec<String>,
+        suggestions: Vec<String>,
     },
     Pick {
         key: String,
@@ -304,6 +318,22 @@ impl DialogSpec {
         });
         self
     }
+    pub fn tags_field(
+        mut self,
+        key: impl Into<String>,
+        label: impl Into<String>,
+        value: Vec<String>,
+        suggestions: Vec<String>,
+    ) -> DialogSpec {
+        self.fields.push(FormField::Tags {
+            key: key.into(),
+            label: label.into(),
+            value,
+            suggestions,
+        });
+        self
+    }
+
     pub fn check_field(
         mut self,
         key: impl Into<String>,
@@ -579,6 +609,20 @@ impl DialogState {
                         SpinBox::new(min, max, value).step(1.0).decimals(0),
                         Layout::default(),
                     );
+                    ui.set_name(id, key);
+                    first.get_or_insert(id.id());
+                }
+                FormField::Tags {
+                    key,
+                    label,
+                    value,
+                    suggestions,
+                } => {
+                    ui.add(body, Label::new(label), Layout::default());
+                    let mut t = TagInput::new();
+                    t.set_value(value);
+                    t.set_suggestions(suggestions);
+                    let id = ui.add(body, t, Layout::default());
                     ui.set_name(id, key);
                     first.get_or_insert(id.id());
                 }
