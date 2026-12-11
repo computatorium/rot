@@ -32,6 +32,7 @@ use sctk::reexports::protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
 use sctk::reexports::protocols::xdg::foreign::zv2::client::zxdg_importer_v2::ZxdgImporterV2;
+use sctk::reexports::protocols::xdg::toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1;
 use sctk::registry::{ProvidesRegistryState, RegistryState};
 use sctk::seat::SeatState;
 use sctk::seat::keyboard::Modifiers;
@@ -141,6 +142,7 @@ pub struct State {
     timer: TimerArm,
 
     idle_mgr: Option<ZwpIdleInhibitManagerV1>,
+    toplevel_tag: Option<XdgToplevelTagManagerV1>,
     inhibitors: Vec<(WinId, ZwpIdleInhibitorV1)>,
     idle_logged: bool,
 
@@ -284,6 +286,7 @@ where
         ime: ImePending::default(),
         timer: TimerArm::default(),
         idle_mgr: globals.bind(&qh, 1..=1, Proto).ok(),
+        toplevel_tag: globals.bind(&qh, 1..=1, Proto).ok(),
         inhibitors: Vec::new(),
         idle_logged: false,
         drag: None,

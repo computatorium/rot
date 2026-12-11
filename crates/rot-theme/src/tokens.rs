@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::color::Rgba;
 use crate::error::ThemeError;
 use crate::palette::{Palette, Roles};
+use crate::space::Oklch;
 
 pub(crate) fn whole(v: f32) -> f32 {
     rot_base::round_step(f64::from(v), 1.0) as f32
@@ -192,13 +193,101 @@ pub enum TextRole {
     Mono,
 }
 
-pub(crate) const TEXT_CONTRAST: f64 = 4.5;
+pub const TEXT_CONTRAST: f64 = 4.5;
 
 pub(crate) const INDICATOR_CONTRAST: f64 = 3.0;
 
 const QUIET_MIX: f64 = 0.16;
 
 const SOFT_MIX: f64 = 0.32;
+
+const PAPER_LIGHT: (f64, f64) = (0.93, 0.075);
+
+const PAPER_DARK: (f64, f64) = (0.36, 0.06);
+
+const PAPER_STRIP_MIX: f64 = 0.08;
+
+const PAPER_MUTED_MIX: f64 = 0.35;
+
+const GLASS_ALPHA: u8 = 217;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Paper {
+    #[default]
+    Yellow,
+    Blue,
+    Green,
+    Pink,
+    Purple,
+    Grey,
+}
+
+impl Paper {
+    pub const ALL: [Paper; 6] = [
+        Paper::Yellow,
+        Paper::Blue,
+        Paper::Green,
+        Paper::Pink,
+        Paper::Purple,
+        Paper::Grey,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Paper::Yellow => "yellow",
+            Paper::Blue => "blue",
+            Paper::Green => "green",
+            Paper::Pink => "pink",
+            Paper::Purple => "purple",
+            Paper::Grey => "grey",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Paper::Yellow => "Yellow",
+            Paper::Blue => "Blue",
+            Paper::Green => "Green",
+            Paper::Pink => "Pink",
+            Paper::Purple => "Purple",
+            Paper::Grey => "Grey",
+        }
+    }
+
+    fn hue(self) -> Option<f64> {
+        match self {
+            Paper::Yellow => Some(100.0),
+            Paper::Blue => Some(235.0),
+            Paper::Green => Some(150.0),
+            Paper::Pink => Some(355.0),
+            Paper::Purple => Some(305.0),
+            Paper::Grey => None,
+        }
+    }
+}
+
+impl FromStr for Paper {
+    type Err = ThemeError;
+
+    fn from_str(s: &str) -> Result<Paper, ThemeError> {
+        Paper::ALL
+            .into_iter()
+            .find(|p| p.as_str() == s)
+            .ok_or_else(|| ThemeError::Invalid(format!("unknown paper colour {s:?}")))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PaperInk {
+    pub paper: Rgba,
+    pub strip: Rgba,
+    pub text: Rgba,
+    pub muted: Rgba,
+    pub glass: Rgba,
+    pub selection: Rgba,
+    pub selection_quiet: Rgba,
+}
 
 pub const WEIGHT_REGULAR: f32 = 400.0;
 
@@ -376,6 +465,8 @@ pub struct Tokens {
 
     pub selection_soft: Rgba,
 
+    pub glass_alpha: u8,
+
     pub console: [Rgba; 16],
     pub typography: Typography,
     pub density: Density,
@@ -491,11 +582,49 @@ impl Tokens {
             accent_fg,
             selection_quiet,
             selection_soft,
+            glass_alpha: GLASS_ALPHA,
             typography,
             density,
             spacing: density.spacing(),
             motion,
         })
+    }
+
+    pub fn paper(&self, paper: Paper) -> PaperInk {
+        let (l, c) = match self.mode {
+            Mode::Light => PAPER_LIGHT,
+            Mode::Dark => PAPER_DARK,
+        };
+        let (h, c) = match paper.hue() {
+            Some(h) => (h, c),
+            None => (0.0, 0.0),
+        };
+        let fill = Rgba::from_oklch(Oklch { l, c, h });
+        let strip = fill.mix(&self.colors.text, PAPER_STRIP_MIX);
+        let text = Rgba::text_on(
+            &fill,
+            &[self.colors.text, self.colors.background],
+            TEXT_CONTRAST,
+        );
+        let selection = fill.mix(&self.colors.selection, SOFT_MIX);
+        let selection_quiet = fill.mix(&self.colors.text, QUIET_MIX);
+        let text = text
+            .ensure_contrast(&strip, TEXT_CONTRAST)
+            .ensure_contrast(&selection, TEXT_CONTRAST)
+            .ensure_contrast(&selection_quiet, TEXT_CONTRAST);
+        let muted = text
+            .mix(&fill, PAPER_MUTED_MIX)
+            .ensure_contrast(&fill, TEXT_CONTRAST)
+            .ensure_contrast(&strip, TEXT_CONTRAST);
+        PaperInk {
+            paper: fill,
+            glass: fill.with_alpha(self.glass_alpha),
+            strip,
+            text,
+            muted,
+            selection,
+            selection_quiet,
+        }
     }
 
     pub fn resolve_auto(

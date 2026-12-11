@@ -402,6 +402,7 @@ impl Rot {
         let props = WindowProps {
             app_id: x.class(),
             title: x.title(),
+            tag: String::new(),
             kind,
             parent,
             size: floating_size.then(|| (f64::from(geo.size.w) + b, f64::from(geo.size.h) + b)),

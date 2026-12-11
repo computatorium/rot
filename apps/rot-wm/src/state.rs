@@ -27,6 +27,7 @@ use smithay::wayland::shell::xdg::decoration::XdgDecorationState;
 use smithay::wayland::shell::xdg::{SurfaceCachedState, XdgShellState, XdgToplevelSurfaceData};
 use smithay::wayland::shm::ShmState;
 use smithay::wayland::xdg_activation::XdgActivationState;
+use smithay::wayland::xdg_toplevel_tag::XdgToplevelTagSurfaceData;
 use tracing::{info, warn};
 
 use crate::action::{Action, OutputTarget};
@@ -414,6 +415,8 @@ impl Core {
             "id": id.0,
             "app_id": w.app_id,
             "title": w.title,
+            "tag": w.tag,
+            "skip_switcher": w.skip_switcher,
             "output": w.output.and_then(|o| self.wm.state.output(o)).map(|o| o.name.clone()),
             "tags": Wm::tag_list(w.tags),
             "floating": w.floating || w.scratchpad.is_some(),
@@ -662,7 +665,7 @@ impl Rot {
                 shell::xdg::dialog::XdgDialogState, single_pixel_buffer::SinglePixelBufferState,
                 tablet_manager::TabletManagerState, text_input::TextInputManagerState,
                 virtual_keyboard::VirtualKeyboardManagerState,
-                xdg_toplevel_icon::XdgToplevelIconManager,
+                xdg_toplevel_icon::XdgToplevelIconManager, xdg_toplevel_tag::XdgToplevelTagManager,
                 xwayland_keyboard_grab::XWaylandKeyboardGrabState,
             };
             TextInputManagerState::new::<Rot>(&dh);
@@ -676,6 +679,7 @@ impl Rot {
             FifoManagerState::new::<Rot>(&dh);
             XdgDialogState::new::<Rot>(&dh);
             XdgToplevelIconManager::new::<Rot>(&dh);
+            XdgToplevelTagManager::new::<Rot>(&dh);
             XWaylandKeyboardGrabState::new::<Rot>(&dh);
 
             SecurityContextState::new::<Rot, _>(&dh, unrestricted);
@@ -981,6 +985,13 @@ impl Rot {
                 })
                 .unwrap_or_default()
         });
+        let tag = with_states(&surface, |st| {
+            st.data_map
+                .get::<XdgToplevelTagSurfaceData>()
+                .and_then(XdgToplevelTagSurfaceData::tag)
+                .map(|t| t.to_string())
+                .unwrap_or_default()
+        });
         let (min, max) = with_states(&surface, |st| {
             let mut c = st.cached_state.get::<SurfaceCachedState>();
             let cur = c.current();
@@ -993,6 +1004,7 @@ impl Rot {
         let props = WindowProps {
             app_id,
             title,
+            tag,
             kind: if fixed || modal {
                 WindowKind::Dialog
             } else {
@@ -1016,7 +1028,9 @@ impl Rot {
 
     pub fn window_added(&mut self, id: WindowId) {
         self.c.border_ids.insert(id, BorderIds::default());
-        self.c.toplevels.window_added(id);
+        if !self.c.wm.state.window(id).is_some_and(|w| w.skip_switcher) {
+            self.c.toplevels.window_added(id);
+        }
         self.apply();
         let v = json!({"change": "open", "window": self.c.window_json(id)});
         self.c.broadcast(EventKind::Window, v);
@@ -1027,6 +1041,7 @@ impl Rot {
     }
 
     pub fn unmanage(&mut self, id: WindowId) -> Option<Window> {
+        self.remember_places();
         let w = self.c.windows.remove(&id)?;
         let json = self.c.window_json(id);
         self.c.space.unmap_elem(&w);
@@ -1792,6 +1807,7 @@ impl Rot {
                 f.map(|id| self.c.wm.state.move_to_output(id, to))
             }
         };
+        self.remember_places();
         self.apply();
         Ok(())
     }

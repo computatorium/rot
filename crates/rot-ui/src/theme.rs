@@ -71,6 +71,8 @@ pub struct Metrics {
 
     pub windows: [(f32, f32); 4],
 
+    pub note: (f32, f32),
+
     pub column_w: f32,
     pub column_min_w: f32,
     pub table_w: f32,
@@ -138,6 +140,7 @@ impl Metrics {
                 (275.0 * u, 190.0 * u),
                 (295.0 * u, 195.0 * u),
             ],
+            note: (60.0 * u, 60.0 * u),
             column_w: 40.0 * u,
             column_min_w: control_h * 1.5,
             table_w: 210.0 * u,

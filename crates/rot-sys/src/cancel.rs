@@ -99,16 +99,8 @@ impl CancelToken {
     }
 
     pub fn install_signal_handler(&self) -> anyhow::Result<()> {
-        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-        let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
         let token = self.clone();
-        thread::Builder::new()
-            .name("rot-signals".into())
-            .spawn(move || {
-                for _ in signals.forever() {
-                    token.cancel();
-                }
-            })?;
+        crate::signal::on_terminate(move || token.cancel())?;
         Ok(())
     }
 }

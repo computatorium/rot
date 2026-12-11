@@ -79,3 +79,16 @@ pub fn default_sigpipe() {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
 }
+
+pub fn on_terminate(f: impl Fn() + Send + 'static) -> io::Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP])?;
+    std::thread::Builder::new()
+        .name("rot-terminate".into())
+        .spawn(move || {
+            for _ in signals.forever() {
+                f();
+            }
+        })
+        .map(drop)
+}

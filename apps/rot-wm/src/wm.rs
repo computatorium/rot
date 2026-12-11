@@ -1,10 +1,14 @@
 use std::collections::HashSet;
 
 use rot_layout::{
-    LayoutMode, OutputId, PxRect, Rect, Rule, State, Tags, WindowId, WindowProps, default_rules,
+    LayoutMode, OutputId, Pattern, Position, PxRect, Rect, Rule, RuleActions, RuleMatch, State,
+    Tags, WindowId, WindowProps, default_rules,
 };
 
 use crate::config::Validated;
+
+const NOTE_APP: &str = "org.rot.Sticky";
+const NOTE_TAG: &str = "note-";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
@@ -66,6 +70,25 @@ fn inset(r: PxRect, b: i32) -> PxRect {
     PxRect::new(r.x + b, r.y + b, (r.w - 2 * b).max(1), (r.h - 2 * b).max(1))
 }
 
+fn note_rule() -> Rule {
+    Rule {
+        matches: RuleMatch {
+            app_id: Some(Pattern::Exact(NOTE_APP.into())),
+            tag: Some(Pattern::Prefix(NOTE_TAG.into())),
+            ..RuleMatch::default()
+        },
+        actions: RuleActions {
+            floating: Some(true),
+            no_border: Some(true),
+            sticky: Some(true),
+            remember: Some(true),
+            skip_switcher: Some(true),
+            position: Some(Position::Cascade),
+            ..RuleActions::default()
+        },
+    }
+}
+
 impl Wm {
     pub fn new(cfg: &Validated) -> Wm {
         let mut wm = Wm {
@@ -79,12 +102,14 @@ impl Wm {
             next_window: 1,
             next_output: 1,
         };
+        wm.state.set_places(crate::places::load());
         wm.set_config(cfg, true);
         wm
     }
 
     pub fn set_config(&mut self, cfg: &Validated, initial: bool) {
         let mut rules = default_rules();
+        rules.push(note_rule());
         rules.extend(cfg.rules.iter().cloned());
         self.rules = rules;
         self.border_width = cfg.raw.general.border_width;

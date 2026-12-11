@@ -11,7 +11,9 @@ pub use layout::{Layout, LayoutParams, Side, arrange, arrange_px};
 pub use rules::{
     Pattern, Rule, RuleActions, RuleMatch, Subject, WindowKind, default_rules, resolve,
 };
-pub use state::{LayoutMode, Output, Placement, State, TagState, Tags, Window, WindowProps};
+pub use state::{
+    LayoutMode, Output, Placement, Remembered, State, TagState, Tags, Window, WindowProps,
+};
 pub use tree::{ContainerKind, Header, Node, Tree, TreeLayout, TreeParams, TreeWindow};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -1,0 +1,217 @@
+component = "sticky"
+schema = 1
+title = "Sticky"
+app = "rot-sticky"
+include = ["standard"]
+
+[[group]]
+id = "notes"
+title = "New notes"
+
+[[key]]
+path = "sticky.paper"
+group = "notes"
+type = "choice"
+choices = [["yellow", "Yellow"], ["blue", "Blue"], ["green", "Green"], ["pink", "Pink"], ["purple", "Purple"], ["grey", "Grey"]]
+default = "yellow"
+label = "Paper"
+keywords = ["colour", "color", "background"]
+help = "The paper colour of a new note. Each note keeps its own colour."
+
+[[key]]
+path = "sticky.translucent"
+group = "notes"
+type = "bool"
+default = false
+label = "Translucent"
+keywords = ["transparent", "opacity", "glass"]
+help = "New notes let the desktop show through their paper."
+
+[[command]]
+name = "new_note"
+chord = "Ctrl+N"
+scope = "global"
+label = "New note"
+menu = "Note"
+
+[[command]]
+name = "notes_list"
+chord = "Ctrl+L"
+scope = "global"
+label = "Show all notes"
+menu = "Note"
+
+[[command]]
+name = "translucent_note"
+chord = "Ctrl+Alt+T"
+scope = "global"
+label = "Translucent"
+menu = "Note"
+
+[[command]]
+name = "format_bar"
+chord = "Ctrl+Shift+T"
+scope = "global"
+label = "Show formatting bar"
+menu = "Note"
+
+[[command]]
+name = "export_text"
+chord = ""
+scope = "global"
+label = "Export as text…"
+menu = "Note"
+
+[[command]]
+name = "export_rich"
+chord = ""
+scope = "global"
+label = "Export as rich text…"
+menu = "Note"
+
+[[command]]
+name = "delete_note"
+chord = "Ctrl+Shift+Delete"
+scope = "global"
+label = "Delete note"
+menu = "Note"
+
+[[command]]
+name = "undo_delete"
+chord = "Ctrl+Alt+Z"
+scope = "global"
+label = "Undo delete"
+menu = "Note"
+
+[[command]]
+name = "paper_yellow"
+chord = "Ctrl+1"
+scope = "global"
+label = "Yellow"
+menu = "Paper"
+
+[[command]]
+name = "paper_blue"
+chord = "Ctrl+2"
+scope = "global"
+label = "Blue"
+menu = "Paper"
+
+[[command]]
+name = "paper_green"
+chord = "Ctrl+3"
+scope = "global"
+label = "Green"
+menu = "Paper"
+
+[[command]]
+name = "paper_pink"
+chord = "Ctrl+4"
+scope = "global"
+label = "Pink"
+menu = "Paper"
+
+[[command]]
+name = "paper_purple"
+chord = "Ctrl+5"
+scope = "global"
+label = "Purple"
+menu = "Paper"
+
+[[command]]
+name = "paper_grey"
+chord = "Ctrl+6"
+scope = "global"
+label = "Grey"
+menu = "Paper"
+
+[[command]]
+name = "bold"
+chord = "Ctrl+B"
+scope = "global"
+label = "Bold"
+menu = "Format"
+
+[[command]]
+name = "italic"
+chord = "Ctrl+I"
+scope = "global"
+label = "Italic"
+menu = "Format"
+
+[[command]]
+name = "underline"
+chord = "Ctrl+U"
+scope = "global"
+label = "Underline"
+menu = "Format"
+
+[[command]]
+name = "strike"
+chord = "Ctrl+Shift+X"
+scope = "global"
+label = "Strikethrough"
+menu = "Format"
+
+[[command]]
+name = "align_left"
+chord = ""
+scope = "global"
+label = "Align left"
+menu = "Format"
+
+[[command]]
+name = "align_center"
+chord = ""
+scope = "global"
+label = "Centre"
+menu = "Format"
+
+[[command]]
+name = "align_right"
+chord = ""
+scope = "global"
+label = "Align right"
+menu = "Format"
+
+[[command]]
+name = "bullet_list"
+chord = ""
+scope = "global"
+label = "Bulleted list"
+menu = "Format"
+
+[[command]]
+name = "number_list"
+chord = ""
+scope = "global"
+label = "Numbered list"
+menu = "Format"
+
+[[command]]
+name = "check_list"
+chord = ""
+scope = "global"
+label = "Checklist"
+menu = "Format"
+
+[[command]]
+name = "toggle_check"
+chord = "Ctrl+Return"
+scope = "global"
+label = "Toggle check"
+menu = "Format"
+
+[[command]]
+name = "link"
+chord = "Ctrl+K"
+scope = "global"
+label = "Link…"
+menu = "Format"
+
+[[command]]
+name = "clear_format"
+chord = "Ctrl+\\"
+scope = "global"
+label = "Clear formatting"
+menu = "Format"

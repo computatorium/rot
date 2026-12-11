@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use sctk::output::{OutputHandler, OutputState};
 use sctk::reexports::client::protocol::{wl_output, wl_surface};
 use sctk::reexports::client::{Connection, Proxy, QueueHandle};
+use sctk::reexports::protocols::xdg::shell::client::xdg_toplevel::ResizeEdge;
 use sctk::shell::WaylandSurface;
 use sctk::shell::wlr_layer::{LayerShellHandler, LayerSurface, LayerSurfaceConfigure};
 use sctk::shell::xdg::window::{Window, WindowConfigure, WindowDecorations, WindowHandler};
@@ -36,6 +37,9 @@ impl State {
                 let w = xdg.create_window(wl, WindowDecorations::RequestServer, &qh);
                 w.set_title(spec.title.clone());
                 w.set_app_id(spec.app_id.clone());
+                if let (Some(tag), Some(mgr)) = (&spec.tag, &self.toplevel_tag) {
+                    mgr.set_toplevel_tag(w.xdg_toplevel(), tag.clone());
+                }
                 let (ow, oh) = self.output_size(output.and_then(|o| self.wl_output(o)).as_ref());
                 logical = ((*width).min(screen_cap(ow)), (*height).min(screen_cap(oh)));
                 w.commit();
@@ -106,6 +110,21 @@ impl State {
             .is_some_and(|w| matches!(&w.kind, Kind::Dialog(d) if d.parent.is_none()));
         if self.reg.contains(id) || free_dialog {
             self.remove_tree(id.raw());
+        }
+    }
+
+    pub(super) fn begin_move(&mut self, id: SurfaceId, resize: bool) {
+        let (Some(seat), Some(i)) = (self.seat.clone(), self.idx(id.raw())) else {
+            return;
+        };
+        let serial = self.serial;
+        let Some(Surf::Window(w)) = self.win_mut(i).map(|w| &w.surf) else {
+            return;
+        };
+        if resize {
+            w.resize(&seat, serial, ResizeEdge::BottomRight);
+        } else {
+            w.move_(&seat, serial);
         }
     }
 

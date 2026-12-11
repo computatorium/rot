@@ -1185,6 +1185,7 @@ impl PointerGrab<Rot> for FloatGrab {
     }
 
     fn unset(&mut self, data: &mut Rot) {
+        data.remember_places();
         let g = &data.c.config.raw.general;
         if self.resize.is_some() || !g.edge_tile || g.snap_distance <= 0.0 {
             return;

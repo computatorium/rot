@@ -30,77 +30,111 @@ pub(crate) struct Change {
     pub(crate) at: usize,
     pub(crate) removed: String,
     pub(crate) inserted: String,
-    pub(crate) sel_before: (usize, usize),
-    pub(crate) sel_after: (usize, usize),
-    pub(crate) kind: EditKind,
+    pub(crate) fmt: Option<Box<crate::textarea::RichDelta>>,
+}
+
+impl Change {
+    fn size(&self) -> usize {
+        self.removed.len() + self.inserted.len()
+    }
+
+    pub(crate) fn undo_range(&self) -> Range<usize> {
+        self.at..self.at + self.inserted.len()
+    }
+
+    pub(crate) fn redo_range(&self) -> Range<usize> {
+        self.at..self.at + self.removed.len()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Replay {
+    Undo,
+    Redo,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct History {
-    undo: Vec<Vec<Change>>,
-    redo: Vec<Vec<Change>>,
+struct Group<S> {
+    changes: Vec<Change>,
+    before: S,
+    after: S,
+    kind: EditKind,
+    batch: usize,
+}
+
+impl<S> Group<S> {
+    fn size(&self) -> usize {
+        self.changes.iter().map(Change::size).sum()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct History<S = (usize, usize)> {
+    undo: Vec<Group<S>>,
+    redo: Vec<Group<S>>,
 
     bytes: usize,
 
     sealed: bool,
 
-    group_depth: u32,
-
-    group_open: bool,
-
     saved: Option<(usize, usize)>,
 }
 
-impl Default for History {
-    fn default() -> History {
+impl<S> Default for History<S> {
+    fn default() -> History<S> {
         History {
             undo: Vec::new(),
             redo: Vec::new(),
             bytes: 0,
             sealed: false,
-            group_depth: 0,
-            group_open: false,
             saved: Some((0, 0)),
         }
     }
 }
 
-impl History {
+impl<S: Clone> History<S> {
     const MAX_STEPS: usize = 1000;
     const MAX_BYTES: usize = 16 << 20;
 
     fn position(&self) -> (usize, usize) {
-        (self.undo.len(), self.undo.last().map_or(0, Vec::len))
+        (
+            self.undo.len(),
+            self.undo.last().map_or(0, |g| g.changes.len()),
+        )
     }
 
-    pub(crate) fn record(&mut self, c: Change) {
+    pub(crate) fn record(&mut self, changes: Vec<Change>, kind: EditKind, before: S, after: S) {
+        if changes.is_empty() {
+            return;
+        }
         if self.saved.is_some_and(|(n, _)| n > self.undo.len()) {
             self.saved = None;
         }
         self.redo.clear();
-        let size = c.removed.len() + c.inserted.len();
-        let grouped = self.group_depth > 0;
-        let joins = if grouped {
-            self.group_open && !self.undo.is_empty()
-        } else {
-            self.joins_last(&c)
-        };
-        if joins && let Some(g) = self.undo.last_mut() {
-            g.push(c);
-        } else {
-            self.undo.push(vec![c]);
+        let batch = changes.len();
+        let size: usize = changes.iter().map(Change::size).sum();
+        let joins = self.joins_last(&changes, kind);
+        match self.undo.last_mut() {
+            Some(g) if joins => {
+                g.changes.extend(changes);
+                g.after = after;
+                g.batch = batch;
+            }
+            _ => self.undo.push(Group {
+                changes,
+                before,
+                after,
+                kind,
+                batch,
+            }),
         }
-        self.group_open = grouped;
         self.sealed = false;
         self.bytes += size;
         while (self.undo.len() > Self::MAX_STEPS || self.bytes > Self::MAX_BYTES)
             && self.undo.len() > 1
         {
             let g = self.undo.remove(0);
-            self.bytes -= g
-                .iter()
-                .map(|c| c.removed.len() + c.inserted.len())
-                .sum::<usize>();
+            self.bytes -= g.size();
             self.saved = match self.saved {
                 Some((n, k)) if n > 1 => Some((n - 1, k)),
                 Some((1, _)) => Some((0, 0)),
@@ -109,22 +143,28 @@ impl History {
         }
     }
 
-    fn joins_last(&self, c: &Change) -> bool {
-        !self.sealed
-            && c.kind != EditKind::Other
-            && self.undo.last().and_then(|g| g.last()).is_some_and(|p| {
-                p.kind == c.kind
-                    && match c.kind {
-                        EditKind::Typing => {
-                            p.at + p.inserted.len() == c.at
-                                && !(p.inserted.ends_with(char::is_whitespace)
-                                    && !c.inserted.starts_with(char::is_whitespace))
-                        }
-
-                        EditKind::Erase => c.at + c.removed.len() == p.at || c.at == p.at,
-                        EditKind::Other => false,
-                    }
-            })
+    fn joins_last(&self, changes: &[Change], kind: EditKind) -> bool {
+        if self.sealed || kind == EditKind::Other {
+            return false;
+        }
+        let Some(g) = self.undo.last() else {
+            return false;
+        };
+        if g.kind != kind || g.batch != changes.len() {
+            return false;
+        }
+        let (Some(p), [c]) = (g.changes.last(), changes) else {
+            return true;
+        };
+        match kind {
+            EditKind::Typing => {
+                p.at + p.inserted.len() == c.at
+                    && !(p.inserted.ends_with(char::is_whitespace)
+                        && !c.inserted.starts_with(char::is_whitespace))
+            }
+            EditKind::Erase => c.at + c.removed.len() == p.at || c.at == p.at,
+            EditKind::Other => false,
+        }
     }
 
     pub fn seal(&mut self) {
@@ -143,18 +183,6 @@ impl History {
         *self = History::default();
     }
 
-    pub(crate) fn begin_group(&mut self) {
-        self.group_depth += 1;
-    }
-
-    pub(crate) fn end_group(&mut self) {
-        self.group_depth = self.group_depth.saturating_sub(1);
-        if self.group_depth == 0 {
-            self.group_open = false;
-            self.sealed = true;
-        }
-    }
-
     pub fn mark_saved(&mut self) {
         self.saved = Some(self.position());
     }
@@ -162,54 +190,26 @@ impl History {
     pub fn is_saved(&self) -> bool {
         self.saved == Some(self.position())
     }
-}
 
-pub(crate) trait Replace {
-    fn replace(&mut self, r: Range<usize>, s: &str);
-    fn set_selection(&mut self, caret: usize, anchor: usize);
-}
-
-impl History {
-    pub(crate) fn undo_on(&mut self, t: &mut impl Replace) -> bool {
-        let Some(g) = self.undo.pop() else {
-            return false;
+    pub(crate) fn replay(&mut self, dir: Replay, mut f: impl FnMut(&Change)) -> Option<S> {
+        let (from, to) = match dir {
+            Replay::Undo => (&mut self.undo, &mut self.redo),
+            Replay::Redo => (&mut self.redo, &mut self.undo),
         };
-        for c in g.iter().rev() {
-            t.replace(c.at..c.at + c.inserted.len(), &c.removed);
-            t.set_selection(c.sel_before.0, c.sel_before.1);
-        }
-        self.redo.push(g);
-        self.sealed = true;
-        true
-    }
-
-    pub(crate) fn redo_on(&mut self, t: &mut impl Replace) -> bool {
-        let Some(g) = self.redo.pop() else {
-            return false;
+        let g = from.pop()?;
+        let sel = match dir {
+            Replay::Undo => {
+                g.changes.iter().rev().for_each(&mut f);
+                g.before.clone()
+            }
+            Replay::Redo => {
+                g.changes.iter().for_each(&mut f);
+                g.after.clone()
+            }
         };
-        for c in &g {
-            t.replace(c.at..c.at + c.removed.len(), &c.inserted);
-            t.set_selection(c.sel_after.0, c.sel_after.1);
-        }
-        self.undo.push(g);
+        to.push(g);
         self.sealed = true;
-        true
-    }
-}
-
-struct Raw<'a> {
-    text: &'a mut String,
-    caret: &'a mut usize,
-    anchor: &'a mut usize,
-}
-
-impl Replace for Raw<'_> {
-    fn replace(&mut self, r: Range<usize>, s: &str) {
-        self.text.replace_range(r, s);
-    }
-    fn set_selection(&mut self, caret: usize, anchor: usize) {
-        *self.caret = caret;
-        *self.anchor = anchor;
+        Some(sel)
     }
 }
 
@@ -256,21 +256,31 @@ impl TextEdit {
     }
 
     pub fn undo(&mut self) -> bool {
-        let mut raw = Raw {
-            text: &mut self.text,
-            caret: &mut self.caret,
-            anchor: &mut self.anchor,
-        };
-        self.history.undo_on(&mut raw)
+        self.replay(Replay::Undo)
     }
 
     pub fn redo(&mut self) -> bool {
-        let mut raw = Raw {
-            text: &mut self.text,
-            caret: &mut self.caret,
-            anchor: &mut self.anchor,
+        self.replay(Replay::Redo)
+    }
+
+    fn replay(&mut self, dir: Replay) -> bool {
+        let text = &mut self.text;
+        let done = self.history.replay(dir, |c| {
+            let (r, s) = match dir {
+                Replay::Undo => (c.undo_range(), &c.removed),
+                Replay::Redo => (c.redo_range(), &c.inserted),
+            };
+            if r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end)
+            {
+                text.replace_range(r, s);
+            }
+        });
+        let Some((caret, anchor)) = done else {
+            return false;
         };
-        self.history.redo_on(&mut raw)
+        self.caret = self.fix(caret);
+        self.anchor = self.fix(anchor);
+        true
     }
 
     pub fn history(&self) -> &History {
@@ -284,14 +294,17 @@ impl TextEdit {
         self.caret = r.start + s.len();
         self.anchor = self.caret;
         if !self.secret {
-            self.history.record(Change {
-                at: r.start,
-                removed,
-                inserted: s.to_string(),
-                sel_before: before,
-                sel_after: (self.caret, self.anchor),
+            self.history.record(
+                vec![Change {
+                    at: r.start,
+                    removed,
+                    inserted: s.to_string(),
+                    fmt: None,
+                }],
                 kind,
-            });
+                before,
+                (self.caret, self.anchor),
+            );
         } else {
             wipe(removed);
         }

@@ -658,6 +658,7 @@ help = "Match windows and decide how they open. Later rules win."
 fields = [
   { path = "app_id", type = "string", default = "", label = "Application id (a*, *a or *a*)" },
   { path = "title", type = "string", default = "", label = "Title" },
+  { path = "tag", type = "string", default = "", label = "Window tag set by the application (a*, *a or *a*)" },
   { path = "kind", type = "choice", choices = [["any", "Any"], ["normal", "Normal"], ["dialog", "Dialog"], ["utility", "Utility"], ["popup", "Popup"]], default = "any", label = "Window kind" },
   { path = "transient", type = "choice", choices = [["any", "Either"], ["yes", "Transient"], ["no", "Not transient"]], default = "any", label = "Transient" },
   { path = "floating", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Floating"], ["no", "Tiled"]], default = "inherit", label = "Floating" },
@@ -674,6 +675,8 @@ fields = [
   { path = "maximized", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Maximized"], ["no", "Not maximized"]], default = "inherit", label = "Maximized" },
   { path = "no_border", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "No border"], ["no", "Border"]], default = "inherit", label = "Border" },
   { path = "opacity", type = "float", min = 0.0, max = 1.0, default = 0.0, label = "Opacity (0 unchanged)" },
+  { path = "remember", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Remember place, size and stacking per window tag"], ["no", "Do not remember"]], default = "inherit", label = "Remember place" },
+  { path = "skip_switcher", type = "choice", choices = [["inherit", "Unchanged"], ["yes", "Leave out of the switcher and taskbar"], ["no", "Show in the switcher and taskbar"]], default = "inherit", label = "Switcher and taskbar" },
 ]
 
 [[key]]

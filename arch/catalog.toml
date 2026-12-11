@@ -291,8 +291,8 @@ rot = ["rot-greeter"]
 id = "rot-apps"
 name = "Rot applications"
 category = "desktop"
-description = "Rot's editor, viewers, media player and desktop utilities."
-rot = ["rot-clock", "rot-editor", "rot-image", "rot-media", "rot-music", "rot-calculate", "rot-reader", "rot-calendar", "rot-fonts", "rot-color", "rot-secrets"]
+description = "Rot's editor, viewers, media player, notes and desktop utilities."
+rot = ["rot-clock", "rot-editor", "rot-image", "rot-media", "rot-music", "rot-calculate", "rot-reader", "rot-calendar", "rot-fonts", "rot-color", "rot-secrets", "rot-sticky"]
 
 [[group]]
 id = "firefox"

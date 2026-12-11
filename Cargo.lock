@@ -5224,6 +5224,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "rot-sticky"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "getrandom 0.3.4",
+ "rot-base",
+ "rot-core",
+ "rot-desktop",
+ "rot-sys",
+ "rot-ui",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rot-storage"
 version = "0.1.0"
 dependencies = [

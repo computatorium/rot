@@ -624,6 +624,7 @@ impl RawOutput {
 pub struct RawRule {
     pub app_id: String,
     pub title: String,
+    pub tag: String,
     pub kind: String,
     pub transient: String,
     pub floating: String,
@@ -640,6 +641,8 @@ pub struct RawRule {
     pub maximized: String,
     pub no_border: String,
     pub opacity: f64,
+    pub remember: String,
+    pub skip_switcher: String,
 }
 
 impl RawRule {
@@ -682,6 +685,7 @@ impl RawRule {
             matches: RuleMatch {
                 app_id: text(&self.app_id).map(|s| Pattern::parse(&s)),
                 title: text(&self.title).map(|s| Pattern::parse(&s)),
+                tag: text(&self.tag).map(|s| Pattern::parse(&s)),
                 kind,
                 transient: tri(&self.transient),
             },
@@ -699,6 +703,8 @@ impl RawRule {
                 maximized: tri(&self.maximized),
                 no_border: tri(&self.no_border),
                 opacity: Some(self.opacity as f32).filter(|o| *o > 0.0),
+                remember: tri(&self.remember),
+                skip_switcher: tri(&self.skip_switcher),
             },
         })
     }

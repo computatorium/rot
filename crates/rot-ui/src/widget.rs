@@ -226,6 +226,8 @@ pub enum Event {
 
     Activated(WidgetId, usize),
 
+    LinkActivated(WidgetId, String),
+
     PasteFailed(WidgetId, String),
 
     Pasted(WidgetId, String, Vec<u8>),

@@ -1,10 +1,14 @@
 mod buffer;
 mod complete;
 mod doc;
+mod format;
+mod html;
 mod input;
 mod lines;
 mod ops;
 mod paint;
+mod rich;
+mod sel;
 mod view;
 
 use crate::widget::{Avail, Constraint, MeasureCx, Measured};
@@ -15,16 +19,22 @@ use std::rc::Rc;
 
 use rot_text::Rect;
 
-use crate::edit::EditKind;
+use crate::edit::{EditKind, Replay};
 use crate::geom::PxRect;
 use crate::scrollbar::Thumb;
 use crate::theme::Tone;
 use crate::widget::{Access, CursorShape, Cx, ImeState, Input, PaintCx, Role, Widget};
 
+use doc::Doc;
 pub use doc::Highlighter;
-use doc::{Doc, map_pos};
+pub use format::{Format, FormatState, PASTE_MIMES};
+pub use html::{HTML_MIME, HtmlError, RICH_MIME, RichDocument, from_html, import_html, to_html};
 use lines::{Line, SynStyles};
+use ops::Edit;
 pub use ops::{Case, SortOpts};
+pub(crate) use rich::RichDelta;
+pub use rich::{CharStyle, ListKind, Para, RichText, SizeStep};
+use sel::{Sel, Sels};
 use view::{Geom, Metrics};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,6 +105,13 @@ enum Drag {
 
     Text,
 
+    Column {
+        line: usize,
+        x: f32,
+        press: (f32, f32),
+        live: bool,
+    },
+
     VBar(i32),
     HBar(i32),
 }
@@ -103,14 +120,11 @@ pub struct TextArea {
     doc: Rc<RefCell<Doc>>,
 
     seen: u64,
-    caret: usize,
-    anchor: usize,
-
-    goal_x: Option<f32>,
+    sels: Sels,
 
     reported: usize,
 
-    primary: Option<Range<usize>>,
+    x_primary: Option<Range<usize>>,
     opts: TextAreaOptions,
     label: Option<String>,
     zoom: i8,
@@ -120,6 +134,8 @@ pub struct TextArea {
     scroll_x: f32,
     reveal: Option<Reveal>,
     drag: Drag,
+    column_base: Vec<Sel>,
+    scratch: Vec<ops::Edit>,
 
     m: Option<Metrics>,
     g: Geom,
@@ -140,6 +156,8 @@ pub struct TextArea {
     notes: Vec<(usize, String, Tone)>,
     pending: Option<(Vec<String>, Range<usize>)>,
     preedit: Option<(String, Option<(usize, usize)>)>,
+
+    typing: Option<(usize, CharStyle)>,
 
     caret_rect: Rect,
     vbar: Option<(PxRect, Thumb)>,
@@ -162,11 +180,9 @@ impl TextArea {
         TextArea {
             doc,
             seen,
-            caret: 0,
-            anchor: 0,
-            goal_x: None,
+            sels: Sels::default(),
             reported: 0,
-            primary: None,
+            x_primary: None,
             opts: TextAreaOptions::default(),
             label: None,
             zoom: 0,
@@ -175,6 +191,8 @@ impl TextArea {
             scroll_x: 0.0,
             reveal: None,
             drag: Drag::None,
+            column_base: Vec::new(),
+            scratch: Vec::new(),
             m: None,
             g: Geom::default(),
             syn: None,
@@ -189,6 +207,7 @@ impl TextArea {
             notes: Vec::new(),
             pending: None,
             preedit: None,
+            typing: None,
             caret_rect: Rect::default(),
             vbar: None,
             hbar: None,
@@ -267,8 +286,8 @@ impl TextArea {
     }
 
     pub fn set_text(&mut self, s: &str) -> bool {
-        let fresh = self.caret == 0
-            && self.anchor == 0
+        let fresh = self.sels.len() == 1
+            && self.sels.primary().range() == (0..0)
             && self.top == 0
             && self.top_sub == 0.0
             && self.scroll_x == 0.0
@@ -279,8 +298,7 @@ impl TextArea {
         }
         self.doc.borrow_mut().reset(s);
         self.sync();
-        self.caret = 0;
-        self.anchor = 0;
+        self.sels.set_one(Sel::at(0));
         self.top = 0;
         self.top_sub = 0.0;
         self.scroll_x = 0.0;
@@ -292,22 +310,9 @@ impl TextArea {
     }
 
     pub fn edit(&mut self, r: Range<usize>, s: &str) {
-        self.sync();
         let (a, b) = (r.start.min(r.end), r.start.max(r.end));
-        let (a, b) = {
-            let d = self.doc.borrow();
-            (d.core.buf.floor(a), d.core.buf.floor(b))
-        };
-        let at = |p: usize| map_pos(p, a, b - a, s.len());
-        let after = (at(self.caret), at(self.anchor));
-        self.change(a..b, s, EditKind::Other, Some(after));
-        self.doc.borrow_mut().history.seal();
-    }
-
-    pub fn group(&mut self, f: impl FnOnce(&mut TextArea)) {
-        self.doc.borrow_mut().history.begin_group();
-        f(self);
-        self.doc.borrow_mut().history.end_group();
+        self.commit(vec![Edit::mapped(a..b, s)], EditKind::Other);
+        self.seal();
     }
 
     pub fn share_buffer(&self) -> TextArea {
@@ -315,8 +320,7 @@ impl TextArea {
         v.opts = self.opts.clone();
         v.label = self.label.clone();
         v.zoom = self.zoom;
-        v.caret = self.caret;
-        v.anchor = self.anchor;
+        v.sels = self.sels.clone();
         v.top = self.top;
         v
     }
@@ -334,11 +338,11 @@ impl TextArea {
     }
 
     pub fn caret(&self) -> usize {
-        self.caret
+        self.sels.primary().caret
     }
 
     pub fn line_col(&self) -> (usize, usize) {
-        self.doc.borrow().core.buf.line_col(self.caret)
+        self.doc.borrow().core.buf.line_col(self.caret())
     }
 
     pub fn line_col_of(&self, byte: usize) -> (usize, usize) {
@@ -350,7 +354,11 @@ impl TextArea {
     }
 
     pub fn selection(&self) -> Range<usize> {
-        self.caret.min(self.anchor)..self.caret.max(self.anchor)
+        self.sels.primary().range()
+    }
+
+    pub fn selection_count(&self) -> usize {
+        self.sels.len()
     }
 
     pub fn selected_text(&self) -> String {
@@ -359,17 +367,15 @@ impl TextArea {
 
     pub fn select(&mut self, r: Range<usize>) -> bool {
         self.sync();
-        let before = (self.anchor, self.caret, self.reveal);
+        let before = (self.sels.clone(), self.reveal);
         let (a, b) = {
             let d = self.doc.borrow();
             (d.core.buf.floor(r.start), d.core.buf.floor(r.end))
         };
-        self.anchor = a.min(b);
-        self.caret = a.max(b);
-        self.goal_x = None;
-        self.doc.borrow_mut().history.seal();
+        self.sels.set_one(Sel::new(a.min(b), a.max(b)));
+        self.seal();
         self.reveal = Some(Reveal::Caret);
-        before != (self.anchor, self.caret, self.reveal)
+        before != (self.sels.clone(), self.reveal)
     }
 
     pub fn top_line(&self) -> usize {
@@ -405,26 +411,23 @@ impl TextArea {
     }
 
     pub fn undo(&mut self) -> bool {
-        self.replay(true)
+        self.replay(Replay::Undo)
     }
 
     pub fn redo(&mut self) -> bool {
-        self.replay(false)
+        self.replay(Replay::Redo)
     }
 
-    fn replay(&mut self, undo: bool) -> bool {
+    fn replay(&mut self, dir: Replay) -> bool {
         self.sync();
-        let sel = (self.caret, self.anchor);
-        let done = self.doc.borrow_mut().replay(undo, sel);
-        let Some((c, a)) = done else {
+        let done = self.doc.borrow_mut().replay(dir);
+        let Some(snap) = done else {
             return false;
         };
         self.sync();
-        let d = self.doc.borrow();
-        self.caret = d.core.buf.floor(c);
-        self.anchor = d.core.buf.floor(a);
-        drop(d);
-        self.goal_x = None;
+        let doc = Rc::clone(&self.doc);
+        let d = doc.borrow();
+        self.sels.restore(&snap, |p| d.core.buf.floor(p));
         self.reveal = Some(Reveal::Caret);
         true
     }

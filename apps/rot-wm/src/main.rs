@@ -14,6 +14,7 @@ mod lid;
 mod logind;
 mod nightlight;
 mod outman;
+mod places;
 
 mod protocols;
 mod render;

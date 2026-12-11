@@ -98,6 +98,14 @@ impl Host<'_> {
         self.st.reg.outputs()
     }
 
+    pub fn begin_move(&mut self, id: SurfaceId) {
+        self.st.begin_move(id, false);
+    }
+
+    pub fn begin_resize(&mut self, id: SurfaceId) {
+        self.st.begin_move(id, true);
+    }
+
     pub fn set_layer(&mut self, id: SurfaceId, spec: LayerSpec) {
         self.st.set_layer(id, spec);
     }

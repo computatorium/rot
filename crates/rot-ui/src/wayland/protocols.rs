@@ -13,6 +13,7 @@ use sctk::reexports::protocols::wp::viewporter::client::{
 use sctk::reexports::protocols::xdg::foreign::zv2::client::{
     zxdg_imported_v2::ZxdgImportedV2, zxdg_importer_v2::ZxdgImporterV2,
 };
+use sctk::reexports::protocols::xdg::toplevel_tag::v1::client::xdg_toplevel_tag_manager_v1::XdgToplevelTagManagerV1;
 use smithay_client_toolkit as sctk;
 
 use super::State;
@@ -93,6 +94,18 @@ impl Dispatch2<ZwpIdleInhibitManagerV1, State> for Proto {
         _: &mut State,
         _: &ZwpIdleInhibitManagerV1,
         _: <ZwpIdleInhibitManagerV1 as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<State>,
+    ) {
+    }
+}
+
+impl Dispatch2<XdgToplevelTagManagerV1, State> for Proto {
+    fn event(
+        &self,
+        _: &mut State,
+        _: &XdgToplevelTagManagerV1,
+        _: <XdgToplevelTagManagerV1 as Proxy>::Event,
         _: &Connection,
         _: &QueueHandle<State>,
     ) {

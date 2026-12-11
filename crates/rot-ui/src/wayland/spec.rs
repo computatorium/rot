@@ -76,6 +76,7 @@ pub struct WindowSpec {
     pub title: String,
     pub app_id: String,
     pub kind: SurfaceKind,
+    pub tag: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,7 +108,13 @@ impl WindowSpec {
             title: title.into(),
             app_id: app_id.into(),
             kind: SurfaceKind::Toplevel { width, height },
+            tag: None,
         }
+    }
+
+    pub fn tagged(mut self, tag: impl Into<String>) -> WindowSpec {
+        self.tag = Some(tag.into());
+        self
     }
 
     pub fn lock(title: &str, app_id: &str) -> WindowSpec {
@@ -115,6 +122,7 @@ impl WindowSpec {
             title: title.into(),
             app_id: app_id.into(),
             kind: SurfaceKind::Lock,
+            tag: None,
         }
     }
 
@@ -123,6 +131,7 @@ impl WindowSpec {
             title: title.into(),
             app_id: spec.namespace.clone(),
             kind: SurfaceKind::Layer(spec),
+            tag: None,
         }
     }
 }

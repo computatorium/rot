@@ -6,6 +6,7 @@ pub enum PointerEvent {
         button: u32,
         x: f32,
         y: f32,
+        count: u8,
     },
 
     Release {
@@ -76,7 +77,21 @@ impl Widget for PointerArea {
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
         let (e, used) = match *ev {
-            Input::Press { button, x, y, .. } => (PointerEvent::Press { button, x, y }, true),
+            Input::Press {
+                button,
+                x,
+                y,
+                count,
+                ..
+            } => (
+                PointerEvent::Press {
+                    button,
+                    x,
+                    y,
+                    count,
+                },
+                true,
+            ),
             Input::Release {
                 button,
                 x,
