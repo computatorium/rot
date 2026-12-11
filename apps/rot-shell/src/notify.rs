@@ -195,7 +195,7 @@ impl Queue {
     pub fn resolve(&self, inc: Incoming) -> Notification {
         let urgency = Urgency::from_hint(inc.urgency);
         let timeout_ms = match (urgency, inc.expire_timeout) {
-            (Urgency::Critical, _) | (_, 0) => None,
+            (Urgency::Critical, _) => None,
             (_, t) if t > 0 => Some(t as u64),
             (Urgency::Low, _) => Some(self.cfg.timeout_low_ms),
             (Urgency::Normal, _) => Some(self.cfg.timeout_normal_ms),
@@ -282,6 +282,15 @@ impl Queue {
         self.active.remove(i);
         self.refresh(now);
         true
+    }
+
+    pub fn close_all(&mut self, keep_critical: bool, now: u64) -> Vec<u32> {
+        let (kept, gone): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.active)
+            .into_iter()
+            .partition(|e| keep_critical && e.n.urgency == Urgency::Critical);
+        self.active = kept;
+        self.refresh(now);
+        gone.into_iter().map(|e| e.n.id).collect()
     }
 
     pub fn expire(&mut self, now: u64) -> Vec<u32> {

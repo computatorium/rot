@@ -68,6 +68,7 @@ pub struct LayerSpec {
 pub enum SurfaceKind {
     Toplevel { width: u32, height: u32 },
     Layer(LayerSpec),
+    Lock,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +107,14 @@ impl WindowSpec {
             title: title.into(),
             app_id: app_id.into(),
             kind: SurfaceKind::Toplevel { width, height },
+        }
+    }
+
+    pub fn lock(title: &str, app_id: &str) -> WindowSpec {
+        WindowSpec {
+            title: title.into(),
+            app_id: app_id.into(),
+            kind: SurfaceKind::Lock,
         }
     }
 

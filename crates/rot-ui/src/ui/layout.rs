@@ -694,8 +694,8 @@ impl Ui {
                 self.focus = None;
                 self.access.focus = true;
             }
-            if self.hover == Some(id) {
-                self.hover = None;
+            if self.hover.is_some_and(|h| self.is_within(h, id)) {
+                self.release_hover(parent_id);
             }
         }
 

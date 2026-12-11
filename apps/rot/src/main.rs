@@ -47,7 +47,7 @@ Other tools, for what `rot` does not cover:
   default applications          xdg-mime
   disks                         udisksctl
   firmware                      fwupdmgr
-  sessions, lock                loginctl
+  sessions                      loginctl
   notifications, media          rot-shell msg
   window manager                rot-wm msg
   passwords vault               rot-secrets
@@ -562,6 +562,13 @@ enum Cmd {
     },
 
     #[command(
+        about = "Lock the screen",
+        long_about = "Lock the Rot session now, as the lock binding does: the screen goes dark at once and the lock screen (rot-lock) asks for your password, or for a finger when fingerprint unlock is on. Needs a running rot-wm.",
+        after_help = "Examples:\n  rot lock"
+    )]
+    Lock,
+
+    #[command(
         about = "Show and change display layout",
         long_about = "Show the outputs the window manager is driving and change their mode, scale, position and rotation. Settings are written to ~/.config/rot/wm.toml and applied to the running session at once. Needs a running rot-wm.",
         after_help = "Examples:\n  rot display list\n  rot display set DP-1 --mode 2560x1440@144 --scale 1.25\n  rot display set HDMI-A-1 --position 2560,0 --transform 90\n  rot display save"
@@ -658,6 +665,7 @@ fn reports(cmd: &Cmd) -> bool {
         | Cmd::Encryption { .. }
         | Cmd::Uninstall { .. }
         | Cmd::Care { .. }
+        | Cmd::Lock
         | Cmd::Completions { .. }
         | Cmd::Manpage { .. } => false,
     }
@@ -730,6 +738,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Secureboot { cmd } => secureboot::run(json, yes, cmd),
         Cmd::Encryption { cmd } => encryption::run(yes, cmd),
         Cmd::Firewall { cmd } => firewall::run(json, cmd),
+        Cmd::Lock => display::lock(),
         Cmd::Display { cmd } => display::run(json, cmd),
         Cmd::Battery { cmd } => hardware::battery(json, cmd),
         Cmd::Fingerprint { cmd } => hardware::fingerprint(json, cmd),

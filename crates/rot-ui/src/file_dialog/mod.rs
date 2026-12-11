@@ -15,12 +15,17 @@ use crate::widget::{
     WidgetId,
 };
 use crate::widgets::{
-    Breadcrumbs, Button, Cell, Column, ColumnWidth, ComboBox, Label, List, ListRow, SortDir,
-    SplitPane, Table, TableModel, TextInput,
+    Breadcrumbs, Button, Cell, Checkbox, Column, ColumnWidth, ComboBox, Label, List, ListRow,
+    SortDir, SplitPane, Table, TableModel, TextInput,
 };
 
 pub const FILE_CANCEL: u32 = 0;
 pub const FILE_OK: u32 = 1;
+pub const FILTER_KEY: &str = "filter";
+
+pub fn choice_key(id: &str) -> String {
+    format!("choice:{id}")
+}
 
 const MAX_ENTRIES: usize = 100_000;
 
@@ -28,7 +33,29 @@ const MAX_ENTRIES: usize = 100_000;
 pub(crate) enum Mode {
     Open { multiple: bool },
     Save,
-    Folder,
+    Folder { multiple: bool },
+    SaveInto,
+}
+
+impl Mode {
+    fn multiple(self) -> bool {
+        matches!(
+            self,
+            Mode::Open { multiple: true } | Mode::Folder { multiple: true }
+        )
+    }
+
+    fn folders(self) -> bool {
+        matches!(self, Mode::Folder { .. } | Mode::SaveInto)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub id: String,
+    pub label: String,
+    pub options: Vec<(String, String)>,
+    pub initial: String,
 }
 
 mod dialog;
@@ -52,9 +79,14 @@ use verdict::*;
 pub struct FileDialog {
     mode: Mode,
     title: Option<String>,
+    accept: Option<String>,
     start: Option<PathBuf>,
     suggested: String,
+    names: Vec<String>,
     filters: Vec<Filter>,
+    current_filter: usize,
+    choices: Vec<Choice>,
+    hidden: bool,
 }
 
 impl FileDialog {
@@ -67,22 +99,59 @@ impl FileDialog {
     }
 
     pub fn folder() -> FileDialog {
-        FileDialog::new(Mode::Folder, String::new())
+        FileDialog::new(Mode::Folder { multiple: false }, String::new())
     }
+
+    pub fn save_into(names: Vec<String>) -> FileDialog {
+        let mut d = FileDialog::new(Mode::SaveInto, String::new());
+        d.names = names;
+        d
+    }
+
     fn new(mode: Mode, suggested: String) -> FileDialog {
         FileDialog {
             mode,
             title: None,
+            accept: None,
             start: None,
             suggested,
+            names: Vec::new(),
             filters: Vec::new(),
+            current_filter: 0,
+            choices: Vec::new(),
+            hidden: false,
         }
     }
 
     pub fn multiple(mut self, yes: bool) -> FileDialog {
-        if let Mode::Open { multiple } = &mut self.mode {
+        if let Mode::Open { multiple } | Mode::Folder { multiple } = &mut self.mode {
             *multiple = yes;
         }
+        self
+    }
+
+    pub fn accept_label(mut self, label: impl Into<String>) -> FileDialog {
+        self.accept = Some(label.into());
+        self
+    }
+
+    pub fn add_filter(mut self, f: Filter) -> FileDialog {
+        self.filters.push(f);
+        self
+    }
+
+    pub fn current_filter(mut self, index: usize) -> FileDialog {
+        self.current_filter = index;
+        self
+    }
+
+    pub fn show_hidden(mut self, on: bool) -> FileDialog {
+        self.hidden = on;
+        self
+    }
+
+    pub fn choice(mut self, c: Choice) -> FileDialog {
+        self.choices.push(c);
         self
     }
     pub fn title(mut self, t: impl Into<String>) -> FileDialog {
@@ -95,20 +164,22 @@ impl FileDialog {
         self
     }
 
-    pub fn filter(mut self, name: impl Into<String>, patterns: &[&str]) -> FileDialog {
-        self.filters.push(Filter::new(name, patterns));
-        self
+    pub fn filter(self, name: impl Into<String>, patterns: &[&str]) -> FileDialog {
+        self.add_filter(Filter::new(name, patterns))
     }
 
-    fn into_spec(self) -> DialogSpec {
+    pub fn into_spec(self) -> DialogSpec {
         let (title, ok) = match self.mode {
             Mode::Open { multiple: false } => ("Open File", "Open"),
             Mode::Open { multiple: true } => ("Open Files", "Open"),
             Mode::Save => ("Save File", "Save"),
-            Mode::Folder => ("Select Folder", "Select"),
+            Mode::Folder { multiple: false } => ("Select Folder", "Select"),
+            Mode::Folder { multiple: true } => ("Select Folders", "Select"),
+            Mode::SaveInto => ("Save Files", "Save"),
         };
         let title = self.title.clone().unwrap_or_else(|| title.to_string());
-        let logic = FileLogic::new(self, ok);
+        let ok = self.accept.clone().unwrap_or_else(|| ok.to_string());
+        let logic = FileLogic::new(self, ok.clone());
         DialogSpec::with_logic(title, Box::new(logic))
             .width(DialogWidth::Wide)
             .button(DialogButton::new(FILE_CANCEL, "Cancel", ButtonRole::Cancel))

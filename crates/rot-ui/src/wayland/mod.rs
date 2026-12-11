@@ -31,6 +31,7 @@ use sctk::reexports::protocols::wp::text_input::zv3::client::{
 use sctk::reexports::protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
+use sctk::reexports::protocols::xdg::foreign::zv2::client::zxdg_importer_v2::ZxdgImporterV2;
 use sctk::registry::{ProvidesRegistryState, RegistryState};
 use sctk::seat::SeatState;
 use sctk::seat::keyboard::Modifiers;
@@ -64,6 +65,7 @@ mod app;
 mod data;
 mod dialogs;
 mod ime;
+mod lock;
 mod popups;
 mod protocols;
 mod sched;
@@ -74,6 +76,8 @@ mod video;
 mod win;
 
 pub use app::{App, Host, MultiApp, Wire};
+pub use dialogs::foreign_handle;
+pub use lock::{KeyboardState, LockEvent};
 pub use spec::{Anchor, Extent, KeyboardMode, LayerSpec, SurfaceKind, WindowSize, WindowSpec};
 
 pub struct State {
@@ -89,12 +93,14 @@ pub struct State {
     next_win: WinId,
     xdg: Option<XdgShell>,
     frac_mgr: Option<WpFractionalScaleManagerV1>,
+    importer: Option<ZxdgImporterV2>,
     viewporter: Option<WpViewporter>,
     subcompositor: Option<sctk::subcompositor::SubcompositorState>,
 
     videos: Vec<video::VideoSub>,
     app_id: String,
     layer_shell: Option<LayerShell>,
+    session_lock: Option<sctk::session_lock::SessionLock>,
     reg: Registry,
     qh: QueueHandle<State>,
     app: Option<Box<dyn MultiApp>>,
@@ -112,6 +118,9 @@ pub struct State {
     cursor_serial: u32,
     cursor: Option<CursorShape>,
     mods: Modifiers,
+    layouts: Vec<String>,
+    layout_index: u32,
+    keyboard_state: lock::KeyboardState,
     serial: u32,
     ddm: Option<DataDeviceManagerState>,
     data_device: Option<DataDevice>,
@@ -233,11 +242,13 @@ where
         next_win: 1,
         xdg: XdgShell::bind(&globals, &qh).ok(),
         frac_mgr: globals.bind(&qh, 1..=1, Proto).ok(),
+        importer: globals.bind(&qh, 1..=1, Proto).ok(),
         viewporter: globals.bind(&qh, 1..=1, Proto).ok(),
         subcompositor,
         videos: Vec::new(),
         app_id: String::new(),
         layer_shell: LayerShell::bind(&globals, &qh).ok(),
+        session_lock: None,
         reg: Registry::default(),
         qh: qh.clone(),
         app: None,
@@ -253,6 +264,9 @@ where
         cursor_serial: 0,
         cursor: None,
         mods: Modifiers::default(),
+        layouts: Vec::new(),
+        layout_index: 0,
+        keyboard_state: lock::KeyboardState::default(),
         serial: 0,
         ddm: DataDeviceManagerState::bind(&globals, &qh).ok(),
         data_device: None,
@@ -574,7 +588,10 @@ impl State {
         while let Some(i) = self.idx(id) {
             match self.win(i).map(|w| &w.kind) {
                 Some(Kind::Popup(p)) => id = p.parent,
-                Some(Kind::Dialog(d)) => id = d.parent,
+                Some(Kind::Dialog(d)) => match d.parent {
+                    Some(p) => id = p,
+                    None => break,
+                },
                 Some(Kind::Surface(_)) | None => break,
             }
         }
@@ -612,20 +629,21 @@ impl State {
                 Some(DialogOut::Close(r)) => {
                     let (did, parent) = (d.id, d.parent);
                     self.remove_tree(id);
-                    let nested = self
-                        .idx(parent)
+                    let nested = parent
+                        .and_then(|p| self.idx(p))
                         .and_then(|i| self.win(i))
                         .is_some_and(|w| matches!(w.kind, Kind::Dialog(_)));
-                    if nested {
-                        self.on_event(parent, Event::DialogClosed(did, r));
-                    } else {
-                        let to = SurfaceId::new(self.root_of(parent));
-                        self.with_app(|app, h| app.event(h, to, Event::DialogClosed(did, r)));
+                    match parent {
+                        Some(p) if nested => self.on_event(p, Event::DialogClosed(did, r)),
+                        _ => {
+                            let to = SurfaceId::new(parent.map_or(id, |p| self.root_of(p)));
+                            self.with_app(|app, h| app.event(h, to, Event::DialogClosed(did, r)));
+                        }
                     }
                 }
                 Some(DialogOut::Forward(ev)) => {
                     let (did, parent) = (d.id, d.parent);
-                    let to = SurfaceId::new(self.root_of(parent));
+                    let to = SurfaceId::new(parent.map_or(id, |p| self.root_of(p)));
                     self.with_app(|app, h| app.event(h, to, Event::Dialog(did, Box::new(ev))));
                 }
                 None => {}
@@ -639,7 +657,7 @@ impl State {
         for w in &self.wins {
             let parent = match &w.kind {
                 Kind::Popup(p) => Some(p.parent),
-                Kind::Dialog(d) => Some(d.parent),
+                Kind::Dialog(d) => d.parent,
                 Kind::Surface(_) => None,
             };
             if let Some(p) = parent
@@ -703,8 +721,15 @@ impl State {
         let Win {
             viewport,
             fractional,
+            kind,
             ..
         } = w;
+        if let Kind::Dialog(dialogs::DialogInfo {
+            imported: Some(i), ..
+        }) = kind
+        {
+            i.destroy();
+        }
         if let Some(v) = viewport {
             v.destroy();
         }

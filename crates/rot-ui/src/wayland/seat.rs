@@ -3,7 +3,7 @@ use std::time::Instant;
 use sctk::reexports::client::protocol::{wl_keyboard, wl_pointer, wl_seat, wl_surface};
 use sctk::reexports::client::{Connection, QueueHandle};
 use sctk::reexports::protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::Shape;
-use sctk::seat::keyboard::{KeyEvent, KeyboardHandler, Keysym, Modifiers, RawModifiers};
+use sctk::seat::keyboard::{KeyEvent, KeyboardHandler, Keymap, Keysym, Modifiers, RawModifiers};
 use sctk::seat::pointer::{PointerEvent, PointerEventKind, PointerHandler};
 use sctk::seat::{Capability, SeatHandler, SeatState};
 use smithay_client_toolkit as sctk;
@@ -289,6 +289,17 @@ impl KeyboardHandler for State {
     ) {
     }
 
+    fn update_keymap(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_keyboard::WlKeyboard,
+        keymap: Keymap<'_>,
+    ) {
+        self.layouts = super::lock::layout_names(&keymap.as_string());
+        self.keyboard_changed();
+    }
+
     fn update_modifiers(
         &mut self,
         _: &Connection,
@@ -297,9 +308,11 @@ impl KeyboardHandler for State {
         _: u32,
         m: Modifiers,
         _: RawModifiers,
-        _: u32,
+        layout: u32,
     ) {
         self.mods = m;
+        self.layout_index = layout;
+        self.keyboard_changed();
         let mods = Mods {
             ctrl: m.ctrl,
             alt: m.alt,

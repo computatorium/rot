@@ -2,6 +2,7 @@
 mod a11y;
 mod about;
 mod anim;
+pub mod auth;
 mod clipboard;
 mod dialog;
 mod dirty_guard;
@@ -88,8 +89,9 @@ pub use ui::{AccessDelta, AccessNode, DropTarget, FrameTime, TimerId, Ui};
 pub use video::{NativeSurface, VideoSurface};
 pub use waker::{JobFailed, Message, Waker};
 pub use wayland::{
-    Anchor, App, Extent, Host, KeyboardMode, LayerSpec, MultiApp, State as WlState, SurfaceKind,
-    WindowSize, WindowSpec, Wire, check_display, run, run_multi,
+    Anchor, App, Extent, Host, KeyboardMode, KeyboardState, LayerSpec, LockEvent, MultiApp,
+    State as WlState, SurfaceKind, WindowSize, WindowSpec, Wire, check_display, foreign_handle,
+    run, run_multi,
 };
 pub use widget::{
     Access, Avail, BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, CellAccess, Change, Chrome,
@@ -118,7 +120,9 @@ pub use widgets::{
 };
 
 pub use dialog::{DialogLogic, Finish, LogicOut, PATHS_KEY};
-pub use file_dialog::{FILE_CANCEL, FILE_OK, FileDialog, Filter, glob_match};
+pub use file_dialog::{
+    Choice, FILE_CANCEL, FILE_OK, FILTER_KEY, FileDialog, Filter, choice_key, glob_match,
+};
 pub use widgets::{
     ACTIVATE_DOUBLE, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, Ansi, Backdrop, Canvas, CanvasDelegate,
     FindBar, FindOpts, ImageView, Matcher, Wheel,

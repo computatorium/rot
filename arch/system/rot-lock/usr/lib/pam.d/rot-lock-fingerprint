@@ -1,0 +1,9 @@
+#%PAM-1.0
+
+auth       required                 pam_shells.so
+auth       requisite                pam_nologin.so
+auth       required                 pam_faillock.so preauth
+auth       [success=1 default=bad]  pam_fprintd.so max-tries=1 timeout=30
+auth       [default=die]            pam_faillock.so authfail
+auth       required                 pam_faillock.so authsucc
+account    include                  login

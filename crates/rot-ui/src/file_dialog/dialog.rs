@@ -1,5 +1,36 @@
 use super::*;
 
+impl FileLogic {
+    fn build_choices(&self, ui: &mut Ui, body: WidgetId) -> Vec<(String, Picker)> {
+        if self.choices.is_empty() {
+            return Vec::new();
+        }
+        let row = ui.add(body, Container::new(), Layout::row().wrap().gap(Space::Md));
+        let mut out = Vec::new();
+        for c in &self.choices {
+            let picker = if c.options.is_empty() {
+                Picker::Check(ui.add(
+                    row,
+                    Checkbox::new(c.label.clone(), c.initial == "true"),
+                    Layout::default(),
+                ))
+            } else {
+                let cell = ui.add(row, Container::new(), Layout::row().gap(Space::Sm));
+                ui.add(cell, Label::new(c.label.clone()), Layout::default());
+                let at = c.options.iter().position(|(id, _)| *id == c.initial);
+                let combo = ui.add(
+                    cell,
+                    ComboBox::new(c.options.iter().map(|(_, l)| l.clone()), at.or(Some(0))),
+                    Layout::default(),
+                );
+                Picker::Pick(combo, c.options.iter().map(|(id, _)| id.clone()).collect())
+            };
+            out.push((c.id.clone(), picker));
+        }
+        out
+    }
+}
+
 impl DialogLogic for FileLogic {
     fn build(&mut self, ui: &mut Ui, body: WidgetId, primary: Option<Id<Button>>) {
         self.primary = primary;
@@ -43,7 +74,7 @@ impl DialogLogic for FileLogic {
             Column::new("Size").chars(12.0).numeric(true).sortable(true),
             Column::new("Modified").chars(20.0).sortable(true),
         ];
-        let multiple = matches!(self.mode, Mode::Open { multiple: true });
+        let multiple = self.mode.multiple();
         let table = ui.add(
             main,
             Table::new(columns, FileModel::new())
@@ -59,6 +90,7 @@ impl DialogLogic for FileLogic {
         );
         ui.set_hidden(hint, true);
 
+        let choices = self.build_choices(ui, body);
         let bottom = ui.add(body, Container::new(), Layout::row().gap(Space::Sm));
         let name = (self.mode == Mode::Save).then(|| {
             ui.add(bottom, Label::new("Name"), Layout::default());
@@ -90,6 +122,7 @@ impl DialogLogic for FileLogic {
             table,
             name,
             filter,
+            choices,
             hint,
         });
         self.go(ui, self.cwd.clone());
@@ -154,7 +187,7 @@ impl DialogLogic for FileLogic {
                         self.go(ui, to);
                         LogicOut::Handled
                     }
-                    Some(e) if self.mode != Mode::Folder => {
+                    Some(e) if !self.mode.folders() => {
                         if let Some(ids) = &self.ids
                             && let Some(t) = ui.get_mut_quiet(ids.table)
                             && let Some(r) = t.model().row_of_key(*key)
@@ -219,24 +252,14 @@ impl DialogLogic for FileLogic {
 
     fn finish(&mut self, ui: &mut Ui, _button: u32) -> Finish {
         match self.verdict(ui) {
-            Verdict::Accept(paths) => {
-                Finish::Close(vec![(PATHS_KEY.to_string(), Value::Paths(paths))])
-            }
+            Verdict::Accept(paths) => Finish::Close(self.values(ui, paths)),
             Verdict::Enter(dir) => {
                 self.go(ui, dir);
                 Finish::Stay
             }
-            Verdict::Confirm(p) => {
-                let name = p
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default();
+            Verdict::Confirm(p, why) => {
                 self.confirm = Some(p);
-                self.hint(
-                    ui,
-                    &format!("{name} already exists. Press Replace to overwrite it."),
-                    Tone::Warning,
-                );
+                self.hint(ui, &why, Tone::Warning);
                 self.refresh(ui);
                 Finish::Stay
             }

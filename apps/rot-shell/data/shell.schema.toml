@@ -245,7 +245,7 @@ default = 5
 label = "Low urgency lasts"
 keywords = ["duration", "popup", "dismiss", "alerts"]
 presets = [3, 5, 8, 15, 30]
-help = "How long a low-urgency notification stays."
+help = "How long a low-urgency notification stays when the sender asks for no time or for it to stay. Critical notifications stay until dismissed."
 
 [[key]]
 path = "notifications.timeout_normal"
@@ -258,7 +258,7 @@ default = 8
 label = "Normal urgency lasts"
 keywords = ["duration", "popup", "dismiss", "alerts"]
 presets = [5, 8, 15, 30, 60]
-help = "How long a normal notification stays."
+help = "How long a normal notification stays when the sender asks for no time or for it to stay. Critical notifications stay until dismissed."
 
 [[key]]
 path = "notifications.body_lines"

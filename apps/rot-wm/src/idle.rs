@@ -1,7 +1,5 @@
 use std::time::{Duration, Instant};
 
-pub const SLEEP_LOCK_WAIT: Duration = Duration::from_secs(2);
-
 const MIN_WAIT: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,8 +125,6 @@ pub struct SleepLock {
 pub struct Step {
     pub spawn: bool,
 
-    pub arm_timeout: bool,
-
     pub release: bool,
 }
 
@@ -147,20 +143,11 @@ impl SleepLock {
         self.waiting = true;
         Step {
             spawn: !locked,
-            arm_timeout: true,
             release: false,
         }
     }
 
     pub fn lock_confirmed(&mut self) -> Step {
-        self.finish()
-    }
-
-    pub fn timeout(&mut self) -> Step {
-        self.finish()
-    }
-
-    fn finish(&mut self) -> Step {
         Step {
             release: std::mem::take(&mut self.waiting),
             ..Step::default()

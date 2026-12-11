@@ -2,6 +2,7 @@
 pub struct Filter {
     pub name: String,
     pub patterns: Vec<String>,
+    pub mimes: Vec<String>,
 }
 
 impl Filter {
@@ -9,21 +10,39 @@ impl Filter {
         Filter {
             name: name.into(),
             patterns: patterns.iter().map(|p| (*p).to_string()).collect(),
+            mimes: Vec::new(),
         }
     }
 
+    pub fn glob(mut self, pattern: impl Into<String>) -> Filter {
+        self.patterns.push(pattern.into());
+        self
+    }
+
+    pub fn mime(mut self, mime: impl Into<String>) -> Filter {
+        self.mimes.push(mime.into());
+        self
+    }
+
     pub fn matches(&self, name: &str) -> bool {
-        self.patterns.is_empty() || self.patterns.iter().any(|p| glob_match(p, name))
+        if self.patterns.is_empty() && self.mimes.is_empty() {
+            return true;
+        }
+        self.patterns.iter().any(|p| glob_match(p, name)) || {
+            let db = rot_desktop::mime::MimeDb::system();
+            self.mimes.iter().any(|m| db.name_is_a(name, m))
+        }
     }
 
     pub fn default_extension(&self) -> Option<&str> {
-        match self.patterns.as_slice() {
-            [p] => p
+        match (self.patterns.as_slice(), self.mimes.is_empty()) {
+            ([p], true) => p
                 .strip_prefix("*.")
                 .filter(|e| !e.contains(['*', '?', '.'])),
             _ => None,
         }
     }
+
     pub(super) fn label(&self) -> String {
         if self.patterns.is_empty() {
             self.name.clone()

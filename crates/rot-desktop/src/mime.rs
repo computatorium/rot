@@ -182,6 +182,26 @@ impl MimeDb {
         d
     }
 
+    pub fn system() -> &'static MimeDb {
+        static DB: std::sync::OnceLock<MimeDb> = std::sync::OnceLock::new();
+        DB.get_or_init(MimeDb::load_system)
+    }
+
+    pub fn name_is_a(&self, name: &str, want: &str) -> bool {
+        let Some(have) = self.guess(name) else {
+            return false;
+        };
+        match want.strip_suffix("/*") {
+            Some(group) => have
+                .split_once('/')
+                .is_some_and(|(g, _)| g.eq_ignore_ascii_case(group)),
+            None => {
+                let want = self.canonical(want);
+                self.lineage(&have).iter().any(|m| m == want)
+            }
+        }
+    }
+
     pub fn canonical<'a>(&'a self, mime: &'a str) -> &'a str {
         self.aliases.get(mime).map_or(mime, String::as_str)
     }

@@ -190,6 +190,8 @@ pub fn session_env(i: &EnvInputs<'_>) -> Vec<(String, String)> {
             prepend_dir(i.xdg_config_dirs, ROT_XDG_DIR),
         ),
         ("QT_QPA_PLATFORMTHEME".into(), "qt6ct".into()),
+        ("GTK_USE_PORTAL".into(), "1".into()),
+        ("GDK_DEBUG".into(), "portals".into()),
         ("XCURSOR_THEME".into(), i.cursor_theme.to_string()),
         ("XCURSOR_SIZE".into(), i.cursor_size.to_string()),
     ];

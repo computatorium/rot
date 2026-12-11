@@ -172,6 +172,12 @@ impl State {
             eprintln!("rot-ui: popups need xdg_wm_base, which the compositor does not offer");
             return;
         }
+        if self
+            .win(fi)
+            .is_some_and(|w| matches!(w.surf, Surf::Lock(_)))
+        {
+            return;
+        }
         let tooltip = !spec.grab;
         if spec.grab {
             self.hide_tooltip();

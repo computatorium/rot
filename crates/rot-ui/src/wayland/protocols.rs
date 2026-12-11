@@ -10,6 +10,9 @@ use sctk::reexports::protocols::wp::idle_inhibit::zv1::client::{
 use sctk::reexports::protocols::wp::viewporter::client::{
     wp_viewport::WpViewport, wp_viewporter::WpViewporter,
 };
+use sctk::reexports::protocols::xdg::foreign::zv2::client::{
+    zxdg_imported_v2::ZxdgImportedV2, zxdg_importer_v2::ZxdgImporterV2,
+};
 use smithay_client_toolkit as sctk;
 
 use super::State;
@@ -102,6 +105,30 @@ impl Dispatch2<ZwpIdleInhibitorV1, State> for Proto {
         _: &mut State,
         _: &ZwpIdleInhibitorV1,
         _: <ZwpIdleInhibitorV1 as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<State>,
+    ) {
+    }
+}
+
+impl Dispatch2<ZxdgImporterV2, State> for Proto {
+    fn event(
+        &self,
+        _: &mut State,
+        _: &ZxdgImporterV2,
+        _: <ZxdgImporterV2 as Proxy>::Event,
+        _: &Connection,
+        _: &QueueHandle<State>,
+    ) {
+    }
+}
+
+impl Dispatch2<ZxdgImportedV2, State> for Proto {
+    fn event(
+        &self,
+        _: &mut State,
+        _: &ZxdgImportedV2,
+        _: <ZxdgImportedV2 as Proxy>::Event,
         _: &Connection,
         _: &QueueHandle<State>,
     ) {
