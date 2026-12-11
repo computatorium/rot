@@ -176,11 +176,68 @@ pub async fn watch_state(
     .await
 }
 
+fn failed(e: zbus::Error) -> String {
+    match e {
+        zbus::Error::MethodError(name, Some(msg), _) if !msg.is_empty() => {
+            format!("Bluetooth: {msg} ({name})")
+        }
+        e => format!("Bluetooth: {e}"),
+    }
+}
+
+async fn call(conn: &Connection, path: &str, iface: &str, method: &str) -> Result<(), String> {
+    let p = uncached(conn, BLUEZ, path, iface).await.map_err(failed)?;
+    p.call::<_, _, ()>(method, &()).await.map_err(failed)
+}
+
+async fn set_flag(
+    conn: &Connection,
+    path: &str,
+    iface: &str,
+    prop: &str,
+    on: bool,
+) -> Result<(), String> {
+    let p = uncached(conn, BLUEZ, path, iface).await.map_err(failed)?;
+    p.set_property(prop, on)
+        .await
+        .map_err(|e| format!("Bluetooth: {e}"))
+}
+
 pub async fn set_power(conn: &Connection, adapter: &str, on: bool) -> Result<(), String> {
+    set_flag(conn, adapter, I_ADAPTER, "Powered", on).await
+}
+
+pub async fn set_discoverable(conn: &Connection, adapter: &str, on: bool) -> Result<(), String> {
+    set_flag(conn, adapter, I_ADAPTER, "Discoverable", on).await
+}
+
+pub async fn scan(conn: &Connection, adapter: &str, on: bool) -> Result<(), String> {
+    let method = if on { "StartDiscovery" } else { "StopDiscovery" };
+    call(conn, adapter, I_ADAPTER, method).await
+}
+
+pub async fn pair(conn: &Connection, device: &str) -> Result<(), String> {
+    call(conn, device, I_DEVICE, "Pair").await
+}
+
+pub async fn connect(conn: &Connection, device: &str) -> Result<(), String> {
+    call(conn, device, I_DEVICE, "Connect").await
+}
+
+pub async fn disconnect(conn: &Connection, device: &str) -> Result<(), String> {
+    call(conn, device, I_DEVICE, "Disconnect").await
+}
+
+pub async fn set_trusted(conn: &Connection, device: &str, on: bool) -> Result<(), String> {
+    set_flag(conn, device, I_DEVICE, "Trusted", on).await
+}
+
+pub async fn remove(conn: &Connection, adapter: &str, device: &str) -> Result<(), String> {
     let p = uncached(conn, BLUEZ, adapter, I_ADAPTER)
         .await
-        .map_err(|e| e.to_string())?;
-    p.set_property("Powered", on)
+        .map_err(failed)?;
+    let d = zbus::zvariant::ObjectPath::try_from(device).map_err(|e| e.to_string())?;
+    p.call::<_, _, ()>("RemoveDevice", &(d,))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(failed)
 }

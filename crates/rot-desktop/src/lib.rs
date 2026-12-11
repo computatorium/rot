@@ -13,6 +13,7 @@ pub mod mpris;
 pub mod nm;
 pub mod notify;
 pub mod outputs;
+pub mod power;
 pub mod printers;
 pub mod privacy;
 pub mod region;

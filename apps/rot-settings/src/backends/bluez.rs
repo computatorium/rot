@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use async_channel::{Receiver, Sender};
 use futures_lite::StreamExt;
 use rot_desktop::abus::{Ev, owner_events, sleep, uncached};
-use rot_desktop::bluez::{BLUEZ, I_ADAPTER, I_DEVICE, watch_state};
+use rot_desktop::bluez::{BLUEZ, watch_state};
 use zbus::Connection;
 use zbus::zvariant::ObjectPath;
 
@@ -266,50 +266,17 @@ pub async fn service(conn: &Connection, waker: &rot_ui::Waker) -> Result<(), Str
         .map(|_| ())
 }
 
-fn failed(e: zbus::Error) -> String {
-    match e {
-        zbus::Error::MethodError(name, Some(msg), _) if !msg.is_empty() => {
-            format!("Bluetooth: {msg} ({name})")
-        }
-        e => format!("Bluetooth: {e}"),
-    }
-}
-
 pub async fn act(conn: &Connection, op: &Op) -> Result<(), String> {
-    let call = async |path: &str, iface: &str, method: &str| -> Result<(), String> {
-        let p = uncached(conn, BLUEZ, path, iface).await.map_err(failed)?;
-        p.call::<_, _, ()>(method, &()).await.map_err(failed)
-    };
-    let set = async |path: &str, iface: &str, prop: &str, on: bool| -> Result<(), String> {
-        let p = uncached(conn, BLUEZ, path, iface).await.map_err(failed)?;
-        p.set_property(prop, on)
-            .await
-            .map_err(|e| format!("Bluetooth: {e}"))
-    };
+    use rot_desktop::bluez as bt;
     match op {
-        Op::BtPower { adapter, on } => rot_desktop::bluez::set_power(conn, adapter, *on).await,
-        Op::BtDiscoverable { adapter, on } => set(adapter, I_ADAPTER, "Discoverable", *on).await,
-        Op::BtScan { adapter, on } => {
-            let m = if *on {
-                "StartDiscovery"
-            } else {
-                "StopDiscovery"
-            };
-            call(adapter, I_ADAPTER, m).await
-        }
-        Op::BtPair { device } => call(device, I_DEVICE, "Pair").await,
-        Op::BtConnect { device } => call(device, I_DEVICE, "Connect").await,
-        Op::BtDisconnect { device } => call(device, I_DEVICE, "Disconnect").await,
-        Op::BtTrust { device, on } => set(device, I_DEVICE, "Trusted", *on).await,
-        Op::BtRemove { adapter, device } => {
-            let p = uncached(conn, BLUEZ, adapter, I_ADAPTER)
-                .await
-                .map_err(failed)?;
-            let d = ObjectPath::try_from(device.as_str()).map_err(|e| e.to_string())?;
-            p.call::<_, _, ()>("RemoveDevice", &(d,))
-                .await
-                .map_err(failed)
-        }
+        Op::BtPower { adapter, on } => bt::set_power(conn, adapter, *on).await,
+        Op::BtDiscoverable { adapter, on } => bt::set_discoverable(conn, adapter, *on).await,
+        Op::BtScan { adapter, on } => bt::scan(conn, adapter, *on).await,
+        Op::BtPair { device } => bt::pair(conn, device).await,
+        Op::BtConnect { device } => bt::connect(conn, device).await,
+        Op::BtDisconnect { device } => bt::disconnect(conn, device).await,
+        Op::BtTrust { device, on } => bt::set_trusted(conn, device, *on).await,
+        Op::BtRemove { adapter, device } => bt::remove(conn, adapter, device).await,
         _ => Ok(()),
     }
 }

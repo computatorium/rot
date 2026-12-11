@@ -35,6 +35,26 @@ pub async fn connect(
         .await
 }
 
+pub fn block_on_bus<T>(
+    system: bool,
+    f: impl AsyncFnOnce(&Connection) -> Result<T, String>,
+) -> Result<T, String> {
+    async_io::block_on(async {
+        let conn = connect(system, Ok).await.map_err(|e| {
+            format!(
+                "the {} bus is not reachable: {e}",
+                if system { "system" } else { "session" }
+            )
+        })?;
+        future::or(f(&conn), async {
+            drive(&conn)
+                .await
+                .and(Err("the D-Bus connection closed".to_string()))
+        })
+        .await
+    })
+}
+
 const STABLE: Duration = Duration::from_secs(3);
 
 pub async fn supervise_bus<Fut>(
