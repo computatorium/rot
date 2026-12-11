@@ -1,6 +1,3 @@
-#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
-
-use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -240,24 +237,11 @@ pub fn create_new(path: &Path, mode: u32) -> io::Result<File> {
 }
 
 pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
-    let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(io::Error::other);
-    let (cf, ct) = (c(from)?, c(to)?);
-    let r = unsafe {
-        libc::syscall(
-            libc::SYS_renameat2,
-            libc::AT_FDCWD,
-            cf.as_ptr(),
-            libc::AT_FDCWD,
-            ct.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    };
-    if r == 0 {
-        return Ok(());
-    }
-    let e = io::Error::last_os_error();
-    match e.raw_os_error() {
-        Some(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP) => {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        Ok(()) => Ok(()),
+        Err(Errno::NOSYS | Errno::INVAL | Errno::NOTSUP) => {
             if fs::symlink_metadata(from)?.is_dir() {
                 if fs::symlink_metadata(to).is_ok() {
                     return Err(io::Error::from(io::ErrorKind::AlreadyExists));
@@ -267,7 +251,7 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
             fs::hard_link(from, to)?;
             fs::remove_file(from)
         }
-        _ => Err(e),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -302,46 +286,26 @@ pub fn dev_numbers(rdev: u64) -> (u32, u32) {
 }
 
 pub fn mkfifo(path: &Path, mode: u32) -> io::Result<()> {
-    let c = CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
-
-    if unsafe { libc::mkfifo(c.as_ptr(), mode) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    use rustix::fs::{CWD, FileType, Mode, mknodat};
+    Ok(mknodat(
+        CWD,
+        path,
+        FileType::Fifo,
+        Mode::from_raw_mode(mode),
+        0,
+    )?)
 }
 
 pub fn free_bytes(path: &Path) -> Result<u64> {
     space(path).map(|(free, _)| free)
 }
 
-fn with_cstr<T>(path: &Path, f: impl FnOnce(*const libc::c_char) -> T) -> io::Result<T> {
-    let bytes = path.as_os_str().as_bytes();
-    if bytes.contains(&0) {
-        return Err(io::Error::from(io::ErrorKind::InvalidInput));
-    }
-    let mut buf = [0u8; libc::PATH_MAX as usize];
-    let dst = buf
-        .get_mut(..bytes.len())
-        .ok_or_else(|| io::Error::from_raw_os_error(libc::ENAMETOOLONG))?;
-    dst.copy_from_slice(bytes);
-    if bytes.len() >= libc::PATH_MAX as usize {
-        return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
-    }
-    Ok(f(buf.as_ptr().cast()))
-}
-
 pub fn try_space(path: &Path) -> io::Result<(u64, u64)> {
-    with_cstr(path, |c| {
-        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
-        if unsafe { libc::statvfs(c, &mut st) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok((
-            st.f_bavail.saturating_mul(st.f_frsize),
-            st.f_blocks.saturating_mul(st.f_frsize),
-        ))
-    })?
+    let st = rustix::fs::statvfs(path)?;
+    Ok((
+        st.f_bavail.saturating_mul(st.f_frsize),
+        st.f_blocks.saturating_mul(st.f_frsize),
+    ))
 }
 
 pub fn space(path: &Path) -> Result<(u64, u64)> {
@@ -362,27 +326,23 @@ impl DirNames {
     pub fn scan(&mut self, dir: &Path) -> io::Result<()> {
         self.bytes.clear();
         self.ranges.clear();
-        with_cstr(dir, |c| {
-            let d = unsafe { libc::opendir(c) };
-            if d.is_null() {
-                return Err(io::Error::last_os_error());
+        use rustix::fs::{Dir, Mode, OFlags};
+        let fd = rustix::fs::open(
+            dir,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        for entry in Dir::new(fd)? {
+            let entry = entry?;
+            let name = entry.file_name().to_bytes();
+            if name == b"." || name == b".." {
+                continue;
             }
-            loop {
-                let ent = unsafe { libc::readdir(d) };
-                if ent.is_null() {
-                    break;
-                }
-                let name = unsafe { std::ffi::CStr::from_ptr((*ent).d_name.as_ptr()) }.to_bytes();
-                if name == b"." || name == b".." {
-                    continue;
-                }
-                let start = self.bytes.len();
-                self.bytes.extend_from_slice(name);
-                self.ranges.push((start, self.bytes.len()));
-            }
-            unsafe { libc::closedir(d) };
-            Ok(())
-        })?
+            let start = self.bytes.len();
+            self.bytes.extend_from_slice(name);
+            self.ranges.push((start, self.bytes.len()));
+        }
+        Ok(())
     }
 
     pub fn sort(&mut self) {
@@ -489,14 +449,9 @@ pub fn each_mount(
 }
 
 pub fn link_name_into(path: &Path, out: &mut Vec<u8>) -> io::Result<()> {
-    let mut buf = [0u8; libc::PATH_MAX as usize];
-    let n = with_cstr(path, |c| {
-        let n = unsafe { libc::readlink(c, buf.as_mut_ptr().cast(), buf.len()) };
-        usize::try_from(n).map_err(|_| io::Error::last_os_error())
-    })??;
-    let target = buf.get(..n).unwrap_or_default();
-    let name = target.rsplit(|b| *b == b'/').next().unwrap_or_default();
-    out.clear();
-    out.extend_from_slice(name);
+    let mut target = rustix::fs::readlink(path, std::mem::take(out))?.into_bytes();
+    let name = target.iter().rposition(|b| *b == b'/').map_or(0, |i| i + 1);
+    target.drain(..name);
+    *out = target;
     Ok(())
 }

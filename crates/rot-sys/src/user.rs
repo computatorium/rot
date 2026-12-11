@@ -1,17 +1,19 @@
-#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
-
 use std::ffi::CStr;
 
 pub fn uid() -> u32 {
-    unsafe { libc::getuid() }
+    rustix::process::getuid().as_raw()
 }
 
 pub fn euid() -> u32 {
-    unsafe { libc::geteuid() }
+    rustix::process::geteuid().as_raw()
 }
 
 const BUF: usize = 16 * 1024;
 
+#[allow(
+    unsafe_code,
+    reason = "getpwuid_r has no safe wrapper; the entry points into buf, read before buf drops"
+)]
 pub fn user_name(uid: u32) -> Option<String> {
     let mut buf = vec![0 as libc::c_char; BUF];
 
@@ -30,6 +32,10 @@ pub fn user_name(uid: u32) -> Option<String> {
     )
 }
 
+#[allow(
+    unsafe_code,
+    reason = "getgrgid_r has no safe wrapper; the entry points into buf, read before buf drops"
+)]
 pub fn group_name(gid: u32) -> Option<String> {
     let mut buf = vec![0 as libc::c_char; BUF];
 

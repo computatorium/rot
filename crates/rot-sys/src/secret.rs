@@ -1,5 +1,3 @@
-#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
-
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -54,13 +52,6 @@ impl Secret {
     }
 }
 
-pub fn take_env(var: &str) -> Option<Secret> {
-    let v = std::env::var(var).ok()?;
-
-    unsafe { std::env::remove_var(var) };
-    Some(Secret::new(v))
-}
-
 impl PartialEq for Secret {
     fn eq(&self, other: &Self) -> bool {
         let (a, b) = (self.0.as_bytes(), other.0.as_bytes());
@@ -87,15 +78,38 @@ pub fn wipe_bytes(b: &mut [u8]) {
     b.zeroize();
 }
 
-pub fn harden_process() {
-    let none = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    unsafe {
-        libc::setrlimit(libc::RLIMIT_CORE, &none);
-        libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0);
+pub fn take_env(var: &str) -> Option<Secret> {
+    let v = std::env::var(var).ok()?;
+    if only_thread() {
+        #[allow(
+            unsafe_code,
+            reason = "remove_var races only with other threads, and this process has none (checked above)"
+        )]
+        unsafe {
+            std::env::remove_var(var)
+        };
     }
+    Some(Secret::new(v))
+}
+
+fn only_thread() -> bool {
+    crate::fsutil::read_capped(Path::new("/proc/self/status"), 1 << 16).is_ok_and(|s| {
+        s.lines()
+            .filter_map(|l| l.strip_prefix("Threads:"))
+            .any(|n| n.trim() == "1")
+    })
+}
+
+pub fn harden_process() {
+    use rustix::process::{DumpableBehavior, Resource, Rlimit, set_dumpable_behavior, setrlimit};
+    let _ = setrlimit(
+        Resource::Core,
+        Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        },
+    );
+    let _ = set_dumpable_behavior(DumpableBehavior::NotDumpable);
 }
 
 pub trait Grow {
@@ -205,9 +219,21 @@ pub struct LockedBytes {
     map: usize,
 }
 
+#[allow(
+    unsafe_code,
+    reason = "LockedBytes owns a private anonymous mapping of map bytes; len <= map"
+)]
 unsafe impl Send for LockedBytes {}
+#[allow(
+    unsafe_code,
+    reason = "LockedBytes owns a private anonymous mapping of map bytes; len <= map"
+)]
 unsafe impl Sync for LockedBytes {}
 
+#[allow(
+    unsafe_code,
+    reason = "LockedBytes owns a private anonymous mapping of map bytes; len <= map"
+)]
 impl LockedBytes {
     pub fn copy_of(bytes: &[u8]) -> io::Result<LockedBytes> {
         let page = usize::try_from(sysconf::page_size()).unwrap_or(4096);
@@ -273,6 +299,10 @@ impl fmt::Debug for LockedBytes {
     }
 }
 
+#[allow(
+    unsafe_code,
+    reason = "LockedBytes owns a private anonymous mapping of map bytes; len <= map"
+)]
 impl Drop for LockedBytes {
     fn drop(&mut self) {
         self.mapping().zeroize();

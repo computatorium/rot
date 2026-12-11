@@ -1,5 +1,3 @@
-#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
-
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
@@ -37,34 +35,11 @@ pub fn peer_uid(s: &UnixStream) -> io::Result<u32> {
     peer(s).map(|p| p.uid)
 }
 
-fn sockopt<T>(s: &UnixStream, option: libc::c_int, value: &mut T) -> io::Result<()> {
-    let mut len = libc::socklen_t::try_from(std::mem::size_of::<T>())
-        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
-    let r = unsafe {
-        libc::getsockopt(
-            s.as_raw_fd(),
-            libc::SOL_SOCKET,
-            option,
-            std::ptr::from_mut(value).cast(),
-            &mut len,
-        )
-    };
-    if r != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
 pub fn peer(s: &UnixStream) -> io::Result<Peer> {
-    let mut cred = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    sockopt(s, libc::SO_PEERCRED, &mut cred)?;
+    let cred = rustix::net::sockopt::socket_peercred(s)?;
     Ok(Peer {
-        pid: u32::try_from(cred.pid).unwrap_or(0),
-        uid: cred.uid,
+        pid: u32::try_from(cred.pid.as_raw_nonzero().get()).unwrap_or(0),
+        uid: cred.uid.as_raw(),
     })
 }
 
@@ -89,23 +64,41 @@ fn parent_of(pid: u32) -> io::Result<u32> {
         .ok_or_else(|| invalid("unreadable process status"))
 }
 
+#[allow(
+    unsafe_code,
+    reason = "rustix has no SO_PEERPIDFD; getsockopt writes one c_int into a local of that size"
+)]
 fn pidfd_of_peer(s: &UnixStream) -> io::Result<OwnedFd> {
     let mut fd: RawFd = -1;
-    sockopt(s, libc::SO_PEERPIDFD, &mut fd)?;
-    if fd < 0 {
+    let mut len = libc::socklen_t::try_from(std::mem::size_of::<RawFd>())
+        .map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let r = unsafe {
+        libc::getsockopt(
+            s.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERPIDFD,
+            (&raw mut fd).cast(),
+            &raw mut len,
+        )
+    };
+    if r != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if fd < 0 || usize::try_from(len).ok() != Some(std::mem::size_of::<RawFd>()) {
         return Err(invalid("the kernel gave no process handle for the peer"));
     }
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
 fn pidfd_open(pid: u32) -> io::Result<OwnedFd> {
-    let pid = libc::pid_t::try_from(pid).map_err(|_| invalid("bad process id"))?;
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-    let fd = RawFd::try_from(fd).map_err(|_| io::Error::last_os_error())?;
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    let pid = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .ok_or_else(|| invalid("bad process id"))?;
+    Ok(rustix::process::pidfd_open(
+        pid,
+        rustix::process::PidfdFlags::empty(),
+    )?)
 }
 
 fn still(fd: &OwnedFd, pid: u32) -> bool {

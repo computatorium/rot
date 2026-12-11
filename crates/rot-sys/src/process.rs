@@ -1,4 +1,3 @@
-#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_types,
@@ -17,9 +16,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use rustix::io::Errno;
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, WaitOptions, waitid, waitpid};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::cancel::CancelToken;
+use crate::cancel::{CancelToken, signal_group};
 use crate::poll;
 use crate::secret::{Grow, Secret};
 use crate::tools;
@@ -299,11 +300,7 @@ impl Cmd {
             reap(&mut child, pgid, cancel);
             return Err(e);
         }
-        let status = child.wait();
-        if let Some(p) = pgid {
-            cancel.unregister_group(p);
-        }
-        Ok(status?)
+        Ok(settle(&mut child, pgid, cancel)?)
     }
 
     pub fn capture(&self, cancel: &CancelToken) -> Result<Finished> {
@@ -461,11 +458,9 @@ impl Cmd {
         for r in readers {
             let _ = r.join();
         }
-        let status = child.wait()?;
+        exited_unreaped(&child);
         let timed_out = watchdog.and_then(Watchdog::finish).and(limit);
-        if let Some(p) = pgid {
-            cancel.unregister_group(p);
-        }
+        let status = settle(&mut child, pgid, cancel)?;
         if exceeded {
             bail!(
                 "{} produced more than {} bytes of output and was stopped",
@@ -589,6 +584,10 @@ impl Cmd {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
 
+        #[allow(
+            unsafe_code,
+            reason = "pre_exec runs between fork and exec; the closure calls only async-signal-safe functions"
+        )]
         unsafe {
             c.pre_exec(move || {
                 match libc::fork() {
@@ -661,6 +660,10 @@ impl Cmd {
 
     pub fn exec(&self) -> anyhow::Error {
         let mut c = self.build();
+        #[allow(
+            unsafe_code,
+            reason = "pre_exec runs between fork and exec; the closure calls only async-signal-safe functions"
+        )]
         unsafe {
             c.pre_exec(|| {
                 let mut set: libc::sigset_t = std::mem::zeroed();
@@ -688,21 +691,38 @@ impl Cmd {
 
 fn kill_group(child: &mut Child, pgid: Option<i32>) {
     match pgid {
-        Some(p) => unsafe {
-            libc::kill(-p, libc::SIGKILL);
-        },
+        Some(p) => signal_group(p, Signal::KILL),
         None => {
             let _ = child.kill();
         }
     }
 }
 
-fn reap(child: &mut Child, pgid: Option<i32>, cancel: &CancelToken) {
-    kill_group(child, pgid);
-    let _ = child.wait();
+fn exited_unreaped(child: &Child) {
+    let Some(pid) = i32::try_from(child.id()).ok().and_then(Pid::from_raw) else {
+        return;
+    };
+    while let Err(Errno::INTR) = waitid(
+        WaitId::Pid(pid),
+        WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+    ) {}
+}
+
+fn settle(
+    child: &mut Child,
+    pgid: Option<i32>,
+    cancel: &CancelToken,
+) -> std::io::Result<ExitStatus> {
     if let Some(p) = pgid {
+        exited_unreaped(child);
         cancel.unregister_group(p);
     }
+    child.wait()
+}
+
+fn reap(child: &mut Child, pgid: Option<i32>, cancel: &CancelToken) {
+    kill_group(child, pgid);
+    let _ = settle(child, pgid, cancel);
 }
 
 fn emit<F: FnMut(Stream, &str)>(on_line: &mut F, kind: Stream, line: &mut Zeroizing<Vec<u8>>) {
@@ -724,9 +744,9 @@ impl Watchdog {
             if wait.wait_timeout(limit) {
                 return false;
             }
-            unsafe { libc::kill(-pgid, libc::SIGTERM) };
+            signal_group(pgid, Signal::TERM);
             if !wait.wait_timeout(TERM_GRACE) {
-                unsafe { libc::kill(-pgid, libc::SIGKILL) };
+                signal_group(pgid, Signal::KILL);
             }
             true
         });
@@ -874,7 +894,8 @@ impl Lines {
     }
 
     pub fn finish(mut self) -> Option<ExitStatus> {
-        self.child.take()?.wait().ok()
+        let mut child = self.child.take()?;
+        settle(&mut child, Some(self.pgid), &self.cancel).ok()
     }
 }
 
@@ -885,11 +906,11 @@ impl Drop for Lines {
             return;
         };
 
-        unsafe { libc::kill(-self.pgid, libc::SIGTERM) };
+        signal_group(self.pgid, Signal::TERM);
         let deadline = Instant::now() + TERM_GRACE;
         while !matches!(child.try_wait(), Ok(Some(_))) {
             if Instant::now() >= deadline {
-                unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
+                signal_group(self.pgid, Signal::KILL);
                 let _ = child.wait();
                 return;
             }
@@ -920,18 +941,14 @@ fn scope_runner() -> Option<PathBuf> {
 
 fn scope_nonce() -> u32 {
     let mut bytes = [0u8; 4];
-    let got = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
-    if got == bytes.len() as isize {
-        u32::from_ne_bytes(bytes)
-    } else {
-        std::process::id()
+    match rustix::rand::getrandom(&mut bytes, rustix::rand::GetRandomFlags::empty()) {
+        Ok(4) => u32::from_ne_bytes(bytes),
+        _ => std::process::id(),
     }
 }
 
 pub fn adopt_orphans() {
-    unsafe {
-        libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0);
-    }
+    let _ = rustix::process::set_child_subreaper(Some(rustix::process::getpid()));
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -942,17 +959,10 @@ pub struct Reaped {
 
 pub fn reap_exited() -> Vec<Reaped> {
     let mut out = Vec::new();
-    loop {
-        let mut status = 0;
-
-        let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-        let Ok(pid) = u32::try_from(pid) else { break };
-        if pid == 0 {
-            break;
-        }
+    while let Ok(Some((pid, status))) = waitpid(None, WaitOptions::NOHANG) {
         out.push(Reaped {
-            pid,
-            success: libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0,
+            pid: pid.as_raw_nonzero().get().unsigned_abs(),
+            success: status.exit_status() == Some(0),
         });
     }
     out

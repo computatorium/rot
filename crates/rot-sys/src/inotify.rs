@@ -1,10 +1,10 @@
-#![allow(unsafe_code, reason = "libc calls behind this module's safe API")]
-
-use std::ffi::{CString, OsString};
+use std::ffi::OsString;
 use std::io;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::ffi::OsStringExt;
 use std::path::Path;
+
+use rustix::fs::inotify;
 
 pub const CLOSE_WRITE: u32 = libc::IN_CLOSE_WRITE;
 pub const MOVED_TO: u32 = libc::IN_MOVED_TO;
@@ -60,14 +60,8 @@ pub struct Inotify {
 
 impl Inotify {
     pub fn new() -> io::Result<Inotify> {
-        let raw = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
-        if raw < 0 {
-            return Err(io::Error::last_os_error());
-        }
-
-        Ok(Inotify {
-            fd: unsafe { OwnedFd::from_raw_fd(raw) },
-        })
+        let fd = inotify::init(inotify::CreateFlags::NONBLOCK | inotify::CreateFlags::CLOEXEC)?;
+        Ok(Inotify { fd })
     }
 
     pub fn fd(&self) -> BorrowedFd<'_> {
@@ -75,18 +69,14 @@ impl Inotify {
     }
 
     pub fn add_watch(&self, path: &Path, mask: u32) -> io::Result<i32> {
-        let c = CString::new(path.as_os_str().as_bytes())
-            .map_err(|_| io::Error::other("path contains a NUL byte"))?;
-
-        let wd = unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), c.as_ptr(), mask) };
-        if wd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(wd)
+        Ok(inotify::add_watch(
+            &self.fd,
+            path,
+            inotify::WatchFlags::from_bits_retain(mask),
+        )?)
     }
 
     pub fn read(&self, buf: &mut [u8]) -> usize {
-        let n = unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
-        usize::try_from(n).unwrap_or(0)
+        rustix::io::read(&self.fd, buf).unwrap_or(0)
     }
 }
