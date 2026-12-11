@@ -1,6 +1,5 @@
 use anyhow::Result;
 use rot_sys::cancel::CancelToken;
-use rot_sys::process::Cmd;
 use serde::Serialize;
 
 pub const FEED: &str = "https://archlinux.org/feeds/news/";
@@ -123,22 +122,11 @@ pub fn parse_feed(xml: &str) -> Vec<Item> {
 }
 
 pub fn fetch() -> Result<Vec<Item>> {
-    let f = Cmd::tool("curl")?
-        .args([
-            "-fsSL",
-            "--max-time",
-            "15",
-            "--max-filesize",
-            "8M",
-            "--proto",
-            "=https",
-            FEED,
-        ])
-        .capture(&CancelToken::new())?;
-    if !f.success() {
-        anyhow::bail!(f.describe_failure("fetching Arch news"));
-    }
-    Ok(parse_feed(&f.stdout_str()))
+    let cancel = CancelToken::new();
+    let req = rot_sys::http::Request::new(rot_sys::http::Method::Get, FEED, &[], &cancel)
+        .within(std::time::Duration::from_secs(15));
+    let body = rot_sys::http::body(&req, "fetching Arch news", 8 << 20)?;
+    Ok(parse_feed(&String::from_utf8_lossy(&body)))
 }
 
 pub fn unread() -> Result<Vec<Item>> {

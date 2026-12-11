@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use anyhow::{Result, bail};
 use rot_sys::cancel::CancelToken;
 use rot_sys::fsutil::{atomic_write, read_capped, xdg_state_home};
-use rot_sys::process::Cmd;
 
 const FEED: &str = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
 const CACHE_MAX: u64 = 1 << 20;
@@ -103,22 +102,11 @@ impl Rates {
     }
 
     fn download() -> Result<Rates> {
-        let out = Cmd::tool("curl")?
-            .args([
-                "-fsSL",
-                "--max-time",
-                "20",
-                "--max-filesize",
-                "1M",
-                "--proto",
-                "=https",
-                FEED,
-            ])
-            .capture(&CancelToken::new())?;
-        if !out.success() {
-            bail!(out.describe_failure("fetching exchange rates"));
-        }
-        let rates = Rates::parse_feed(&out.stdout_str())?;
+        let cancel = CancelToken::new();
+        let req = rot_sys::http::Request::new(rot_sys::http::Method::Get, FEED, &[], &cancel)
+            .within(std::time::Duration::from_secs(20));
+        let body = rot_sys::http::body(&req, "fetching exchange rates", 1 << 20)?;
+        let rates = Rates::parse_feed(&String::from_utf8_lossy(&body))?;
         rates.store()?;
         Ok(rates)
     }

@@ -122,8 +122,11 @@ fn base(req: &Request<'_>, max: u64, timeout: Duration) -> Result<Cmd> {
     } else {
         "=http"
     };
-    Ok(Cmd::tool("curl")
-        .map_err(|e| HttpError::Tool(format!("{e:#}")))?
+    let mut cmd = Cmd::tool("curl").map_err(|e| HttpError::Tool(format!("{e:#}")))?;
+    if req.headers.is_empty() {
+        cmd = cmd.args(["-L", "--proto-redir", scheme]);
+    }
+    Ok(cmd
         .args([
             "-sS",
             "-K",
@@ -131,7 +134,7 @@ fn base(req: &Request<'_>, max: u64, timeout: Duration) -> Result<Cmd> {
             "--proto",
             scheme,
             "--max-redirs",
-            "0",
+            if req.headers.is_empty() { "3" } else { "0" },
             "--max-filesize",
             &max.to_string(),
             "--max-time",
