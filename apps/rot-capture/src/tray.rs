@@ -293,10 +293,16 @@ pub fn call(c: Control) -> Result<()> {
         Control::PauseOrResume => "TogglePause",
     };
     abus::block_on_bus(false, async |conn| {
-        conn.call_method(Some(BUS_NAME), CONTROL_PATH, Some(CONTROL_IFACE), method, &())
-            .await
-            .map(|_| ())
-            .map_err(|e| format!("the recording did not answer: {e}"))
+        conn.call_method(
+            Some(BUS_NAME),
+            CONTROL_PATH,
+            Some(CONTROL_IFACE),
+            method,
+            &(),
+        )
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("the recording did not answer: {e}"))
     })
     .map_err(|e| anyhow!(e))
 }

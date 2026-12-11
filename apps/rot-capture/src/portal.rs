@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Result, anyhow};
 use rot_desktop::abus;
-use zbus::message::Header;
 use zbus::Connection;
+use zbus::message::Header;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
 use crate::config::ImageFormat;

@@ -2,13 +2,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rot_core::config::{LayerTexts, Loaded};
+use rot_ui::Metrics;
 use rot_ui::standard::Component;
 use rot_ui::{
     Anchor, BUTTON_LEFT, BUTTON_RIGHT, Bounds, CursorShape, Cx, Event, Extent, Host, Id, Input,
-    KeyboardMode, Layer, LayerSpec, Layout, MultiApp, OutputEvent, PaintCx, PxRect, Rgba,
-    SurfaceId, TextRole, Tokens, Ui, Widget, WindowSpec,
+    KeyboardMode, Layer, LayerSpec, Layout, Message, MultiApp, OutputEvent, PaintCx, PxRect, Rgba,
+    SurfaceId, TextRole, Tokens, Ui, Waker, Widget, WindowSpec,
 };
-use rot_ui::Metrics;
 
 use crate::config::Config;
 use crate::desk::{Rect, Screen, Win};
@@ -258,9 +258,9 @@ impl Model {
     }
 
     fn center(&self) -> (f64, f64) {
-        self.screens
-            .first()
-            .map_or((0.0, 0.0), |s| (s.area.x + s.area.w / 2.0, s.area.y + s.area.h / 2.0))
+        self.screens.first().map_or((0.0, 0.0), |s| {
+            (s.area.x + s.area.w / 2.0, s.area.y + s.area.h / 2.0)
+        })
     }
 
     fn finished(&self) -> bool {
@@ -481,7 +481,11 @@ fn panel_size(m: &Metrics, loupe: bool) -> (f64, f64, f64) {
     };
     let text_h = f64::from(m.control_h) * 2.0;
     let w = side.max(f64::from(m.form_control_w));
-    (w + f64::from(m.xs) * 2.0, side + text_h + f64::from(m.xs) * 2.0, cell)
+    (
+        w + f64::from(m.xs) * 2.0,
+        side + text_h + f64::from(m.xs) * 2.0,
+        cell,
+    )
 }
 
 fn paint_panel(cx: &mut PaintCx<'_, '_>, model: &Model, s: &Screen, at: (f64, f64), panel: Rect) {
@@ -537,14 +541,8 @@ fn paint_panel(cx: &mut PaintCx<'_, '_>, model: &Model, s: &Screen, at: (f64, f6
             .unwrap_or_default(),
         _ => match model.target() {
             Some(r) => {
-                let sc = model
-                    .screen_at(r.x, r.y)
-                    .map_or(scale, Screen::scale);
-                format!(
-                    "{} × {}",
-                    rot_base::px(r.w, sc),
-                    rot_base::px(r.h, sc)
-                )
+                let sc = model.screen_at(r.x, r.y).map_or(scale, Screen::scale);
+                format!("{} × {}", rot_base::px(r.w, sc), rot_base::px(r.h, sc))
             }
             None => match model.mode {
                 Mode::Region => "Drag an area · Space: windows".to_string(),
@@ -569,13 +567,17 @@ fn paint_panel(cx: &mut PaintCx<'_, '_>, model: &Model, s: &Screen, at: (f64, f6
     }
 }
 
+pub type Chosen = Rc<RefCell<Result<Option<Outcome>, String>>>;
+
+struct Shown;
+
 pub struct Picker {
     model: Rc<RefCell<Model>>,
     tokens: Tokens,
     component: Component,
     keys: rot_ui::KeyMap,
     boards: Vec<(SurfaceId, Id<Board>)>,
-    out: Rc<RefCell<Option<Outcome>>>,
+    out: Chosen,
 }
 
 impl Picker {
@@ -584,7 +586,7 @@ impl Picker {
         loaded: Loaded<Config>,
         component: Component,
         tokens: Tokens,
-        out: Rc<RefCell<Option<Outcome>>>,
+        out: Chosen,
     ) -> Picker {
         Picker {
             model: Rc::new(RefCell::new(model)),
@@ -654,7 +656,7 @@ impl Picker {
     fn refresh(&mut self, host: &mut Host<'_>) {
         if self.model.borrow().finished() {
             let mut m = self.model.borrow_mut();
-            *self.out.borrow_mut() = m.done.take();
+            *self.out.borrow_mut() = Ok(m.done.take());
             drop(m);
             for (id, _) in &self.boards {
                 host.close(*id);
@@ -678,7 +680,24 @@ impl Picker {
     }
 }
 
+impl Picker {
+    fn fail(&mut self, host: &mut Host<'_>, why: &str) {
+        *self.out.borrow_mut() = Err(why.to_string());
+        host.quit();
+    }
+}
+
 impl MultiApp for Picker {
+    fn start(&mut self, _host: &mut Host<'_>, waker: Waker) {
+        waker.send(Shown);
+    }
+
+    fn message(&mut self, host: &mut Host<'_>, msg: Message) {
+        if msg.is::<Shown>() && self.boards.is_empty() {
+            self.fail(host, "the picker could not open on any screen");
+        }
+    }
+
     fn output(&mut self, host: &mut Host<'_>, ev: OutputEvent) {
         if let OutputEvent::Added(info) = ev {
             self.open(host, &info);
@@ -702,7 +721,7 @@ impl MultiApp for Picker {
     fn surface_closed(&mut self, host: &mut Host<'_>, surface: SurfaceId) {
         self.boards.retain(|(id, _)| *id != surface);
         if self.boards.is_empty() {
-            host.quit();
+            self.fail(host, "the compositor closed the picker");
         }
     }
 

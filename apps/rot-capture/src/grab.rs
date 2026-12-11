@@ -230,7 +230,10 @@ impl Grabber {
         }
         let ready = {
             let fd = guard.connection_fd();
-            let mut entries = [rot_sys::poll::Entry::new(fd, rot_sys::poll::Interest::Readable)];
+            let mut entries = [rot_sys::poll::Entry::new(
+                fd,
+                rot_sys::poll::Interest::Readable,
+            )];
             rot_sys::poll::wait(&mut entries, Some(left)).map_err(|e| wl(&e))?;
             entries.iter().any(rot_sys::poll::Entry::ready)
         };
@@ -432,7 +435,11 @@ pub fn upright(raw: Raw<'_>) -> Option<Pixels> {
     if raw.stride < row || raw.bgrx.len() < raw.stride * h as usize {
         return None;
     }
-    let (lw, lh) = if turned(raw.transform) { (h, w) } else { (w, h) };
+    let (lw, lh) = if turned(raw.transform) {
+        (h, w)
+    } else {
+        (w, h)
+    };
     let mut rgba = Vec::with_capacity(lw as usize * lh as usize * 4);
     if matches!(raw.transform, Transform::Normal) {
         for line in raw.bgrx.chunks(raw.stride).take(h as usize) {
@@ -552,7 +559,13 @@ impl ForeignToplevelListHandler for St {
         &mut self.toplevels
     }
 
-    fn new_toplevel(&mut self, _: &Connection, _: &QueueHandle<Self>, _: ExtForeignToplevelHandleV1) {}
+    fn new_toplevel(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: ExtForeignToplevelHandleV1,
+    ) {
+    }
 
     fn update_toplevel(
         &mut self,

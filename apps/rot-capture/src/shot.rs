@@ -10,7 +10,7 @@ use crate::config::{Config, SCHEMA};
 use crate::deliver::{self, Out, Target as Dest};
 use crate::desk::{self, Layout, Rect, Screen, Win};
 use crate::grab::{Grabber, Pixels, Source};
-use crate::overlay::{Mode, Model, Outcome, Picked, Picker, Purpose};
+use crate::overlay::{self, Mode, Model, Outcome, Picked, Picker, Purpose};
 use crate::{ShotOpts, Target, flag};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -110,7 +110,7 @@ pub fn select(
     let read = standard::Config::<Config>::start(SCHEMA, &[])?;
     let tokens = rot_ui::theme::load_tokens_or_builtin();
     let own = tokens.clone();
-    let out = Rc::new(RefCell::new(None));
+    let out: overlay::Chosen = Rc::new(RefCell::new(Ok(None)));
     let slot = out.clone();
     let model = Model::new(screens.to_vec(), windows.to_vec(), purpose, mode, loupe);
     rot_ui::run_multi(
@@ -120,7 +120,7 @@ pub fn select(
         read,
         move |loaded, component| Picker::new(model, loaded, component, own, slot),
     )?;
-    Ok(out.borrow_mut().take())
+    out.replace(Ok(None)).map_err(anyhow::Error::msg)
 }
 
 pub fn pixels_of(s: &Screen) -> Pixels {
@@ -269,4 +269,3 @@ pub fn pick(json: bool) -> Result<()> {
         }
     })
 }
-

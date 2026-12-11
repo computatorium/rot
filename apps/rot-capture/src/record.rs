@@ -155,8 +155,7 @@ fn choose(o: &RecordOpts) -> Result<Option<Target>> {
     let t = &o.target;
     if t.all {
         bail!(rot_core::cli::Usage(
-            "a recording shows one screen, one window or one area; --all is for screenshots"
-                .into()
+            "a recording shows one screen, one window or one area; --all is for screenshots".into()
         ));
     }
     if let Some(name) = &t.screen {
@@ -207,7 +206,11 @@ pub fn run(o: &RecordOpts) -> Result<()> {
     let (out, reserved) = match &o.output {
         Some(p) => (std::path::absolute(p).unwrap_or_else(|_| p.clone()), false),
         None => (
-            deliver::reserve(&cfg.dir(), &deliver::stamp(&cfg.filename), plan.container.ext())?,
+            deliver::reserve(
+                &cfg.dir(),
+                &deliver::stamp(&cfg.filename),
+                plan.container.ext(),
+            )?,
             true,
         ),
     };
@@ -217,7 +220,8 @@ pub fn run(o: &RecordOpts) -> Result<()> {
         }
     };
     let count = o.countdown.unwrap_or(cfg.countdown);
-    let go = count == 0 || countdown::run(count, target.screen.clone()).inspect_err(|_| release(&out))?;
+    let go = count == 0
+        || countdown::run(count, target.screen.clone()).inspect_err(|_| release(&out))?;
     if !go {
         release(&out);
         return Ok(());
@@ -385,8 +389,7 @@ fn fit(f: &Frame, canvas: &Input) -> Frame {
                 let sx = (x * fw / w).min(fw - 1);
                 let at = (sy * fw + sx) * 4;
                 let to = ((oy + y) * cw + ox + x) * 4;
-                if let (Some(src), Some(dst)) = (f.data.get(at..at + 4), data.get_mut(to..to + 4))
-                {
+                if let (Some(src), Some(dst)) = (f.data.get(at..at + 4), data.get_mut(to..to + 4)) {
                     dst.copy_from_slice(src);
                     if swap {
                         dst.swap(0, 2);
@@ -551,8 +554,15 @@ impl Writer {
     }
 
     fn full(&self) -> bool {
-        let recorded = self.active + self.live.as_ref().map_or(Duration::ZERO, |l| l.since.elapsed());
-        self.plan.clip.as_ref().is_some_and(|c| recorded >= c.length)
+        let recorded = self.active
+            + self
+                .live
+                .as_ref()
+                .map_or(Duration::ZERO, |l| l.since.elapsed());
+        self.plan
+            .clip
+            .as_ref()
+            .is_some_and(|c| recorded >= c.length)
     }
 
     fn close(&mut self) -> Option<String> {
@@ -571,7 +581,12 @@ impl Writer {
         })
     }
 
-    fn run(mut self, rx: &mpsc::Receiver<Cmd2>, slot: &Slot, events: &async_channel::Sender<Ev>) -> Writer {
+    fn run(
+        mut self,
+        rx: &mpsc::Receiver<Cmd2>,
+        slot: &Slot,
+        events: &async_channel::Sender<Ev>,
+    ) -> Writer {
         let tick = Duration::from_secs(1) / self.plan.fps.max(1);
         let mut next = Instant::now();
         let mut paused = false;
@@ -670,7 +685,13 @@ fn record(plan: Plan, target: Target, cursor: bool, out: &Path) -> Result<Done> 
     });
     let slot: Slot = Arc::new(Mutex::new(None));
     let stop = CancelToken::new();
-    let grabber = capture(target.source.clone(), cursor, slot.clone(), stop.clone(), ev_tx.clone());
+    let grabber = capture(
+        target.source.clone(),
+        cursor,
+        slot.clone(),
+        stop.clone(),
+        ev_tx.clone(),
+    );
     let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd2>();
     let writer = Writer {
         plan: plan.clone(),

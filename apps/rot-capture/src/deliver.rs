@@ -156,7 +156,10 @@ fn act(key: &str, path: &Path) -> Result<()> {
             let bytes = rot_sys::fsutil::read_bytes_capped(path, rot_codec::FILE_MAX_BYTES)
                 .with_context(|| format!("cannot read {}", path.display()))?;
             let mime = rot_codec::Format::from_extension(
-                &path.extension().map(|e| e.to_string_lossy()).unwrap_or_default(),
+                &path
+                    .extension()
+                    .map(|e| e.to_string_lossy())
+                    .unwrap_or_default(),
             )
             .map_or("image/png", rot_codec::Format::mime);
             copy_png(bytes, mime)
@@ -222,7 +225,11 @@ pub fn toast(s: &Saved) {
     n = n.action("delete", "Delete");
     match rot_desktop::notify::show_and_wait(&n, TOAST_WAIT) {
         Ok((_, Some(key))) => {
-            let key = if key == "default" { "open" } else { key.as_str() };
+            let key = if key == "default" {
+                "open"
+            } else {
+                key.as_str()
+            };
             if let Err(e) = act(key, &path) {
                 rot_desktop::notify::problem("Capture", "The action failed", &format!("{e:#}"));
             }

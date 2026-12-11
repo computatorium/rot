@@ -18,6 +18,7 @@ pub fn available() -> bool {
 pub fn pick() -> Result<Option<Rgba>> {
     let out = Cmd::tool("rot-capture")?
         .args(["pick", "--json"])
+        .unbounded()
         .capture(&CancelToken::new())?;
     if !out.success() {
         bail!("{}", out.describe_failure("rot-capture"));

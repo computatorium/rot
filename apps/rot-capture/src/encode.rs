@@ -177,7 +177,11 @@ impl Plan {
     }
 }
 
-pub fn candidates(encoder: Encoder, container: Container, codec: VideoCodec) -> Result<Vec<Hw>, PlanError> {
+pub fn candidates(
+    encoder: Encoder,
+    container: Container,
+    codec: VideoCodec,
+) -> Result<Vec<Hw>, PlanError> {
     if container.animated() {
         return Ok(vec![Hw::Lossless]);
     }
@@ -299,7 +303,12 @@ pub fn segment_args(plan: &Plan, hw: Hw, input: &Input, out: &Path) -> Vec<Strin
             ",format=nv12,hwupload"
         }
         Hw::Vulkan => {
-            a.extend(s(&["-init_hw_device", "vulkan=vk", "-filter_hw_device", "vk"]));
+            a.extend(s(&[
+                "-init_hw_device",
+                "vulkan=vk",
+                "-filter_hw_device",
+                "vk",
+            ]));
             ",format=nv12,hwupload"
         }
         Hw::Software => ",format=yuv420p",
@@ -317,16 +326,20 @@ pub fn segment_args(plan: &Plan, hw: Hw, input: &Input, out: &Path) -> Vec<Strin
             ("@DEFAULT_SOURCE@", plan.microphone),
         ] {
             if let Some(v) = vol {
-                a.extend(s(&["-thread_queue_size", "1024", "-f", "pulse", "-i", device]));
+                a.extend(s(&[
+                    "-thread_queue_size",
+                    "1024",
+                    "-f",
+                    "pulse",
+                    "-i",
+                    device,
+                ]));
                 sounds.push(v);
             }
         }
     }
     let c = input.crop;
-    let mut graph = format!(
-        "[0:v]crop={}:{}:{}:{}{upload}[v]",
-        c.w, c.h, c.x, c.y
-    );
+    let mut graph = format!("[0:v]crop={}:{}:{}:{}{upload}[v]", c.w, c.h, c.x, c.y);
     for (i, v) in sounds.iter().enumerate() {
         graph.push_str(&format!(";[{}:a]volume={:.2}[a{i}]", i + 1, v.0));
     }
@@ -367,7 +380,17 @@ pub fn segment_args(plan: &Plan, hw: Hw, input: &Input, out: &Path) -> Vec<Strin
             v
         }
         (Hw::Software, VideoCodec::Vp9) => {
-            let mut v = s(&["-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1", "-b:v", "0", "-crf"]);
+            let mut v = s(&[
+                "-deadline",
+                "realtime",
+                "-cpu-used",
+                "8",
+                "-row-mt",
+                "1",
+                "-b:v",
+                "0",
+                "-crf",
+            ]);
             v.push(pick(q, 42, 34, 26));
             v
         }

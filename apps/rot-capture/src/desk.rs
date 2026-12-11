@@ -235,10 +235,7 @@ impl Screen {
         let (px, py) = self.to_pixel(x, y);
         let px = px.clamp(0, i64::from(self.image.width()) - 1);
         let py = py.clamp(0, i64::from(self.image.height()) - 1);
-        (
-            self.area.x + px as f64 / s,
-            self.area.y + py as f64 / s,
-        )
+        (self.area.x + px as f64 / s, self.area.y + py as f64 / s)
     }
 
     pub fn to_pixel(&self, x: f64, y: f64) -> (i64, i64) {

@@ -41,7 +41,8 @@ impl Widget for Face {
         let th = rot_base::px(l.height(), s);
         let x = r.x0 + (r.w() - tw) / 2;
         let y = r.y0 + (r.h() - th) / 2;
-        cx.painter.text(cx.text, &l, x as f32, y as f32, colors.text);
+        cx.painter
+            .text(cx.text, &l, x as f32, y as f32, colors.text);
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
@@ -189,7 +190,8 @@ impl MultiApp for Countdown {
 
 pub fn run(seconds: u32, screen: Option<String>) -> Result<bool> {
     rot_ui::check_display()?;
-    let read = rot_ui::standard::Config::<crate::config::Config>::start(crate::config::SCHEMA, &[])?;
+    let read =
+        rot_ui::standard::Config::<crate::config::Config>::start(crate::config::SCHEMA, &[])?;
     let tokens = rot_ui::theme::load_tokens_or_builtin();
     let own = tokens.clone();
     let state = Rc::new(Cell::new(State::Counting));
