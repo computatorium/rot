@@ -103,9 +103,9 @@ impl Item {
     #[zbus(property)]
     fn icon_name(&self) -> &str {
         if self.paused {
-            "media-playback-pause"
+            "media-playback-pause-symbolic"
         } else {
-            "media-record"
+            "media-record-symbolic"
         }
     }
 
