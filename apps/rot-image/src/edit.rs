@@ -7,6 +7,8 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_ui::marks::{self, Mark};
 
+const DETAIL_DIVISOR: usize = 1500;
+
 pub const ROTATE_RIGHT: u8 = 6;
 pub const ROTATE_LEFT: u8 = 8;
 pub const ROTATE_HALF: u8 = 3;
@@ -75,24 +77,19 @@ impl Adjust {
 }
 
 fn blend_blur(f: &mut Frame, amount: f32, unsharp: bool) {
-    let (w, h) = (f.w as usize, f.h as usize);
-    let src = f.rgba.clone();
-    let at = |x: isize, y: isize, c: usize| -> f32 {
-        let xi = x.clamp(0, w as isize - 1) as usize;
-        let yi = y.clamp(0, h as isize - 1) as usize;
-        src.get((yi * w + xi) * 4 + c).map_or(0.0, |v| f32::from(*v))
-    };
-    for (i, px) in f.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = ((i % w) as isize, (i / w) as isize);
-        for (c, v) in px.iter_mut().take(3).enumerate() {
-            let mut sum = 0.0;
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    sum += at(x + dx, y + dy, c);
-                }
-            }
-            let blur = sum / 9.0;
-            let own = f32::from(*v);
+    let radius = (f.w.max(f.h) as usize / DETAIL_DIVISOR).max(1);
+    rot_codec::premultiply(&mut f.rgba);
+    let mut blurred = f.rgba.clone();
+    rot_codec::box_blur(&mut blurred, f.w as usize, f.h as usize, radius, 1);
+    for (px, bl) in f
+        .rgba
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(blurred.as_chunks::<4>().0)
+    {
+        for (v, b) in px.iter_mut().zip(bl) {
+            let (own, blur) = (f32::from(*v), f32::from(*b));
             let out = if unsharp {
                 own + (own - blur) * amount
             } else {
@@ -101,6 +98,13 @@ fn blend_blur(f: &mut Frame, amount: f32, unsharp: bool) {
             *v = (out + 0.5).clamp(0.0, 255.0) as u8;
         }
     }
+    for p in f.rgba.as_chunks_mut::<4>().0 {
+        let a = p[3];
+        for v in &mut p[..3] {
+            *v = (*v).min(a);
+        }
+    }
+    rot_codec::unpremultiply(&mut f.rgba);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,35 +168,28 @@ impl Op {
     }
 }
 
-pub fn apply(f: &Frame, op: &Op) -> Result<Frame> {
+pub fn apply(mut f: Frame, op: &Op) -> Result<Frame> {
     match *op {
         Op::Orient(o) => {
-            let mut out = f.clone();
-            rot_codec::orient(&mut out, o);
-            Ok(out)
+            rot_codec::orient(&mut f, o);
+            Ok(f)
         }
         Op::Resize { w, h } => {
             if w == 0 || h == 0 || u64::from(w) * u64::from(h) > rot_codec::SOURCE_MAX_PIXELS {
                 bail!("{w}\u{d7}{h} is not a size Image can produce");
             }
-            Ok(rot_codec::scale(f, w, h))
+            Ok(rot_codec::scale(&f, w, h))
         }
         Op::Adjust(a) => {
-            let mut out = f.clone();
-            a.apply(&mut out);
-            Ok(out)
+            a.apply(&mut f);
+            Ok(f)
         }
         Op::Effect(t) => {
-            let mut out = f.clone();
-            t.apply(&mut out.rgba);
-            Ok(out)
+            t.apply(&mut f.rgba);
+            Ok(f)
         }
-        Op::Straighten(centi) => rot_codec::rotate_by(f, centi as f32 / 100.0),
-        Op::Annotate(ref marks) => {
-            let mut out = f.clone();
-            marks::flatten(&mut out, marks);
-            Ok(out)
-        }
+        Op::Straighten(centi) => rot_codec::rotate_by(&f, centi as f32 / 100.0),
+        Op::Annotate(_) => bail!("marks stay editable until a pixel edit or a save"),
         Op::Crop { x, y, w, h } => {
             if w == 0 || h == 0 || x.saturating_add(w) > f.w || y.saturating_add(h) > f.h {
                 bail!("the selection is outside the image");
@@ -241,7 +238,11 @@ impl State {
                 frame: self.frame.clone(),
                 overlay: set.clone(),
             }),
-            _ => Ok(State::new(Arc::new(apply(&self.flattened(), op)?))),
+            _ => {
+                let mut owned = (*self.frame).clone();
+                marks::flatten(&mut owned, &self.overlay);
+                Ok(State::new(Arc::new(apply(owned, op)?)))
+            }
         }
     }
 }

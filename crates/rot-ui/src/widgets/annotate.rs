@@ -50,6 +50,7 @@ struct Cached {
 
 pub struct Annotation {
     pub(crate) editing: bool,
+    pub(crate) frame: (f32, f32),
     pub(crate) tool: Tool,
     pub(crate) style: Style,
     marks: Arc<[Mark]>,
@@ -61,8 +62,9 @@ pub struct Annotation {
 }
 
 impl Annotation {
-    pub fn new(style: Style) -> Annotation {
+    pub fn new(style: Style, frame: (u32, u32)) -> Annotation {
         Annotation {
+            frame: (frame.0 as f32, frame.1 as f32),
             editing: false,
             tool: Tool::Select,
             style,
@@ -79,7 +81,8 @@ impl Annotation {
         self.marks.clone()
     }
 
-    pub fn set_marks(&mut self, marks: Arc<[Mark]>) {
+    pub fn set_marks(&mut self, marks: Arc<[Mark]>, frame: (u32, u32)) {
+        self.frame = (frame.0 as f32, frame.1 as f32);
         self.marks = marks;
         self.live = None;
         self.gesture = None;
@@ -206,7 +209,8 @@ impl Annotation {
     }
 
     pub fn press(&mut self, at: Pt, tol: f32) -> bool {
-        if let Some(i) = self.selected
+        if self.tool == Tool::Select
+            && let Some(i) = self.selected
             && let Some(m) = self.marks.get(i)
             && let Some(grip) = m.grip_at(at, tol)
         {
@@ -333,13 +337,14 @@ impl Annotation {
         out
     }
 
-    fn redaction_image(&mut self, m: &Mark, mip: &Image, level: usize) -> Option<(i32, i32, Image)> {
-        if let Some(c) = self
+    fn redaction_image(&mut self, m: &Mark, mip: &Image) -> Option<(i32, i32, Image)> {
+        let level = mip.width() as usize;
+        if let Some(i) = self
             .cache
             .iter()
             .position(|c| c.level == level && c.mark == *m)
         {
-            let c = self.cache.swap_remove(c);
+            let c = self.cache.swap_remove(i);
             let out = (c.x, c.y, c.image.clone());
             self.cache.push(c);
             return Some(out);
@@ -347,19 +352,17 @@ impl Annotation {
         let Shape::Redact(span, kind) = &m.shape else {
             return None;
         };
-        let k = 1.0 / (1u32 << level.min(31)) as f32;
-        let area = Span::new(
-            Pt::new(span.a.x * k, span.a.y * k),
-            Pt::new(span.b.x * k, span.b.y * k),
+        let (kx, ky) = (
+            mip.width() as f32 / self.frame.0.max(1.0),
+            mip.height() as f32 / self.frame.1.max(1.0),
         );
-        let (x, y, w, h, buf) = marks::preview_redaction(
-            mip.data(),
-            mip.width(),
-            mip.height(),
-            area,
-            *kind,
-            m.width * k,
-        )?;
+        let area = Span::new(
+            Pt::new(span.a.x * kx, span.a.y * ky),
+            Pt::new(span.b.x * kx, span.b.y * ky),
+        );
+        let block = marks::strength(m.width, *span) * kx;
+        let (x, y, w, h, buf) =
+            marks::preview_redaction(mip.data(), mip.width(), mip.height(), area, *kind, block)?;
         let image = Image::from_premultiplied(w, h, buf)?;
         self.cache.push(Cached {
             mark: m.clone(),
@@ -371,45 +374,57 @@ impl Annotation {
         Some((x, y, image))
     }
 
-    pub fn paint(&mut self, cx: &mut PaintCx<'_, '_>, dest: PxRect, img: (f32, f32), mip: &Image, level: usize) {
+    pub fn paint(&mut self, cx: &mut PaintCx<'_, '_>, dest: PxRect, mip: &Image) {
         let vis = dest.intersect(&cx.painter.clip());
-        if vis.is_empty() || img.0 <= 0.0 || img.1 <= 0.0 {
+        let (fw, fh) = self.frame;
+        if vis.is_empty() || fw <= 0.0 || fh <= 0.0 {
             return;
         }
         let shown = self.display();
-        let (kx, ky) = (dest.w() as f32 / img.0, dest.h() as f32 / img.1);
+        let (kx, ky) = (dest.w() as f32 / fw, dest.h() as f32 / fh);
         let map = Map {
             kx,
             ky,
             ox: (dest.x0 - vis.x0) as f32,
             oy: (dest.y0 - vis.y0) as f32,
         };
-        let scale_down = 1.0 / (1u32 << level.min(31)) as f32;
+        let (mx, my) = (
+            dest.w() as f32 / mip.width().max(1) as f32,
+            dest.h() as f32 / mip.height().max(1) as f32,
+        );
         let mut run: Vec<Mark> = Vec::new();
         let mut keep = Vec::new();
         for m in &shown {
-            if let Shape::Redact(..) = m.shape {
-                self.flush(cx, &run, vis, map);
-                run.clear();
-                if let Some((x, y, image)) = self.redaction_image(m, mip, level) {
-                    let to = |v: i32, k: f32| dest.x0 + px(v as f32 / scale_down * k, 1.0);
-                    let toy = |v: i32, k: f32| dest.y0 + px(v as f32 / scale_down * k, 1.0);
-                    let r = PxRect::new(
-                        to(x, kx),
-                        toy(y, ky),
-                        to(x + image.width() as i32, kx),
-                        toy(y + image.height() as i32, ky),
-                    );
-                    cx.painter.image_nearest(&image, r, None);
-                    keep.push(m.clone());
-                }
-            } else {
+            if !m.composes_with_pixels() {
                 run.push(m.clone());
+                continue;
+            }
+            self.flush(cx, &run, vis, map);
+            run.clear();
+            if let Shape::Highlight(s) = &m.shape {
+                let n = s.normalized();
+                let r = PxRect::new(
+                    dest.x0 + px(n.a.x * kx, 1.0),
+                    dest.y0 + px(n.a.y * ky, 1.0),
+                    dest.x0 + px(n.b.x * kx, 1.0),
+                    dest.y0 + px(n.b.y * ky, 1.0),
+                );
+                cx.painter.multiply(r, m.stroke);
+            } else if let Some((x, y, image)) = self.redaction_image(m, mip) {
+                let r = PxRect::new(
+                    dest.x0 + px(x as f32 * mx, 1.0),
+                    dest.y0 + px(y as f32 * my, 1.0),
+                    dest.x0 + px((x + image.width() as i32) as f32 * mx, 1.0),
+                    dest.y0 + px((y + image.height() as i32) as f32 * my, 1.0),
+                );
+                cx.painter.image_nearest(&image, r, None);
+                keep.push(m.clone());
             }
         }
         self.flush(cx, &run, vis, map);
+        let level = mip.width() as usize;
         self.cache
-            .retain(|c| keep.iter().any(|m| *m == c.mark && c.level == level));
+            .retain(|c| c.level == level && keep.contains(&c.mark));
         if self.editing {
             self.paint_chrome(cx, dest, (kx, ky));
         }
@@ -427,7 +442,11 @@ impl Annotation {
     }
 
     fn paint_chrome(&mut self, cx: &mut PaintCx<'_, '_>, dest: PxRect, k: (f32, f32)) {
-        let Some(m) = self.display().get(self.selected.unwrap_or(usize::MAX)).cloned() else {
+        let Some(m) = self
+            .display()
+            .get(self.selected.unwrap_or(usize::MAX))
+            .cloned()
+        else {
             return;
         };
         let c = &cx.theme.tokens.colors;
@@ -439,13 +458,17 @@ impl Annotation {
         let (a0, a1) = (to(b.a), to(b.b));
         let p = &mut *cx.painter;
         if !matches!(m.shape, Shape::Arrow(_) | Shape::Line(_)) {
-            p.frame(PxRect::new(a0.0, a0.1, a1.0.max(a0.0 + 1), a1.1.max(a0.1 + 1)), w, focus);
+            p.frame(
+                PxRect::new(a0.0, a0.1, a1.0.max(a0.0 + 1), a1.1.max(a0.1 + 1)),
+                w,
+                focus,
+            );
         }
-        for (_, at) in m.grips() {
-            let (x, y) = to(at);
-            let r = PxRect::new(x - hs / 2, y - hs / 2, x - hs / 2 + hs, y - hs / 2 + hs);
-            p.fill(r, focus);
-            p.frame(r, w, back);
+        if self.tool == Tool::Select {
+            for (_, at) in m.grips() {
+                let (x, y) = to(at);
+                super::image_view::paint_grip(p, x, y, hs, w, focus, back);
+            }
         }
     }
 }

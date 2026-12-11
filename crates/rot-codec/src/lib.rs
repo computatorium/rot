@@ -1,3 +1,4 @@
+mod blur;
 mod heif;
 mod heif_encode;
 mod jxl;
@@ -15,6 +16,7 @@ use anyhow::{Context, Result, bail};
 pub use photo::{clear_exif_orientation, exif_fields, exif_orientation, to_srgb};
 pub use pixels::{Frame, compose_orient, fit_box, fit_pixels, orient, scale};
 pub use png_io::png_text;
+pub use blur::{box_blur, premultiply, unpremultiply};
 pub use svg::rasterize_svg;
 pub use turn::rotate_by;
 

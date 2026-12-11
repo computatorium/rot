@@ -154,6 +154,26 @@ impl<'a> Painter<'a> {
         }
     }
 
+    pub fn multiply(&mut self, r: PxRect, c: Rgba) {
+        let r = r.intersect(&self.clip());
+        if r.is_empty() {
+            return;
+        }
+        let a = u32::from(c.a);
+        let tint = match self.canvas.order {
+            PixelOrder::Rgba => [c.r, c.g, c.b],
+            PixelOrder::Bgra => [c.b, c.g, c.r],
+        };
+        for row in self.rows(r) {
+            for p in row.as_chunks_mut::<4>().0 {
+                for (d, t) in p.iter_mut().zip(tint) {
+                    let v = u32::from(*d);
+                    *d = (mul255(v, 255 - a) + mul255(mul255(v, u32::from(t)), a)) as u8;
+                }
+            }
+        }
+    }
+
     pub fn image(&mut self, img: &crate::Image, dest: PxRect, tint: Option<Rgba>) {
         debug_assert!(
             (dest.w(), dest.h()) == (img.width() as i32, img.height() as i32),

@@ -142,11 +142,11 @@ fn convert_one(input: &Path, output: &Path, plan: &Plan) -> Result<()> {
         Some(_) => usage!("--flip takes h or v"),
     }
     for op in ops {
-        f = edit::apply(&f, &op)?;
+        f = edit::apply(f, &op)?;
     }
     if let Some(spec) = &plan.resize {
         let (w, h) = parse_resize(spec, f.w, f.h)?;
-        f = edit::apply(&f, &Op::Resize { w, h })?;
+        f = edit::apply(f, &Op::Resize { w, h })?;
     }
     let data = edit::encode(output, &f, plan.quality.clamp(1, 100))?;
     rot_sys::fsutil::atomic_write(output, &data, 0o644)

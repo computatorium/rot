@@ -1,7 +1,8 @@
 use rot_codec::Frame;
+use rot_theme::Rgba;
 use rot_text::{Align, Canvas, PixelOrder, TextStyle, TextSystem, mul255};
 use tiny_skia::{
-    BlendMode, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke,
+    FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke,
     Transform,
 };
 
@@ -12,6 +13,7 @@ const HEAD_LENGTH: f32 = 4.0;
 const HEAD_SPREAD: f32 = 0.45;
 const BLUR_PASSES: usize = 3;
 const REDACT_UNIT: f32 = 4.0;
+const REDACT_FLOOR: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Map {
@@ -129,6 +131,14 @@ fn draw_text(pm: &mut Pixmap, t: &TextBox, mark: &Mark, map: Map, ts: &mut TextS
     let layout = ts.layout(&t.text, &style, Some(n.width() * map.kx), map.kx);
     let (w, h) = (pm.width(), pm.height());
     let mut canvas = Canvas::new(pm.data_mut(), w, h, PixelOrder::Rgba);
+    let (fx, fy) = (n.a.x * map.kx + map.ox, n.a.y * map.ky + map.oy);
+    let (cx0, cy0) = (fx.floor() as i32, fy.floor() as i32);
+    let (cx1, cy1) = (
+        (n.b.x * map.kx + map.ox).ceil() as i32,
+        (n.b.y * map.ky + map.oy).ceil() as i32,
+    );
+    let c = canvas.clip;
+    canvas.clip = (c.0.max(cx0), c.1.max(cy0), c.2.min(cx1), c.3.min(cy1));
     ts.draw(
         &layout,
         &mut canvas,
@@ -164,14 +174,17 @@ fn draw_mark(pm: &mut Pixmap, mark: &Mark, map: Map, ts: &mut TextSystem) {
                 pm.stroke_path(&path, &paint_of(mark.stroke), &stroke, tf, None);
             }
         }
-        Shape::Highlight(s) => {
-            let Some(r) = skia_rect(*s) else { return };
-            let mut p = paint_of(mark.stroke);
-            p.blend_mode = BlendMode::Multiply;
-            pm.fill_path(&PathBuilder::from_rect(r), &p, FillRule::Winding, tf, None);
+        Shape::Redact(s, Redaction::Solid) => {
+            let n = s.normalized();
+            let (x0, y0) = (n.a.x.floor(), n.a.y.floor());
+            if let Some(r) = Rect::from_ltrb(x0, y0, n.b.x.ceil().max(x0 + 1.0), n.b.y.ceil().max(y0 + 1.0)) {
+                let mut p = paint_of(Rgba { a: 255, ..mark.stroke });
+                p.anti_alias = false;
+                pm.fill_path(&PathBuilder::from_rect(r), &p, FillRule::Winding, tf, None);
+            }
         }
         Shape::Text(t) => draw_text(pm, t, mark, map, ts),
-        Shape::Redact(..) => {}
+        Shape::Redact(..) | Shape::Highlight(_) => {}
     }
 }
 
@@ -257,56 +270,19 @@ fn pixelate(buf: &mut [u8], w: usize, h: usize, block: usize) {
     }
 }
 
-fn blur_axis(buf: &mut [u8], w: usize, h: usize, r: usize, horizontal: bool) {
-    let (lines, len) = if horizontal { (h, w) } else { (w, h) };
-    let index = |line: usize, i: usize| {
-        if horizontal {
-            (line * w + i) * 4
-        } else {
-            (i * w + line) * 4
-        }
-    };
-    let mut prefix = vec![[0u32; 4]; len + 1];
-    for line in 0..lines {
-        for i in 0..len {
-            let p = buf
-                .get(index(line, i)..index(line, i) + 4)
-                .and_then(|p| <[u8; 4]>::try_from(p).ok())
-                .map_or([0; 4], |p| p.map(u32::from));
-            let before = prefix.get(i).copied().unwrap_or([0; 4]);
-            if let Some(slot) = prefix.get_mut(i + 1) {
-                *slot = [0, 1, 2, 3].map(|c| {
-                    before.get(c).copied().unwrap_or(0) + p.get(c).copied().unwrap_or(0)
-                });
-            }
-        }
-        for i in 0..len {
-            let (lo, hi) = (i.saturating_sub(r), (i + r + 1).min(len));
-            let n = (hi - lo) as u32;
-            let (a, b) = (
-                prefix.get(lo).copied().unwrap_or([0; 4]),
-                prefix.get(hi).copied().unwrap_or([0; 4]),
-            );
-            if let Some(p) = buf.get_mut(index(line, i)..index(line, i) + 4) {
-                for (c, out) in p.iter_mut().enumerate() {
-                    let sum = b.get(c).copied().unwrap_or(0) - a.get(c).copied().unwrap_or(0);
-                    *out = ((sum + n / 2) / n.max(1)) as u8;
-                }
-            }
-        }
-    }
+pub fn strength(size: f32, area: Span) -> f32 {
+    let n = area.normalized();
+    (size * REDACT_UNIT)
+        .max(REDACT_FLOOR)
+        .max(n.width().min(n.height()) / 2.0)
 }
 
-fn redact_buf(buf: &mut [u8], w: usize, h: usize, kind: Redaction, size: f32) {
-    let size = (size * REDACT_UNIT).max(1.0) as usize;
+fn redact_buf(buf: &mut [u8], w: usize, h: usize, kind: Redaction, block: f32) {
+    let block = block.max(1.0) as usize;
     match kind {
-        Redaction::Pixelate => pixelate(buf, w, h, size),
-        Redaction::Blur => {
-            for _ in 0..BLUR_PASSES {
-                blur_axis(buf, w, h, size, true);
-                blur_axis(buf, w, h, size, false);
-            }
-        }
+        Redaction::Pixelate => pixelate(buf, w, h, block),
+        Redaction::Blur => rot_codec::box_blur(buf, w, h, block, BLUR_PASSES),
+        Redaction::Solid => {}
     }
 }
 
@@ -316,21 +292,42 @@ pub fn preview_redaction(
     h: u32,
     area: Span,
     kind: Redaction,
-    size: f32,
+    block: f32,
 ) -> Option<(i32, i32, u32, u32, Vec<u8>)> {
     let r = region_of(area, w, h)?;
     let mut buf = extract(data, w as usize, &r);
-    redact_buf(&mut buf, r.w, r.h, kind, size);
+    redact_buf(&mut buf, r.w, r.h, kind, block);
     Some((r.x as i32, r.y as i32, r.w as u32, r.h as u32, buf))
 }
 
-fn redact_in_place(frame: &mut Frame, area: Span, kind: Redaction, size: f32) {
+fn pixel_op(frame: &mut Frame, m: &Mark) {
     let fw = frame.w as usize;
+    let (area, kind) = match &m.shape {
+        Shape::Redact(area, kind) => (*area, Some(*kind)),
+        Shape::Highlight(area) => (*area, None),
+        _ => return,
+    };
     let Some(r) = region_of(area, frame.w, frame.h) else {
         return;
     };
     let mut buf = extract(&frame.rgba, fw, &r);
-    redact_buf(&mut buf, r.w, r.h, kind, size);
+    match kind {
+        Some(Redaction::Solid) => {
+            for p in buf.as_chunks_mut::<4>().0 {
+                *p = [m.stroke.r, m.stroke.g, m.stroke.b, 255];
+            }
+        }
+        Some(kind) => redact_buf(&mut buf, r.w, r.h, kind, strength(m.width, area)),
+        None => {
+            let a = u32::from(m.stroke.a);
+            for p in buf.as_chunks_mut::<4>().0 {
+                for (v, c) in p.iter_mut().zip([m.stroke.r, m.stroke.g, m.stroke.b]) {
+                    let d = u32::from(*v);
+                    *v = (mul255(d, 255 - a) + mul255(mul255(d, u32::from(c)), a)) as u8;
+                }
+            }
+        }
+    }
     insert(&mut frame.rgba, fw, &r, &buf);
 }
 
@@ -364,7 +361,7 @@ fn composite(dst: &mut [u8], src: &[u8]) {
 
 fn reach(m: &Mark) -> f32 {
     match &m.shape {
-        Shape::Text(_) => m.width * 2.0,
+        Shape::Text(_) => 1.0,
         _ => m.width * HEAD_LENGTH + 2.0,
     }
 }
@@ -407,16 +404,18 @@ fn draw_run(frame: &mut Frame, run: &[&Mark], ts: &mut TextSystem) {
 }
 
 pub fn flatten(frame: &mut Frame, marks: &[Mark]) {
+    if marks.is_empty() {
+        return;
+    }
     let mut ts = TextSystem::new();
     let mut run: Vec<&Mark> = Vec::new();
     for m in marks {
-        match &m.shape {
-            Shape::Redact(area, kind) => {
-                draw_run(frame, &run, &mut ts);
-                run.clear();
-                redact_in_place(frame, *area, *kind, m.width);
-            }
-            _ => run.push(m),
+        if m.composes_with_pixels() || matches!(m.shape, Shape::Redact(..)) {
+            draw_run(frame, &run, &mut ts);
+            run.clear();
+            pixel_op(frame, m);
+        } else {
+            run.push(m);
         }
     }
     draw_run(frame, &run, &mut ts);

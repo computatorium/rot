@@ -389,15 +389,27 @@ scope = "focused"
 label = "Blur tool"
 
 [[command]]
+name = "nudge_left"
+chord = "Alt+Left"
+scope = "global"
+label = "Nudge the selected mark left"
+
+[[command]]
+name = "nudge_right"
+chord = "Alt+Right"
+scope = "global"
+label = "Nudge the selected mark right"
+
+[[command]]
 name = "nudge_up"
-chord = "Up"
-scope = "focused"
+chord = "Alt+Up"
+scope = "global"
 label = "Nudge the selected mark up"
 
 [[command]]
 name = "nudge_down"
-chord = "Down"
-scope = "focused"
+chord = "Alt+Down"
+scope = "global"
 label = "Nudge the selected mark down"
 
 [[command]]

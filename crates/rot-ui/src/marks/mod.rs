@@ -2,7 +2,7 @@ mod raster;
 
 use rot_theme::Rgba;
 
-pub use raster::{Map, flatten, paint, preview_redaction};
+pub use raster::{Map, flatten, paint, preview_redaction, strength};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pt {
@@ -66,6 +66,7 @@ impl Span {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Redaction {
+    Solid,
     Pixelate,
     Blur,
 }
@@ -244,7 +245,18 @@ impl Mark {
         }
     }
 
+    pub fn composes_with_pixels(&self) -> bool {
+        matches!(
+            self.shape,
+            Shape::Highlight(_) | Shape::Redact(_, Redaction::Pixelate | Redaction::Blur)
+        )
+    }
+
     pub fn grip_at(&self, p: Pt, tol: f32) -> Option<Grip> {
+        let b = self.bounds();
+        if b.width().max(b.height()) < tol * 3.0 {
+            return None;
+        }
         self.grips()
             .into_iter()
             .find(|(_, at)| at.dist(p) <= tol)

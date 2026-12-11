@@ -1,10 +1,12 @@
+use std::sync::Arc;
+
 use rot_codec::Frame;
 use rot_ui::{
     Align, Button, ButtonStyle, Container, Id, Image, ImageView, Label, Layout, Separator, Slider,
     Space, Ui, WidgetId,
 };
 
-use crate::edit::{self, Adjust, Op};
+use crate::edit::Adjust;
 
 const PREVIEW_PIXELS: u64 = 4_000_000;
 const RANGE: f64 = 100.0;
@@ -19,7 +21,12 @@ pub enum Control {
 
 struct Preview {
     original: Image,
-    small: Frame,
+    small: Arc<Frame>,
+}
+
+pub struct Job {
+    pub small: Arc<Frame>,
+    pub adjust: Adjust,
 }
 
 pub struct Panel {
@@ -126,7 +133,10 @@ impl Panel {
         } else {
             full
         };
-        self.preview = Some(Preview { original, small });
+        self.preview = Some(Preview {
+            original,
+            small: Arc::new(small),
+        });
         for s in self.sliders {
             ui.update(s, |s| s.set_value(0.0));
         }
@@ -149,26 +159,30 @@ impl Panel {
         }
     }
 
-    pub fn show_preview(&self, ui: &mut Ui, view: Id<ImageView>) {
-        let Some(p) = &self.preview else { return };
+    pub fn request(&self, ui: &mut Ui, view: Id<ImageView>) -> Option<Job> {
+        let p = self.preview.as_ref()?;
         let adjust = self.values(ui);
-        let shown = if adjust.is_neutral() {
-            Some(p.original.clone())
-        } else {
-            edit::apply(&p.small, &Op::Adjust(adjust))
-                .ok()
-                .and_then(|f| Image::from_rgba(f.w, f.h, f.rgba).ok())
-        };
-        if shown.is_some() {
-            ui.update(view, |v| v.set_image(shown));
+        if adjust.is_neutral() {
+            let original = p.original.clone();
+            ui.update(view, |v| v.set_image(Some(original)));
+            return None;
+        }
+        Some(Job {
+            small: p.small.clone(),
+            adjust,
+        })
+    }
+
+    pub fn show(&self, ui: &mut Ui, view: Id<ImageView>, image: Image) {
+        if self.preview.is_some() {
+            ui.update(view, |v| v.set_image(Some(image)));
         }
     }
 
-    pub fn reset(&mut self, ui: &mut Ui, view: Id<ImageView>) {
+    pub fn reset(&mut self, ui: &mut Ui) {
         for s in self.sliders {
             ui.update(s, |s| s.set_value(0.0));
         }
-        self.show_preview(ui, view);
     }
 
     pub fn close(&mut self, ui: &mut Ui, view: Id<ImageView>) {

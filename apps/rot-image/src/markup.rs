@@ -1,9 +1,14 @@
 use rot_ui::marks::{Redaction, Tool};
 use rot_ui::{
-    Align, Checkbox, ColorButton, Container, FontPicker, Id, Label, Layout, MarkStyle,
+    Align, ColorButton, ComboBox, Container, FontPicker, Id, Label, Layout, MarkStyle,
     Rgba, Space, SpinBox, ToolItem, Toolbar, Ui, WidgetId,
 };
 
+const REDACTIONS: [(Redaction, &str); 3] = [
+    (Redaction::Solid, "Solid"),
+    (Redaction::Pixelate, "Pixelate"),
+    (Redaction::Blur, "Blur"),
+];
 const SIZE_MAX: f64 = 2000.0;
 const SIZE_DIVISOR: u32 = 200;
 const HIGHLIGHT_ALPHA: u8 = 140;
@@ -15,7 +20,7 @@ pub struct Bar {
     fill: Id<ColorButton>,
     size: Id<SpinBox>,
     font: Id<FontPicker>,
-    pixelate: Id<Checkbox>,
+    redaction: Id<ComboBox>,
 }
 
 pub fn command(tool: Tool) -> &'static str {
@@ -38,7 +43,7 @@ pub fn tool_of(cmd: &str) -> Option<Tool> {
 
 fn icon(tool: Tool) -> &'static str {
     match tool {
-        Tool::Select => "edit-select",
+        Tool::Select => "edit-select-symbolic",
         Tool::Arrow => "go-up-right",
         Tool::Line => "draw-line",
         Tool::Rect => "draw-rectangle",
@@ -87,7 +92,11 @@ impl Bar {
             Layout::default(),
         );
         let font = ui.add(row, FontPicker::new(""), Layout::default());
-        let pixelate = ui.add(row, Checkbox::new("Pixelate", true), Layout::default());
+        let redaction = ui.add(
+            row,
+            ComboBox::new(REDACTIONS.map(|r| r.1), Some(0)),
+            Layout::default(),
+        );
         ui.set_hidden(row, true);
         Bar {
             row,
@@ -96,7 +105,7 @@ impl Bar {
             fill,
             size,
             font,
-            pixelate,
+            redaction,
         }
     }
 
@@ -106,7 +115,7 @@ impl Bar {
             self.fill.id(),
             self.size.id(),
             self.font.id(),
-            self.pixelate.id(),
+            self.redaction.id(),
         ]
         .contains(&w)
     }
@@ -126,11 +135,11 @@ impl Bar {
             font: ui
                 .get(self.font)
                 .map_or_else(String::new, |f| f.value().to_string()),
-            redaction: if ui.get(self.pixelate).is_none_or(Checkbox::value) {
-                Redaction::Pixelate
-            } else {
-                Redaction::Blur
-            },
+            redaction: ui
+                .get(self.redaction)
+                .and_then(ComboBox::value)
+                .and_then(|i| REDACTIONS.get(i))
+                .map_or(Redaction::Solid, |r| r.0),
         }
     }
 
@@ -140,9 +149,8 @@ impl Bar {
         ui.update(self.fill, |b| b.set_value(s.fill.unwrap_or(none)));
         ui.update(self.size, |b| b.set_value(f64::from(s.size)));
         ui.update(self.font, |f| f.set_value(&s.font));
-        ui.update(self.pixelate, |c| {
-            c.set_value(s.redaction == Redaction::Pixelate)
-        });
+        let at = REDACTIONS.iter().position(|r| r.0 == s.redaction);
+        ui.update(self.redaction, |c| c.set_value(at));
     }
 
     pub fn show_tool(&self, ui: &mut Ui, tool: Tool) {

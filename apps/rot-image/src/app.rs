@@ -103,6 +103,10 @@ enum Msg {
         step: Step,
         result: Result<(State, Image), String>,
     },
+    Preview {
+        epoch: u64,
+        result: Result<Image, String>,
+    },
     Saved {
         path: PathBuf,
         then: Then,
@@ -242,6 +246,7 @@ pub struct Viewer {
     session: Option<Session>,
     unsaved: rot_ui::DirtyGuard<Then>,
     edit_gen: u64,
+    preview_gen: u64,
     edit_busy: bool,
     ratio: usize,
     cropping: bool,
@@ -480,6 +485,7 @@ impl Viewer {
             info_on,
             session: None,
             edit_gen: 0,
+            preview_gen: 0,
             edit_busy: false,
             ratio: 0,
             cropping: false,
@@ -1472,7 +1478,8 @@ impl Viewer {
             }
         };
         let (marks, style) = (s.overlay.clone(), self.markup.style(ui));
-        ui.update(self.view, |v| v.set_marks(marks, style));
+        let frame = self.frame_size(ui);
+        ui.update(self.view, |v| v.set_marks(marks, style, frame));
         self.say(ui, format!("{label}. Ctrl+S saves."));
         self.sync_menu(ui);
         self.sync_chrome_text(ui);
@@ -1512,14 +1519,15 @@ impl Viewer {
                 "Redid the edit".to_string()
             }
         };
-        s.current = state.frame;
+        s.current = state.frame.clone();
         s.overlay = state.overlay;
         let (marks, style) = (s.overlay.clone(), self.markup.style(ui));
         let anchor_fit = self.cfg.fit();
+        let frame = (state.frame.w, state.frame.h);
         ui.update(self.view, |v| {
             let a = v.set_fit(anchor_fit);
             let b = v.set_image(Some(img));
-            v.set_marks(marks, style);
+            v.set_marks(marks, style, frame);
             a | b
         });
         self.say(ui, format!("{label}. Ctrl+S saves."));
@@ -1533,7 +1541,17 @@ impl Viewer {
         self.session = None;
         self.annotate_off(ui);
         let style = self.markup.style(ui);
-        ui.update(self.view, |v| v.set_marks(Arc::from(Vec::new()), style));
+        ui.update(self.view, |v| v.set_marks(Arc::from(Vec::new()), style, (0, 0)));
+    }
+
+    fn frame_size(&self, ui: &Ui) -> (u32, u32) {
+        match (&self.session, &self.shown) {
+            (Some(s), _) => (s.current.w, s.current.h),
+            _ => ui
+                .get(self.view)
+                .and_then(|v| v.image().map(|i| (i.width(), i.height())))
+                .unwrap_or_default(),
+        }
     }
 
     fn annotating(&self, ui: &Ui) -> bool {
@@ -1550,13 +1568,11 @@ impl Viewer {
         if self.adjust.is_open() {
             self.adjust_close(ui);
         }
-        let (w, h) = ui
-            .get(self.view)
-            .and_then(|v| v.image().map(|i| (i.width(), i.height())))
-            .unwrap_or_default();
+        let (w, h) = self.frame_size(ui);
         self.markup.open(ui, markup::default_size(w, h));
         let style = self.markup.style(ui);
-        ui.update(self.view, |v| v.set_annotating(true, style));
+        let frame = self.frame_size(ui);
+        ui.update(self.view, |v| v.set_annotating(true, style, frame));
         self.markup.pick_tool(ui, Tool::Select);
         self.say(ui, "Pick a tool and drag on the picture. Escape finishes.");
         self.sync_menu(ui);
@@ -1565,7 +1581,7 @@ impl Viewer {
     fn annotate_off(&mut self, ui: &mut Ui) {
         self.markup.close(ui);
         let style = self.markup.style(ui);
-        ui.update(self.view, |v| v.set_annotating(false, style));
+        ui.update(self.view, |v| v.set_annotating(false, style, (0, 0)));
         self.sync_menu(ui);
     }
 
@@ -1593,9 +1609,18 @@ impl Viewer {
     }
 
     fn marks_edited(&mut self, ui: &mut Ui, marks: Option<Arc<[Mark]>>) {
-        if let Some(m) = marks {
+        let Some(m) = marks else { return };
+        if !self.edit_busy {
             self.edit(ui, Step::Do(Op::Annotate(m)));
+            return;
         }
+        let kept = self
+            .session
+            .as_ref()
+            .map_or_else(|| Arc::from(Vec::new()), |s| s.overlay.clone());
+        let (style, frame) = (self.markup.style(ui), self.frame_size(ui));
+        ui.update(self.view, |v| v.set_marks(kept, style, frame));
+        self.say(ui, "Still working on the previous edit.");
     }
 
     fn marks_committed(&mut self, ui: &mut Ui) {
@@ -1652,13 +1677,15 @@ impl Viewer {
         }
         let selected = ui.get(self.view).and_then(ImageView::selected_mark).is_some();
         let (dx, dy) = match cmd {
-            "next" => (NUDGE, 0.0),
-            "previous" => (-NUDGE, 0.0),
+            "nudge_left" => (-NUDGE, 0.0),
+            "nudge_right" => (NUDGE, 0.0),
             "nudge_down" => (0.0, NUDGE),
             "nudge_up" => (0.0, -NUDGE),
-            "trash" if selected => {
-                let marks = ui.get_mut(self.view).and_then(ImageView::delete_selected);
-                self.marks_edited(ui, marks);
+            "trash" | "delete" => {
+                if selected {
+                    let marks = ui.get_mut(self.view).and_then(ImageView::delete_selected);
+                    self.marks_edited(ui, marks);
+                }
                 return true;
             }
             _ => return false,
@@ -1667,7 +1694,7 @@ impl Viewer {
             let marks = ui.get_mut(self.view).and_then(|v| v.nudge(dx, dy));
             self.marks_edited(ui, marks);
         }
-        selected
+        true
     }
 
     fn resize_dialog(&mut self, ui: &mut Ui) {
@@ -1743,7 +1770,7 @@ impl Viewer {
         let spec = DialogSpec::new(
             "Straighten picture",
             DialogBody::Text(
-                "Rotate by a small angle. Positive turns clockwise; the corners become transparent."
+                "Rotate by a small angle. Positive turns clockwise; the result is cropped to remove the corners."
                     .into(),
             ),
         )
@@ -1766,18 +1793,39 @@ impl Viewer {
         if self.adjust.is_open() {
             self.adjust_close(ui);
         } else if self.can_edit(ui) {
+            if self.annotating(ui) {
+                self.annotate_off(ui);
+            }
             self.adjust.open(ui, self.view);
         }
     }
 
+    fn adjust_preview(&mut self, ui: &mut Ui) {
+        self.preview_gen += 1;
+        let epoch = self.preview_gen;
+        let Some(job) = self.adjust.request(ui, self.view) else {
+            return;
+        };
+        self.spawn(ui, "preview", move || Msg::Preview {
+            epoch,
+            result: edit::apply((*job.small).clone(), &Op::Adjust(job.adjust))
+                .map_err(|e| format!("{e:#}"))
+                .and_then(|f| Image::from_rgba(f.w, f.h, f.rgba).map_err(|e| format!("{e:#}"))),
+        });
+    }
+
     fn adjust_close(&mut self, ui: &mut Ui) {
+        self.preview_gen += 1;
         self.adjust.close(ui, self.view);
     }
 
     fn adjust_event(&mut self, ui: &mut Ui, control: Control) {
         match control {
-            Control::Slider => self.adjust.show_preview(ui, self.view),
-            Control::Reset => self.adjust.reset(ui, self.view),
+            Control::Slider => self.adjust_preview(ui),
+            Control::Reset => {
+                self.adjust.reset(ui);
+                self.adjust_preview(ui);
+            }
             Control::Cancel => self.adjust_close(ui),
             Control::Apply => {
                 let values = self.adjust.values(ui);
@@ -2744,6 +2792,13 @@ impl App for Viewer {
                 step,
                 result,
             } => self.edited(ui, epoch, step, result),
+            Msg::Preview { epoch, result } => {
+                if epoch == self.preview_gen
+                    && let Ok(image) = result
+                {
+                    self.adjust.show(ui, self.view, image);
+                }
+            }
             Msg::Saved { path, then, result } => self.saved(ui, path, then, result),
             Msg::Apps(a) => {
                 self.apps = Some(a);

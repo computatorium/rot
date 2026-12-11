@@ -283,9 +283,16 @@ impl ImageDelegate {
         self.init_crop();
     }
 
+    fn mark_tol(&self) -> f32 {
+        let fw = self.annot.as_ref().map_or(1.0, |a| a.frame.0);
+        self.grab / self.zoom.level() * fw / self.size().0.max(1.0)
+    }
+
     fn to_pt(&self, at: Point) -> Pt {
         let (x, y) = self.to_image(at);
-        Pt::new(x, y)
+        let (iw, ih) = self.size();
+        let (fw, fh) = self.annot.as_ref().map_or((iw, ih), |a| a.frame);
+        Pt::new(x * fw / iw.max(1.0), y * fh / ih.max(1.0))
     }
 
     fn image_bounds(&self) -> (i32, i32) {
@@ -458,7 +465,7 @@ impl CanvasDelegate for ImageDelegate {
         if let Some(mip) = self.mips.get(level).cloned()
             && let Some(a) = &mut self.annot
         {
-            a.paint(cx, dest, (iw, ih), &mip, level);
+            a.paint(cx, dest, &mip);
         }
     }
 
@@ -521,7 +528,7 @@ impl CanvasDelegate for ImageDelegate {
                 Some(at),
             ) => {
                 if self.annot.as_ref().is_some_and(|a| a.editing) {
-                    let (p, tol) = (self.to_pt(at), self.grab / self.zoom.level());
+                    let (p, tol) = (self.to_pt(at), self.mark_tol());
                     if let Some(a) = &mut self.annot {
                         if *count == 2 && a.double_click(p, tol) {
                             cx.emit(Event::Activated(cx.id, ACTIVATE_TEXT));
@@ -560,7 +567,7 @@ impl CanvasDelegate for ImageDelegate {
             (Input::PointerMove { .. }, Some(at)) => {
                 self.hover = self.crop.is_some().then(|| self.to_image(at));
                 if self.annot.as_ref().is_some_and(Annotation::is_busy) {
-                    let (p, tol) = (self.to_pt(at), self.grab / self.zoom.level());
+                    let (p, tol) = (self.to_pt(at), self.mark_tol());
                     if let Some(a) = &mut self.annot {
                         a.drag(p, tol);
                     }
@@ -763,6 +770,20 @@ fn downscale(src: &Image, size: (u32, u32), region: (i32, i32, i32, i32)) -> Opt
     Image::from_premultiplied(rw as u32, rh as u32, out)
 }
 
+pub(super) fn paint_grip(
+    p: &mut crate::paint::Painter<'_>,
+    x: i32,
+    y: i32,
+    hs: i32,
+    w: i32,
+    fill: rot_theme::Rgba,
+    edge: rot_theme::Rgba,
+) {
+    let r = PxRect::new(x - hs / 2, y - hs / 2, x - hs / 2 + hs, y - hs / 2 + hs);
+    p.fill(r, fill);
+    p.frame(r, w, edge);
+}
+
 fn paint_crop(cx: &mut PaintCx<'_, '_>, dest: PxRect, img: (f32, f32), r: IRect) {
     let c = &cx.theme.tokens.colors;
     let (kx, ky) = (dest.w() as f32 / img.0, dest.h() as f32 / img.1);
@@ -794,9 +815,7 @@ fn paint_crop(cx: &mut PaintCx<'_, '_>, dest: PxRect, img: (f32, f32), r: IRect)
         (mx, sel.y1),
         (sel.x1, sel.y1),
     ] {
-        let hr = PxRect::new(x - hs / 2, y - hs / 2, x - hs / 2 + hs, y - hs / 2 + hs);
-        p.fill(hr, c.focused);
-        p.frame(hr, w, c.background);
+        paint_grip(p, x, y, hs, w, c.focused, c.background);
     }
 }
 
@@ -1013,11 +1032,13 @@ impl ImageView {
         self.canvas.viewport()
     }
 
-    pub fn set_annotating(&mut self, on: bool, style: Style) -> bool {
+    pub fn set_annotating(&mut self, on: bool, style: Style, frame: (u32, u32)) -> bool {
         self.canvas.update(|d| {
             d.drag = None;
             if on {
-                d.annot.get_or_insert_with(|| Annotation::new(style)).editing = true;
+                let a = d.annot.get_or_insert_with(|| Annotation::new(style, frame));
+                a.frame = (frame.0 as f32, frame.1 as f32);
+                a.editing = true;
             } else if let Some(a) = &mut d.annot {
                 a.editing = false;
                 a.deselect();
@@ -1087,15 +1108,15 @@ impl ImageView {
             .map_or_else(|| Arc::from(Vec::new()), Annotation::marks)
     }
 
-    pub fn set_marks(&mut self, marks: Arc<[Mark]>, style: Style) -> bool {
+    pub fn set_marks(&mut self, marks: Arc<[Mark]>, style: Style, frame: (u32, u32)) -> bool {
         self.canvas.update(|d| {
             if marks.is_empty() && d.annot.as_ref().is_some_and(|a| !a.editing) {
                 d.annot = None;
                 return true;
             }
             d.annot
-                .get_or_insert_with(|| Annotation::new(style))
-                .set_marks(marks);
+                .get_or_insert_with(|| Annotation::new(style, frame))
+                .set_marks(marks, frame);
             true
         })
     }
