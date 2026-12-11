@@ -544,7 +544,9 @@ impl FromStr for Action {
             "lock" => no_args(Action::Lock),
             "capture" => one_arg(match arg.and_then(Capture::parse) {
                 Some(c) => Ok(Action::Capture(c)),
-                None => Err(format!("{verb}: expected region, window, output, all or record")),
+                None => Err(format!(
+                    "{verb}: expected region, window, output, all or record"
+                )),
             }),
             "magnify" => one_arg(match arg {
                 Some("in") => Ok(Action::Magnify(Magnify::In)),

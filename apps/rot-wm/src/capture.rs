@@ -277,7 +277,12 @@ fn session_damage<E: smithay::backend::renderer::element::Element>(
     let Reply::Ext { session, .. } = &p.reply else {
         return Some(Damage::Full);
     };
-    let Some(tracked) = c.capture.sessions.iter_mut().find(|t| t.session == *session) else {
+    let Some(tracked) = c
+        .capture
+        .sessions
+        .iter_mut()
+        .find(|t| t.session == *session)
+    else {
         return Some(Damage::Full);
     };
     let fresh = tracked.damage.is_none();
@@ -315,7 +320,14 @@ fn render(
     let mut elements = std::mem::take(&mut c.elements);
     let (clear, scale, transform) = match &t.what {
         What::Output(o) => (
-            crate::render::output_elements(c, r, o, t.cursor, &mut elements),
+            crate::render::output_elements(
+                c,
+                r,
+                o,
+                t.cursor,
+                crate::render::Scene::Capture,
+                &mut elements,
+            ),
             o.current_scale().fractional_scale(),
             o.current_transform(),
         ),
@@ -367,7 +379,8 @@ fn finish_later(c: &mut Core, p: Pending, rendered: Rendered, damage: Damage) {
     let mut job = Some((p, rendered, damage));
     if sync.is_reached() {
         if let Some((p, rendered, damage)) = job.take() {
-            c.handle.insert_idle(move |rot| complete(rot, p, rendered, damage));
+            c.handle
+                .insert_idle(move |rot| complete(rot, p, rendered, damage));
         }
         return;
     }

@@ -1024,7 +1024,8 @@ where
     R: RotRenderer + Bind<Dmabuf>,
     R::Error: Send + Sync + 'static,
 {
-    let clear = crate::render::output_elements(c, r, output, true, out);
+    let clear =
+        crate::render::output_elements(c, r, output, true, crate::render::Scene::Screen, out);
     crate::render::magnify(c, output, out);
     let (empty, states) = match s
         .drm_output
