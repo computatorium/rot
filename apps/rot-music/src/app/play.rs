@@ -242,6 +242,17 @@ impl Music {
         self.play_ids(ui, corpus, &ids, place);
     }
 
+    pub(super) fn play_album(&mut self, ui: &mut Ui, key: u64) {
+        let Some(ids) = usize::try_from(key).ok().and_then(|row| {
+            ui.get(self.ids.artwork)
+                .map(|g| g.model().members(row).to_vec())
+        }) else {
+            return;
+        };
+        let corpus = self.browse.corpus;
+        self.play_ids(ui, corpus, &ids, Place::Replace);
+    }
+
     pub(super) fn play_from(&mut self, ui: &mut Ui, key: u64) {
         let rows = self.visible_ids(ui);
         let Ok(id) = u32::try_from(key) else { return };

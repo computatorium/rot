@@ -14,9 +14,9 @@ use rot_sys::cancel::CancelToken;
 use rot_sys::secret::Secret;
 use rot_ui::standard::{Component, problem_line};
 use rot_ui::{
-    Align, App, Column, Container, Event, Icon, Id, Image, Label, Layout, List, MenuBar, Message,
-    SearchField, Separator, Slider, Space, SplitPane, StatusBar, Table, TextRole, Toolbar, Ui,
-    Waker, WidgetId,
+    Align, App, Column, Container, Event, Icon, IconGrid, Id, Image, Label, Layout, List, MenuBar,
+    Message, SearchField, Separator, Slider, Space, SplitPane, StatusBar, Table, TextRole, Toolbar,
+    Ui, Waker, WidgetId,
 };
 
 mod browse;
@@ -30,7 +30,7 @@ use crate::config::Config;
 use crate::field::{FIELDS, Field};
 use crate::library::Shared;
 use crate::menus;
-use crate::models::{FacetModel, QueueItem, QueueModel, TrackModel};
+use crate::models::{AlbumModel, FacetModel, QueueItem, QueueModel, TrackModel};
 use crate::playlist::Smart;
 use crate::query::Expr;
 use crate::source::{LocalSource, Source};
@@ -141,6 +141,7 @@ impl Corpus {
     }
 }
 
+const ARTWORK_KEPT: usize = 256;
 const SUGGESTION_LIMIT: usize = 5000;
 
 pub type FacetSlot = (Id<Label>, Id<Table<FacetModel>>, Id<Container>);
@@ -156,6 +157,7 @@ pub struct Ids {
     pub library_page: Id<Container>,
     pub queue_page: Id<Container>,
     pub tracks: Id<Table<TrackModel>>,
+    pub artwork: Id<IconGrid<AlbumModel>>,
     pub queue: Id<Table<QueueModel>>,
     pub cover: Id<Icon>,
     pub title: Id<Label>,
@@ -220,6 +222,8 @@ pub struct Music {
     pub shuffle: bool,
     pub dragging: bool,
     pub covers: Rc<RefCell<Lru<u64, Image>>>,
+    pub thumbs: Rc<rot_ui::Thumbs>,
+    pub art_sessions: crate::art::Sessions,
     pub cover_files: HashMap<u64, std::path::PathBuf>,
     pub counted: Option<usize>,
     pub timeline_generation: u64,
@@ -307,6 +311,7 @@ impl Music {
                 &columns,
                 quality_index,
                 cfg.view.facets_shown,
+                cfg.view.artwork,
                 cfg.view.sidebar_shown,
                 false,
             ),
@@ -389,6 +394,12 @@ impl Music {
             ),
             Layout::default().grow(1.0),
         );
+        let artwork = ui.add(
+            library_page,
+            IconGrid::new(AlbumModel::default()).icon_size(m.icon_xl3),
+            Layout::default().grow(1.0),
+        );
+        ui.set_hidden(artwork, true);
         let queue_page = ui.add(pages, Container::with_background(), page());
         let queue = ui.add(queue_page, queue_table(), Layout::default().grow(1.0));
         ui.add(root, Separator::horizontal(), Layout::default());
@@ -454,6 +465,7 @@ impl Music {
             library_page,
             queue_page,
             tracks,
+            artwork,
             queue,
             cover,
             title,
@@ -477,6 +489,14 @@ impl Music {
                 chosen: Default::default(),
             })
             .collect();
+        let art_sessions: crate::art::Sessions = Arc::default();
+        let thumbs = {
+            let held = art_sessions.clone();
+            let edge = rot_base::px(m.icon_xl3 * 2.0, 1.0) as u32;
+            Rc::new(rot_ui::Thumbs::bounded(ARTWORK_KEPT, move |p| {
+                crate::art::thumb(&held, edge, p)
+            }))
+        };
         let mut app = Music {
             component,
             ids,
@@ -518,6 +538,8 @@ impl Music {
             shuffle: false,
             dragging: false,
             covers: Rc::new(RefCell::new(Lru::new(COVER_CACHE_BYTES))),
+            thumbs,
+            art_sessions,
             cover_files: HashMap::new(),
             counted: None,
             timeline_generation: 0,
@@ -575,6 +597,7 @@ impl rot_ui::standard::Configured for Music {
 impl App for Music {
     fn start(&mut self, ui: &mut Ui, waker: Waker) {
         self.waker = Some(waker.clone());
+        self.thumbs.set_waker(waker.clone());
         self.start_player(ui, &waker);
         self.start_library(ui, &waker);
         self.start_plex(ui, &waker);

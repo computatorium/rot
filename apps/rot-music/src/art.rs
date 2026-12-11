@@ -73,6 +73,47 @@ pub fn locate(art: &ArtRef, key: u64, px: u32, session: Option<&Session>) -> Opt
     }
 }
 
+pub type Sessions = std::sync::Arc<std::sync::Mutex<Vec<Session>>>;
+
+pub fn thumb_path(art: &ArtRef, machine: &str) -> PathBuf {
+    match art {
+        ArtRef::Folder(dir) => dir.clone(),
+        ArtRef::Embedded(file) => file.clone(),
+        ArtRef::Remote { path } => PathBuf::from(format!("{machine}{path}")),
+    }
+}
+
+pub fn thumb(sessions: &Sessions, edge: u32, path: &Path) -> Option<rot_ui::Image> {
+    let text = path.to_string_lossy();
+    let key = key(&[text.as_ref()]);
+    let file = if path.is_absolute() {
+        let art = if path.is_dir() {
+            ArtRef::Folder(path.to_path_buf())
+        } else {
+            ArtRef::Embedded(path.to_path_buf())
+        };
+        locate(&art, key, edge, None)?
+    } else {
+        let (machine, art) = text.split_once('/')?;
+        let session = sessions
+            .lock()
+            .ok()?
+            .iter()
+            .find(|s| s.machine_id() == machine)
+            .cloned()?;
+        locate(
+            &ArtRef::Remote {
+                path: format!("/{art}"),
+            },
+            key,
+            edge,
+            Some(&session),
+        )?
+    };
+    let frame = rot_codec::thumbnail(&file, edge).ok()?;
+    rot_ui::Image::from_rgba(frame.w, frame.h, frame.rgba).ok()
+}
+
 pub fn prune() {
     let Some(dir) = cache_dir() else { return };
     let mut files: Vec<(PathBuf, u64, std::time::SystemTime)> = std::fs::read_dir(dir)

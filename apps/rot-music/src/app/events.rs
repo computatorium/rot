@@ -166,6 +166,14 @@ impl Music {
         let Some(msg) = self.deliver_engine(ui, msg) else {
             return;
         };
+        let msg = match msg.downcast::<rot_ui::ThumbReady>() {
+            Ok(r) => {
+                self.thumbs.store(*r);
+                ui.update(self.ids.artwork, |_| rot_ui::Change::Paint);
+                return;
+            }
+            Err(m) => m,
+        };
         let msg = match msg.downcast::<Computed>() {
             Ok(c) => return self.on_computed(ui, *c),
             Err(m) => m,
@@ -242,6 +250,7 @@ impl Music {
                 }
             }
             Event::RowActivated(w, key) if w == self.ids.tracks => self.play_from(ui, key),
+            Event::RowActivated(w, key) if w == self.ids.artwork => self.play_album(ui, key),
             Event::RowActivated(w, key) if w == self.ids.queue => {
                 if let Ok(i) = usize::try_from(key) {
                     self.open_queue_item(ui, i);
@@ -304,6 +313,7 @@ impl Music {
             Command::ShowQueue => self.show_page(ui, Page::Queue),
             Command::ToggleSidebar => self.toggle_sidebar(ui),
             Command::ToggleFacets => self.toggle_facets(ui),
+            Command::ToggleArtwork => self.toggle_artwork(ui),
             Command::ToggleMini => self.toggle_mini(ui),
             Command::Column(f) => self.toggle_column(ui, f),
             Command::Duplicates => self.jump(ui, super::Builtin::Duplicates),
@@ -373,6 +383,24 @@ impl Music {
         let _ = self
             .component
             .set_value("view.sidebar_shown", toml::Value::Boolean(on));
+        self.refresh_menus(ui);
+    }
+
+    fn toggle_artwork(&mut self, ui: &mut Ui) {
+        let on = !self.cfg.view.artwork;
+        self.cfg.view.artwork = on;
+        if on {
+            let rows = ui
+                .get(self.ids.tracks)
+                .map(|t| t.model().rows.clone())
+                .unwrap_or_default();
+            self.rebuild_artwork(ui, &rows);
+        }
+        let page = self.page;
+        self.show_page(ui, page);
+        let _ = self
+            .component
+            .set_value("view.artwork", toml::Value::Boolean(on));
         self.refresh_menus(ui);
     }
 

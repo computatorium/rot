@@ -35,6 +35,7 @@ pub struct View {
     pub columns: Vec<String>,
     pub facets: Vec<String>,
     pub facets_shown: bool,
+    pub artwork: bool,
     pub sidebar_shown: bool,
     pub sort: String,
     pub sort_descending: bool,

@@ -2,7 +2,12 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use rot_core::fmt::clock;
-use rot_ui::{Cell, TableModel};
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use rot_ui::{Cell, Image, TableModel, Thumbs};
 
 use crate::field::Field;
 use crate::library::{Shared, TrackId};
@@ -160,5 +165,105 @@ impl TableModel for QueueModel {
             })
             .muted(),
         }
+    }
+}
+
+pub struct Album {
+    pub first: u32,
+    pub members: Range<usize>,
+    pub art: Option<(u64, PathBuf)>,
+}
+
+#[derive(Default)]
+pub struct AlbumModel {
+    pub lib: Shared,
+    pub ids: Vec<u32>,
+    pub albums: Vec<Album>,
+    pub thumbs: Option<Rc<Thumbs>>,
+}
+
+impl AlbumModel {
+    pub fn build(
+        lib: Shared,
+        rows: &[u32],
+        thumbs: Option<Rc<Thumbs>>,
+        art: impl Fn(&crate::library::Library, TrackId) -> Option<(u64, PathBuf)>,
+    ) -> AlbumModel {
+        let mut slots: HashMap<(&str, &str), usize> = HashMap::new();
+        let mut groups: Vec<Vec<u32>> = Vec::new();
+        for id in rows {
+            let Some(t) = lib.track(TrackId(*id)) else {
+                continue;
+            };
+            let at = *slots
+                .entry((t.album_artist(), t.album()))
+                .or_insert_with(|| {
+                    groups.push(Vec::new());
+                    groups.len() - 1
+                });
+            if let Some(g) = groups.get_mut(at) {
+                g.push(*id);
+            }
+        }
+        let mut ids = Vec::with_capacity(rows.len());
+        let mut albums = Vec::with_capacity(groups.len());
+        for g in groups {
+            let start = ids.len();
+            let first = g.first().copied().unwrap_or_default();
+            ids.extend(g);
+            albums.push(Album {
+                first,
+                members: start..ids.len(),
+                art: art(&lib, TrackId(first)),
+            });
+        }
+        AlbumModel {
+            lib,
+            ids,
+            albums,
+            thumbs,
+        }
+    }
+
+    pub fn members(&self, row: usize) -> &[u32] {
+        self.albums
+            .get(row)
+            .and_then(|a| self.ids.get(a.members.clone()))
+            .unwrap_or_default()
+    }
+}
+
+impl TableModel for AlbumModel {
+    fn len(&self) -> usize {
+        self.albums.len()
+    }
+
+    fn key(&self, row: usize) -> u64 {
+        row as u64
+    }
+
+    fn cell(&self, row: usize, _column: usize) -> Cell<'_> {
+        let Some(t) = self
+            .albums
+            .get(row)
+            .and_then(|a| self.lib.track(TrackId(a.first)))
+        else {
+            return Cell::text("");
+        };
+        let title = if t.album().is_empty() {
+            "Unknown album"
+        } else {
+            t.album()
+        };
+        Cell::text(Cow::Owned(format!("{title}\n{}", t.album_artist())))
+    }
+
+    fn icon(&self, _row: usize) -> Option<Cow<'_, str>> {
+        Some(Cow::Borrowed("media-optical"))
+    }
+
+    fn thumbnail(&self, row: usize) -> Option<Image> {
+        let (key, path) = self.albums.get(row)?.art.as_ref()?;
+        self.thumbs.as_ref()?.get(*key, 0, path)
     }
 }

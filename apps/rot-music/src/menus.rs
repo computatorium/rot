@@ -74,7 +74,14 @@ pub fn playback(repeat: bool, shuffle: bool) -> Vec<MenuItem> {
     ]
 }
 
-pub fn bar(shown: &[Field], quality: usize, facets: bool, sidebar: bool, mini: bool) -> MenuBar {
+pub fn bar(
+    shown: &[Field],
+    quality: usize,
+    facets: bool,
+    artwork: bool,
+    sidebar: bool,
+    mini: bool,
+) -> MenuBar {
     standard_menu_bar(MenuSpec {
         file: vec![
             item("Open files…", Command::Open),
@@ -110,6 +117,7 @@ pub fn bar(shown: &[Field], quality: usize, facets: bool, sidebar: bool, mini: b
             MenuItem::separator(),
             item("Sidebar", Command::ToggleSidebar).checkable(sidebar),
             item("Facet browser", Command::ToggleFacets).checkable(facets),
+            item("Artwork grid", Command::ToggleArtwork).checkable(artwork),
             item("Mini player", Command::ToggleMini).checkable(mini),
             MenuItem::separator(),
             item("Jump to artist or album…", Command::JumpTo),

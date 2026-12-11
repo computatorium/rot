@@ -76,6 +76,14 @@ label = "Facet browser"
 help = "The fields that filter the list, left to right, each narrowing the next."
 
 [[key]]
+path = "view.artwork"
+group = "view"
+type = "bool"
+default = false
+label = "Browse by artwork"
+help = "Show albums as a grid of covers instead of the track list."
+
+[[key]]
 path = "view.facets_shown"
 group = "view"
 type = "bool"
@@ -501,6 +509,13 @@ name = "toggle_sidebar"
 chord = "F9"
 scope = "global"
 label = "Sidebar"
+menu = "View"
+
+[[command]]
+name = "toggle_artwork"
+chord = "F7"
+scope = "global"
+label = "Artwork grid"
 menu = "View"
 
 [[command]]
