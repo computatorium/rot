@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::grab::Pixels;
+use rot_capture::deliver::Pixels;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {

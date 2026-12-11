@@ -1,9 +1,7 @@
 #![forbid(unsafe_code)]
 mod config;
 mod countdown;
-mod deliver;
 mod desk;
-mod encode;
 mod grab;
 mod overlay;
 mod portal;
@@ -16,8 +14,8 @@ use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::config::{AudioCodec, Container, Encoder, ImageFormat, Quality, VideoCodec};
 use crate::desk::Rect;
+use rot_capture::media::{AudioCodec, Container, Encoder, ImageFormat, Quality, VideoCodec};
 
 const PROGRAM: &str = "rot-capture";
 

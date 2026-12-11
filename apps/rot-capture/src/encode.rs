@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
+
+use rot_sys::process::Feed;
 use std::time::Duration;
 
-use crate::config::{AudioCodec, Container, Encoder, Quality, VideoCodec};
+use crate::media::{AudioCodec, Container, Encoder, Quality, VideoCodec};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PlanError {
@@ -41,81 +43,6 @@ impl Hw {
             Hw::Vulkan => "Vulkan Video",
             Hw::Software => "software",
             Hw::Lossless => "lossless",
-        }
-    }
-}
-
-impl Container {
-    pub fn name(self) -> &'static str {
-        match self {
-            Container::Mp4 => "MP4",
-            Container::Mkv => "Matroska",
-            Container::Webm => "WebM",
-            Container::Mov => "QuickTime",
-            Container::Gif => "GIF",
-            Container::Webp => "WebP",
-            Container::Apng => "APNG",
-        }
-    }
-
-    pub fn ext(self) -> &'static str {
-        match self {
-            Container::Mp4 => "mp4",
-            Container::Mkv => "mkv",
-            Container::Webm => "webm",
-            Container::Mov => "mov",
-            Container::Gif => "gif",
-            Container::Webp => "webp",
-            Container::Apng => "png",
-        }
-    }
-
-    pub fn animated(self) -> bool {
-        matches!(self, Container::Gif | Container::Webp | Container::Apng)
-    }
-
-    fn video_fits(self) -> (&'static [VideoCodec], &'static str) {
-        match self {
-            Container::Webm => (&[VideoCodec::Vp9, VideoCodec::Av1], "vp9 or av1"),
-            Container::Mov => (&[VideoCodec::H264, VideoCodec::Hevc], "h264 or hevc"),
-            _ => (
-                &[
-                    VideoCodec::H264,
-                    VideoCodec::Hevc,
-                    VideoCodec::Av1,
-                    VideoCodec::Vp9,
-                ],
-                "",
-            ),
-        }
-    }
-
-    fn audio_fits(self) -> (&'static [AudioCodec], &'static str) {
-        match self {
-            Container::Webm => (&[AudioCodec::Opus], "opus"),
-            Container::Mov => (&[AudioCodec::Aac], "aac"),
-            _ => (&[AudioCodec::Aac, AudioCodec::Opus, AudioCodec::Flac], ""),
-        }
-    }
-}
-
-impl VideoCodec {
-    pub fn name(self) -> &'static str {
-        match self {
-            VideoCodec::H264 => "H.264",
-            VideoCodec::Hevc => "HEVC",
-            VideoCodec::Av1 => "AV1",
-            VideoCodec::Vp9 => "VP9",
-        }
-    }
-}
-
-impl AudioCodec {
-    pub fn name(self) -> &'static str {
-        match self {
-            AudioCodec::Aac => "AAC",
-            AudioCodec::Opus => "Opus",
-            AudioCodec::Flac => "FLAC",
         }
     }
 }
@@ -489,4 +416,16 @@ pub fn concat_list(parts: &[PathBuf]) -> Vec<u8> {
         list.push_str(&format!("file '{quoted}'\n"));
     }
     list.into_bytes()
+}
+
+pub fn close_feed(feed: Feed, path: &Path, grace: Duration) -> Option<String> {
+    let finished = feed.finish(grace);
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+        return None;
+    }
+    let _ = std::fs::remove_file(path);
+    Some(match finished {
+        Ok(f) => f.describe_failure("ffmpeg"),
+        Err(e) => format!("{e:#}"),
+    })
 }

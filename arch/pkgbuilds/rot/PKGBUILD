@@ -1,6 +1,6 @@
 
 pkgbase=rot
-pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-lock rot-file-chooser rot-greeter rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-music rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-capture rot-secrets rot-sticky)
+pkgname=(rot-keyring rot-cli rot-data rot-branding rot-defaults rot-services rot-tuning rot-network rot-firewall rot-mirrors rot-shell-defaults rot-wm rot-lock rot-file-chooser rot-greeter rot-install rot-launch rot-settings rot-monitor rot-software rot-explorer rot-clock rot-editor rot-image rot-shell rot-media rot-music rot-calculate rot-reader rot-calendar rot-fonts rot-color rot-capture rot-secrets rot-sticky rot-camera)
 pkgver=0.1.0
 pkgrel=1
 pkgdesc='Rot, an Arch Linux derivative'
@@ -362,6 +362,19 @@ package_rot-sticky() {
   install -Dm644 apps/rot-sticky/data/rot-sticky.service -t "$pkgdir/usr/lib/systemd/user"
   install -d "$pkgdir/usr/lib/systemd/user/rot-session.target.wants"
   ln -s ../rot-sticky.service "$pkgdir/usr/lib/systemd/user/rot-session.target.wants/rot-sticky.service"
+}
+
+package_rot-camera() {
+  pkgdesc='Rot Camera: a photo booth with live filters, photos, bursts and short videos'
+  depends=(gcc-libs glibc libheif.so libfontconfig.so libxkbcommon.so libwayland-client.so liblcms2.so rot-data inter-font ttf-ibm-plex)
+  optdepends=('ffmpeg: video recording'
+              'pipewire-pulse: microphone sound in videos'
+              'rot-image: Edit in Image'
+              'rot-explorer: Show in folder'
+              'wl-clipboard: Copy a shot'
+              'orca: screen reader (rot-camera exports AT-SPI via AccessKit)')
+  cd "$pkgbase-$pkgver"
+  _rot_ui_app rot-camera Camera
 }
 
 package_rot-image() {

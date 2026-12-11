@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+GenericName=Webcam
+Comment=Take photos and videos with live filters
+Exec=rot-camera
+TryExec=rot-camera
+Icon=org.rot.Camera
+Terminal=false
+Categories=AudioVideo;Video;Graphics;
+Keywords=webcam;photo;selfie;video;filters;
+StartupNotify=false

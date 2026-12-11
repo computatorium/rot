@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use clap::ValueEnum;
+use rot_capture::media::{AudioCodec, Container, Encoder, ImageFormat, Quality, VideoCodec};
 use rot_ui::KeyMap;
 use serde::Deserialize;
 
@@ -81,93 +81,6 @@ pub struct Recording {
     pub microphone: bool,
     pub microphone_volume: u32,
     pub countdown: u32,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum ImageFormat {
-    #[default]
-    Png,
-    Jpeg,
-    Webp,
-    Jxl,
-    Avif,
-    Heic,
-    Qoi,
-    Tiff,
-    Bmp,
-    Tga,
-    Ppm,
-}
-
-impl ImageFormat {
-    pub fn codec(self) -> rot_codec::Format {
-        match self {
-            ImageFormat::Png => rot_codec::Format::Png,
-            ImageFormat::Jpeg => rot_codec::Format::Jpeg,
-            ImageFormat::Webp => rot_codec::Format::WebP,
-            ImageFormat::Jxl => rot_codec::Format::Jxl,
-            ImageFormat::Avif => rot_codec::Format::Avif,
-            ImageFormat::Heic => rot_codec::Format::Heic,
-            ImageFormat::Qoi => rot_codec::Format::Qoi,
-            ImageFormat::Tiff => rot_codec::Format::Tiff,
-            ImageFormat::Bmp => rot_codec::Format::Bmp,
-            ImageFormat::Tga => rot_codec::Format::Tga,
-            ImageFormat::Ppm => rot_codec::Format::Pnm,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ValueEnum, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Container {
-    #[default]
-    Mp4,
-    Mkv,
-    Webm,
-    Mov,
-    Gif,
-    Webp,
-    Apng,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ValueEnum, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum VideoCodec {
-    #[default]
-    H264,
-    Hevc,
-    Av1,
-    Vp9,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ValueEnum, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum AudioCodec {
-    #[default]
-    Aac,
-    Opus,
-    Flac,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum Quality {
-    Small,
-    #[default]
-    Standard,
-    High,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, ValueEnum, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Encoder {
-    #[default]
-    Auto,
-    Vaapi,
-    Nvenc,
-    Vulkan,
-    Software,
 }
 
 fn folder(configured: &str, key: &str, fallback: &str, sub: &str) -> PathBuf {

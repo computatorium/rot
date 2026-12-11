@@ -7,11 +7,11 @@ use rot_core::config::Loaded;
 use rot_ui::standard;
 
 use crate::config::{Config, SCHEMA};
-use crate::deliver::{self, Out, Target as Dest};
 use crate::desk::{self, Layout, Rect, Screen, Win};
-use crate::grab::{Grabber, Pixels, Source};
+use crate::grab::{Grabber, Source};
 use crate::overlay::{self, Mode, Model, Outcome, Picked, Picker, Purpose};
 use crate::{ShotOpts, Target, flag};
+use rot_capture::deliver::{self, Out, Pixels, Target as Dest};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Want {
@@ -219,6 +219,7 @@ pub fn run(want: Want, o: &ShotOpts) -> Result<()> {
     };
     let stdout = target == Dest::Stdout;
     let out = Out {
+        brand: deliver::CAPTURE,
         format: o.format.unwrap_or(s.format),
         quality: o.quality.unwrap_or(s.quality).clamp(1, 100),
         copy: copy_only || flag(o.copy, o.no_copy, s.copy),
@@ -234,7 +235,7 @@ pub fn run(want: Want, o: &ShotOpts) -> Result<()> {
         }
     })?;
     if s.notify && !o.json {
-        deliver::toast(&done.saved());
+        deliver::toast(&done.saved(deliver::CAPTURE));
     }
     Ok(())
 }

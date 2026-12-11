@@ -8,11 +8,11 @@ use zbus::Connection;
 use zbus::message::Header;
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
-use crate::config::ImageFormat;
-use crate::deliver::{self, Out, Target as Dest};
 use crate::desk;
 use crate::overlay::{Mode, Purpose};
 use crate::shot::{self, config, grab_all, resolve, select};
+use rot_capture::deliver::{self, Out, Target as Dest};
+use rot_capture::media::ImageFormat;
 
 const NAME: &str = "org.freedesktop.impl.portal.desktop.rot.capture";
 const FRONTEND: &str = "org.freedesktop.portal.Desktop";
@@ -210,6 +210,7 @@ fn shoot(interactive: bool) -> Result<Answer> {
     let done = deliver::deliver(
         &px,
         &Out {
+            brand: deliver::CAPTURE,
             format: ImageFormat::Png,
             quality: cfg.quality,
             target: Dest::Folder {

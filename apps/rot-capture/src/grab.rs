@@ -1,3 +1,4 @@
+use rot_capture::deliver::Pixels;
 use std::time::{Duration, Instant};
 
 use sctk::dispatch2::Dispatch2;
@@ -42,13 +43,6 @@ pub enum GrabError {
     Timeout,
     #[error("Wayland: {0}")]
     Wayland(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pixels {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
