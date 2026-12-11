@@ -56,6 +56,7 @@ pub struct EntrySummary {
     pub tags: Vec<String>,
     pub favourite: bool,
     pub has_totp: bool,
+    pub has_passkey: bool,
     pub attachments: usize,
     pub modified: i64,
     pub accessed: i64,
@@ -107,6 +108,7 @@ pub struct EntryDetail {
     pub notes: String,
     pub has_password: bool,
     pub fields: Vec<FieldView>,
+    pub passkey: Option<crate::passkey::PasskeyView>,
     pub attachment_list: Vec<AttachmentView>,
     pub created: i64,
     pub history: Vec<HistoryView>,
@@ -211,6 +213,7 @@ pub(crate) fn summary(
             .iter()
             .any(|t| t.eq_ignore_ascii_case(FAVOURITE_TAG)),
         has_totp: otp_spec(entry).is_some(),
+        has_passkey: crate::passkey::view(entry).is_some(),
         attachments: entry.attachments.len(),
         modified: entry.times.modified,
         accessed: entry.times.accessed,
@@ -224,7 +227,10 @@ pub(crate) fn summary(
 pub fn field_views(fields: &[(String, Value)]) -> Vec<FieldView> {
     fields
         .iter()
-        .filter(|(name, _)| !STANDARD_FIELDS.contains(&name.as_str()))
+        .filter(|(name, _)| {
+            !STANDARD_FIELDS.contains(&name.as_str())
+                && !crate::passkey::ATTRIBUTES.contains(&name.as_str())
+        })
         .map(|(name, value)| {
             let hidden = value.is_protected() || is_secret_field(name);
             FieldView {
@@ -245,6 +251,7 @@ pub(crate) fn detail(summary: EntrySummary, entry: &Entry) -> EntryDetail {
         notes: text(entry, NOTES).to_string(),
         has_password: !text(entry, PASSWORD).is_empty(),
         fields,
+        passkey: crate::passkey::view(entry),
         attachment_list: entry
             .attachments
             .iter()

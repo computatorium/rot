@@ -407,6 +407,17 @@ impl Secrets {
                 RowSpec::new("Website", url, Kind::Url(url.clone())).opens(),
             );
         }
+        if let Some(p) = &d.passkey {
+            let text = if p.username.is_empty() {
+                p.relying_party.clone()
+            } else {
+                format!("{} \u{b7} {}", p.relying_party, p.username)
+            };
+            self.field_row(
+                ui,
+                RowSpec::new("Passkey", &text, Kind::Plain("Passkey".into())),
+            );
+        }
         if !d.notes.is_empty() {
             let notes = d.notes.clone();
             self.field_row(ui, RowSpec::new("Notes", &notes, Kind::Notes));

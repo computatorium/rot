@@ -77,6 +77,7 @@ fn state_matches(s: &EntrySummary, state: &str) -> bool {
         "expiring" => s.flags.expiring,
         "fav" | "favourite" | "favorite" => s.favourite,
         "totp" | "otp" => s.has_totp,
+        "passkey" => s.has_passkey,
         "pwned" => s.flags.pwned,
         "insecure" | "http" => s.flags.insecure,
         "no2fa" | "2fa" => s.flags.no_2fa,

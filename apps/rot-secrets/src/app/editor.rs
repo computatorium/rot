@@ -12,6 +12,7 @@ use rot_ui::{
 use rot_vault::Uuid;
 use rot_vault::edit::{Edit, EntryDraft};
 use rot_vault::kinds::{Control, Field, Kind};
+use rot_vault::passkey;
 use rot_vault::view::{EXTRA_URL_PREFIX, NOTES, OTP, PASSWORD, STANDARD_FIELDS, URL, USERNAME};
 
 use super::autotype::AutotypeForm;
@@ -792,6 +793,9 @@ impl Secrets {
         }
         let mut custom = Vec::new();
         for (name, value) in &d.custom {
+            if passkey::ATTRIBUTES.contains(&name.as_str()) {
+                continue;
+            }
             if is_extra_url(name) {
                 urls.push(value.as_str().to_string());
             } else {
@@ -1059,7 +1063,10 @@ impl Secrets {
                 }
                 return Err("Give every custom field a name.".to_string());
             }
-            if STANDARD_FIELDS.contains(&name.as_str()) || is_extra_url(&name) {
+            if STANDARD_FIELDS.contains(&name.as_str())
+                || is_extra_url(&name)
+                || passkey::ATTRIBUTES.contains(&name.as_str())
+            {
                 return Err(format!("{name} is reserved. Choose another field name."));
             }
             if seen.contains(&name) {
@@ -1106,6 +1113,14 @@ impl Secrets {
         for (n, url) in urls.enumerate() {
             draft.custom.push((extra_url_name(n), Value::Plain(url)));
         }
+        draft.custom.extend(
+            self.editor
+                .base
+                .custom
+                .iter()
+                .filter(|(n, _)| passkey::ATTRIBUTES.contains(&n.as_str()))
+                .cloned(),
+        );
         draft.otp = self.editor.otp.clone();
         draft.notes = ui
             .get(self.editor.notes)
