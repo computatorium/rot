@@ -621,11 +621,6 @@ fn read_back(
             return Err("buffer smaller than the capture".to_string());
         }
 
-        #[expect(
-            unsafe_code,
-            reason = "the client's shm pool is a raw mapping of len bytes"
-        )]
-        let pool = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
         for rect in rects {
             let x0 = usize::try_from(rect.loc.x).unwrap_or(0).min(w);
             let x1 = usize::try_from(rect.loc.x + rect.size.w)
@@ -645,10 +640,17 @@ fn read_back(
                     .checked_mul(stride)
                     .and_then(|o| o.checked_add(offset + a))
                     .ok_or("offset overflow")?;
-                let end = dst.checked_add(b - a).ok_or("offset overflow")?;
-                pool.get_mut(dst..end)
-                    .ok_or("buffer outside the pool")?
-                    .copy_from_slice(src);
+                let end = dst.checked_add(src.len()).ok_or("offset overflow")?;
+                if end > len {
+                    return Err("buffer outside the pool".to_string());
+                }
+                #[expect(
+                    unsafe_code,
+                    reason = "dst..end lies inside the client's len-byte shm mapping (checked above); the client may write it concurrently, so it is written through a raw pointer and never borrowed as a slice"
+                )]
+                unsafe {
+                    std::ptr::copy_nonoverlapping(src.as_ptr(), ptr.add(dst), src.len());
+                }
             }
         }
         Ok(())
