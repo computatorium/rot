@@ -11,6 +11,7 @@ use crate::msg::{
 };
 use crate::view::base_ranks;
 
+const RESCAN_EVERY: Duration = Duration::from_secs(600);
 const USER_SAVE_DELAY: Duration = Duration::from_secs(3);
 
 impl Music {
@@ -57,6 +58,8 @@ impl Music {
                 dirs: s.dirs,
                 changed: s.changed,
                 removed: s.removed,
+                offline: s.offline,
+                truncated: s.truncated,
                 save_error: saved.err().map(|e| format!("Cannot save the library index: {e:#}")),
             }
         });
@@ -106,6 +109,16 @@ impl Music {
                     s.changed, s.removed
                 ),
             );
+        }
+        if !s.offline.is_empty() {
+            let names: Vec<String> = s.offline.iter().map(|p| p.display().to_string()).collect();
+            self.problem(ui, format!("Not available, kept as last seen: {}.", names.join(", ")));
+        }
+        if s.truncated {
+            self.say(ui, "Too many folders to watch; the library is rescanned every few minutes instead.");
+            if let Some(w) = &self.waker {
+                w.send_after(RESCAN_EVERY, WatchBatch);
+            }
         }
         self.arm_watch(ui, s.dirs);
         if std::mem::take(&mut self.rescan_due) {

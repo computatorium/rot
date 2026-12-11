@@ -31,6 +31,8 @@ pub struct Scanned {
     pub dirs: Vec<PathBuf>,
     pub changed: usize,
     pub removed: usize,
+    pub offline: Vec<PathBuf>,
+    pub truncated: bool,
 }
 
 struct Found {
@@ -45,7 +47,8 @@ fn audio(path: &Path) -> bool {
         .is_some_and(|e| AUDIO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-fn walk(folders: &[PathBuf]) -> (Vec<Found>, Vec<PathBuf>) {
+fn walk(folders: &[PathBuf]) -> (Vec<Found>, Vec<PathBuf>, bool) {
+    let mut truncated = false;
     let mut found = Vec::new();
     let mut dirs = BTreeSet::new();
     for root in folders {
@@ -57,6 +60,8 @@ fn walk(folders: &[PathBuf]) -> (Vec<Found>, Vec<PathBuf>) {
             if entry.file_type().is_dir() {
                 if dirs.len() < WATCH_LIMIT {
                     dirs.insert(entry.path().to_path_buf());
+                } else {
+                    truncated = true;
                 }
                 continue;
             }
@@ -78,7 +83,7 @@ fn walk(folders: &[PathBuf]) -> (Vec<Found>, Vec<PathBuf>) {
     }
     found.sort_by(|a, b| a.path.cmp(&b.path));
     found.dedup_by(|a, b| a.path == b.path);
-    (found, dirs.into_iter().collect())
+    (found, dirs.into_iter().collect(), truncated)
 }
 
 fn joined<'a>(values: impl Iterator<Item = &'a str>) -> String {
@@ -272,7 +277,9 @@ pub fn scan(
     now: i64,
     progress: &(dyn Fn(Progress) + Sync),
 ) -> Scanned {
-    let (found, dirs) = walk(folders);
+    let offline: Vec<PathBuf> = folders.iter().filter(|f| !f.is_dir()).cloned().collect();
+    let online: Vec<PathBuf> = folders.iter().filter(|f| f.is_dir()).cloned().collect();
+    let (found, dirs, truncated) = walk(&online);
     let old: HashMap<&str, &Rec> = previous
         .recs
         .iter()
@@ -318,6 +325,14 @@ pub fn scan(
         }
         recs.push(rec);
     }
+    let mut kept = 0;
+    for r in &previous.recs {
+        let p = Path::new(previous.strings.get(r.location));
+        if offline.iter().any(|o| p.starts_with(o)) {
+            recs.push(absorb(&mut names, r.clone(), &previous.strings));
+            kept += 1;
+        }
+    }
     let removed = old
         .keys()
         .filter(|p| {
@@ -325,7 +340,8 @@ pub fn scan(
                 .binary_search_by(|f| f.path.as_os_str().cmp(std::ffi::OsStr::new(p)))
                 .is_err()
         })
-        .count();
+        .count()
+        .saturating_sub(kept);
     Scanned {
         library: Library {
             strings: names.finish(),
@@ -334,5 +350,7 @@ pub fn scan(
         dirs,
         changed,
         removed,
+        offline,
+        truncated,
     }
 }
