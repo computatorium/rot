@@ -40,8 +40,8 @@ mod path_field;
 mod places;
 mod verdict;
 
-pub use filter::{Filter, glob_match};
 use entries::*;
+pub use filter::{Filter, glob_match};
 use logic::*;
 use path::*;
 use path_field::*;

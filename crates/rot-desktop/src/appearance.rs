@@ -16,7 +16,10 @@ pub fn apply(tokens: &Tokens, extra: &Extra) -> Result<()> {
         ("icon-theme", extra.icon_theme.clone()),
         ("cursor-theme", extra.cursor_theme.clone()),
         ("cursor-size", extra.cursor_size.to_string()),
-        ("accent-color", NamedAccent::nearest_name(tokens.colors.accent).into()),
+        (
+            "accent-color",
+            NamedAccent::nearest_name(tokens.colors.accent).into(),
+        ),
     ];
     let cancel = CancelToken::new();
     for (key, value) in settings {

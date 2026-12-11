@@ -2,9 +2,7 @@ use crate::widget::{Constraint, MeasureCx, Measured};
 use std::time::{Duration, Instant};
 
 use crate::popup::{PopupResult, PopupSpec};
-use crate::widget::{
-    Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget,
-};
+use crate::widget::{Access, BUTTON_LEFT, Cx, Event, Input, Key, PaintCx, Role, Widget};
 
 use super::combo::{ComboList, paint_dropdown};
 

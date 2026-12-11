@@ -1,7 +1,14 @@
 use super::*;
 
 impl<M: TableModel> Table<M> {
-    pub(super) fn pick(&mut self, cx: &mut Cx<'_>, row: usize, ctrl: bool, shift: bool, move_only: bool) {
+    pub(super) fn pick(
+        &mut self,
+        cx: &mut Cx<'_>,
+        row: usize,
+        ctrl: bool,
+        shift: bool,
+        move_only: bool,
+    ) {
         let n = self.model.len();
         if n == 0 {
             return;

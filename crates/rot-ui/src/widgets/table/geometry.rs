@@ -85,7 +85,6 @@ pub(crate) fn geometry(
     }
 }
 
-
 impl<M: TableModel> Table<M> {
     pub(super) fn content_w(&self) -> f32 {
         self.columns

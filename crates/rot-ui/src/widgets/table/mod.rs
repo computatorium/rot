@@ -21,7 +21,6 @@ use crate::widget::{
 };
 use crate::widgets::menu::{Menu, MenuPanel};
 
-
 mod column;
 mod edit;
 mod geometry;

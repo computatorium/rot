@@ -269,6 +269,7 @@ impl Widget for List {
         self.detail_face
             .sync(st, |b, _| b.clone().with_align(Align::Start));
         let st_detail = self.detail_face.get(st, 0);
+        let ring = cx.focused && cx.window_focused;
         for i in first..last {
             let y0 = cx.bounds.y0 + i as f32 * self.row_h - self.offset;
             let rb = Bounds::new(cx.bounds.x0, y0, cx.bounds.x1 - bar_l, y0 + self.row_h);
@@ -343,6 +344,11 @@ impl Widget for List {
             if let Some(l) = &sub {
                 let (sx, sy) = super::text_origin(lower, rp, lead, l, s);
                 cx.painter.text(cx.text, l, sx, sy, muted);
+            }
+            if ring && selected {
+                cx.painter.set_clip(list_clip.intersect(&rp));
+                cx.painter
+                    .frame(rp, cx.line(cx.theme.metrics.border), look.focus);
             }
         }
         cx.painter.set_clip(clip);

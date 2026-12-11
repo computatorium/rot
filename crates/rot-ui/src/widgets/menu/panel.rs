@@ -268,7 +268,10 @@ impl Widget for MenuPanel {
             if let Some((idx, mc)) = *mnemonic {
                 let a = lt.caret(idx);
                 let b = lt.caret(idx + mc.len_utf8());
-                let (x0, x1) = (crate::widgets::at_px(tx, a.x, s), crate::widgets::at_px(tx, b.x, s));
+                let (x0, x1) = (
+                    crate::widgets::at_px(tx, a.x, s),
+                    crate::widgets::at_px(tx, b.x, s),
+                );
                 let uy = crate::widgets::at_px(ty, lt.first_baseline(), s) + 1;
                 cx.painter
                     .fill(PxRect::new(x0, uy, x1.max(x0 + 1), uy + cx.line(1.0)), fg);

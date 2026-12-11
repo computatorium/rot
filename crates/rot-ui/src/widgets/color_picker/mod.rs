@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use rot_theme::{Hsv, Rgba};
 
+use super::{SpinBox, TextInput, control_frame};
 use crate::geom::{Bounds, PxRect, snap};
 use crate::image::Image;
 use crate::layout::Layout;
@@ -14,7 +15,6 @@ use crate::widget::{
     Access, BUTTON_LEFT, CursorShape, Cx, Event, ImeState, Input, Key, KeyPress, PaintCx, Role,
     Widget,
 };
-use super::{SpinBox, TextInput, control_frame};
 
 mod button;
 mod geometry;

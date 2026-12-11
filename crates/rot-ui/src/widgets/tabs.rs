@@ -431,6 +431,10 @@ impl Widget for Tabs {
                 .bevel(rp, bw, true, look.bevel_light, look.bevel_dark);
             self.e
                 .paint_entry(cx, &look, i, rp.inset(bw), pad - bw, None);
+            if i == self.e.selected && cx.focused && cx.window_focused {
+                cx.painter
+                    .frame(rp.inset(bw), cx.line(m.border), look.focus);
+            }
             if self.closable
                 && let Some(cb) = self.part_bounds(Part::Close(i), b, h, xs)
             {

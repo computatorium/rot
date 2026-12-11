@@ -70,7 +70,7 @@ pub fn shortcuts_dialog(app: &str, bar: &MenuBar, schema: &Schema, keys: &Shortc
             }
         })),
     )
-    .width(DialogWidth::Normal)
+    .width(DialogWidth::Wide)
     .modal(false)
     .button(DialogButton::new(0, "Close", ButtonRole::Cancel))
 }

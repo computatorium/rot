@@ -63,7 +63,11 @@ impl ComboList {
             .filter_map(|i| self.items.get(*i))
             .map(|t| {
                 let row = ListRow::new(t.clone());
-                if self.preview { row.family(t.clone()) } else { row }
+                if self.preview {
+                    row.family(t.clone())
+                } else {
+                    row
+                }
             })
             .collect()
     }

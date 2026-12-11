@@ -125,7 +125,12 @@ impl MenuBar {
         self.open
     }
 
-    pub(super) fn ensure_text(&mut self, ts: &mut rot_text::TextSystem, theme: &crate::Theme, scale: f32) {
+    pub(super) fn ensure_text(
+        &mut self,
+        ts: &mut rot_text::TextSystem,
+        theme: &crate::Theme,
+        scale: f32,
+    ) {
         if self.text_scale == scale && self.text.len() == self.menus.len() && self.more.is_some() {
             return;
         }

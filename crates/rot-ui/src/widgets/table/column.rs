@@ -133,7 +133,12 @@ impl<M: TableModel> Table<M> {
         a
     }
 
-    pub(super) fn resolve_widths(&mut self, cx: &mut MeasureCx<'_>, look: &crate::Look, avail: f32) {
+    pub(super) fn resolve_widths(
+        &mut self,
+        cx: &mut MeasureCx<'_>,
+        look: &crate::Look,
+        avail: f32,
+    ) {
         let m = cx.theme.metrics;
         let style = cx.theme.text_style(look).clone();
         let adv = self.char_advance(cx, &style);
@@ -162,7 +167,13 @@ impl<M: TableModel> Table<M> {
         self.share_remaining(avail);
     }
 
-    pub(super) fn auto_content(&self, cx: &mut MeasureCx<'_>, style: &TextStyle, col: usize, pad: f32) -> f32 {
+    pub(super) fn auto_content(
+        &self,
+        cx: &mut MeasureCx<'_>,
+        style: &TextStyle,
+        col: usize,
+        pad: f32,
+    ) -> f32 {
         let title = self.columns.get(col).map_or("", |c| c.title.as_str());
         let mut w = cx.text.layout_cached(title, style, None, cx.scale).width();
         for row in 0..self.model.len().min(AUTO_ROWS) {

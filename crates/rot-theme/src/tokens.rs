@@ -192,6 +192,12 @@ pub enum TextRole {
     Mono,
 }
 
+pub const TEXT_CONTRAST: f64 = 4.5;
+
+pub const FOCUS_CONTRAST: f64 = 4.5;
+
+pub(crate) const INDICATOR_CONTRAST: f64 = 3.0;
+
 pub const WEIGHT_REGULAR: f32 = 400.0;
 
 pub const WEIGHT_STRONG: f32 = 600.0;
@@ -298,9 +304,7 @@ pub const ACCENTS: [NamedAccent; 9] = [
 impl NamedAccent {
     pub fn nearest_name(c: Rgba) -> &'static str {
         let d = |x: u8, y: u8| (i32::from(x) - i32::from(y)).pow(2);
-        let distance = |a: &NamedAccent| {
-            d(c.r, a.color.r) + d(c.g, a.color.g) + d(c.b, a.color.b)
-        };
+        let distance = |a: &NamedAccent| d(c.r, a.color.r) + d(c.g, a.color.g) + d(c.b, a.color.b);
         ACCENTS
             .iter()
             .min_by_key(|a| distance(a))
@@ -389,10 +393,15 @@ impl Tokens {
 
         if let Some(AccentSetting::Color(c)) = overrides.accent {
             colors.accent = c;
-            colors.focused = c;
-            colors.accent_text = Rgba::text_on(&c, &[colors.background, colors.text], 4.5);
+            colors.focused = c
+                .ensure_contrast(&colors.background, FOCUS_CONTRAST)
+                .ensure_contrast(&colors.surface, FOCUS_CONTRAST);
+            colors.accent_text =
+                Rgba::text_on(&c, &[colors.background, colors.text], TEXT_CONTRAST);
         }
-        let accent_fg = colors.accent.ensure_contrast(&colors.background, 4.5);
+        let accent_fg = colors
+            .accent
+            .ensure_contrast(&colors.background, TEXT_CONTRAST);
 
         let mut typography = Typography::default();
         if let Some(f) = &overrides.font {

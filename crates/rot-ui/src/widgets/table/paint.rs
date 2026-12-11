@@ -71,7 +71,13 @@ pub(super) fn triangle_path(dir: Tri, w: f32, h: f32) -> Option<tiny_skia::Path>
     pb.finish()
 }
 
-pub(super) fn edge_frame(p: &mut crate::Painter<'_>, look: &crate::Look, r: PxRect, bw: i32, pressed: bool) {
+pub(super) fn edge_frame(
+    p: &mut crate::Painter<'_>,
+    look: &crate::Look,
+    r: PxRect,
+    bw: i32,
+    pressed: bool,
+) {
     match look.edge {
         Edge::Flat => {}
         Edge::Border => p.frame(r, bw, look.border),
@@ -195,7 +201,14 @@ impl<M: TableModel> Table<M> {
                         let sz = cx.theme.metrics.row_icon();
                         let ix = cell_px.x0 + pad + px(indent, s);
                         let area = PxRect::new(ix, rp.y0, ix + px(sz, s), rp.y1);
-                        crate::widgets::paint_icon(cx, name.as_deref(), thumb.as_ref(), sz, area, None);
+                        crate::widgets::paint_icon(
+                            cx,
+                            name.as_deref(),
+                            thumb.as_ref(),
+                            sz,
+                            area,
+                            None,
+                        );
                         indent += sz + look.pad_x;
                     }
                 }

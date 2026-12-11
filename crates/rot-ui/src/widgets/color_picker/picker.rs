@@ -120,7 +120,13 @@ impl ColorPicker {
         cx.repaint();
     }
 
-    pub(super) fn send(&mut self, cx: &mut Cx<'_>, g: &PickerGeometry, p: Part, ev: &Input) -> bool {
+    pub(super) fn send(
+        &mut self,
+        cx: &mut Cx<'_>,
+        g: &PickerGeometry,
+        p: Part,
+        ev: &Input,
+    ) -> bool {
         if !p.is_text() {
             return false;
         }

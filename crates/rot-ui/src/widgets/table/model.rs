@@ -22,7 +22,6 @@ pub fn next_sort(current: Option<(usize, SortDir)>, column: usize) -> (usize, So
     }
 }
 
-
 #[derive(Clone, Debug, Default)]
 pub struct Selection {
     pub(super) keys: HashSet<u64>,
