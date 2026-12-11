@@ -174,8 +174,31 @@ pub enum Request {
         xref: i32,
         value: String,
     },
+    EditPage {
+        page: usize,
+        edit: PageEdit,
+    },
     Save,
     SaveAs(PathBuf),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageEdit {
+    Delete,
+    Earlier,
+    Later,
+    TurnRight,
+}
+
+impl PageEdit {
+    pub fn lands_on(self, page: usize, pages: usize) -> usize {
+        match self {
+            PageEdit::Delete => page.min(pages.saturating_sub(2)),
+            PageEdit::Earlier => page.saturating_sub(1),
+            PageEdit::Later => (page + 1).min(pages.saturating_sub(1)),
+            PageEdit::TurnRight => page,
+        }
+    }
 }
 
 pub struct Reply {
@@ -594,6 +617,16 @@ impl Engine {
                 let r = self.set_field(page, xref, &value);
                 self.send(Body::Edited(r.map(|()| page)))
             }
+            Request::EditPage { page, edit } => {
+                renders.clear();
+                match self.edit_page(page, edit) {
+                    Ok(()) => {
+                        self.announce(sizing);
+                        true
+                    }
+                    Err(e) => self.send(Body::Edited(Err(e))),
+                }
+            }
             Request::Save => {
                 let r = self.save();
                 self.send(Body::Saved(r))
@@ -838,6 +871,37 @@ impl Engine {
         w.set_value(pdf, value, false).map_err(err)?;
         let _ = w.update();
         Ok(())
+    }
+
+    fn edit_page(&mut self, n: usize, edit: PageEdit) -> Result<(), String> {
+        let err = |e: mupdf::Error| e.to_string();
+        let Doc::Pdf(pdf) = &mut self.doc else {
+            return Err("Only PDF documents can be rearranged.".into());
+        };
+        let count = pdf.page_count().map_err(err)? as usize;
+        let at = n as i32;
+        match edit {
+            PageEdit::Delete if count < 2 => Err("A document needs at least one page.".to_string()),
+            PageEdit::Delete => pdf.delete_page(at).map_err(err),
+            PageEdit::Earlier | PageEdit::Later => {
+                let to = if edit == PageEdit::Earlier {
+                    at - 1
+                } else {
+                    at + 1
+                };
+                if to < 0 || to as usize >= count {
+                    return Err("The page is already there.".into());
+                }
+                let page = pdf.find_page(at).map_err(err)?;
+                pdf.delete_page(at).map_err(err)?;
+                pdf.insert_page(to, &page).map_err(err)
+            }
+            PageEdit::TurnRight => {
+                let mut page = pdf.load_pdf_page(at).map_err(err)?;
+                let turned = (page.rotation().map_err(err)? + 90).rem_euclid(360);
+                page.set_rotation(turned).map_err(err)
+            }
+        }
     }
 
     fn save_as(&mut self, target: &Path) -> Result<(), String> {

@@ -22,7 +22,7 @@ use rot_ui::{
 use crate::Start;
 use crate::config::{self, Config};
 use crate::engine::{
-    self, Body, Field, FieldKind, Handle, Info, OutlineItem, Rc4, Reply, Request, Target,
+    self, Body, Field, FieldKind, Handle, Info, OutlineItem, PageEdit, Rc4, Reply, Request, Target,
 };
 use crate::print;
 use crate::state::{self, Entry, State};
@@ -361,7 +361,7 @@ fn menu_bar(state: &State, cfg: &Config, toolbar: bool) -> MenuBar {
             MenuItem::new("Open\u{2026}", "open"),
             rot_ui::recent_item(state.docs.iter().map(|e| e.path.as_str())),
             MenuItem::separator(),
-            MenuItem::new("Save annotations", "save"),
+            MenuItem::new("Save changes", "save"),
             MenuItem::new("Save as\u{2026}", "save_as"),
             MenuItem::new("Refresh", "refresh"),
             MenuItem::new("Print\u{2026}", "print"),
@@ -382,6 +382,16 @@ fn menu_bar(state: &State, cfg: &Config, toolbar: bool) -> MenuBar {
             MenuItem::new("Highlight selection", "highlight"),
             MenuItem::new("Add note\u{2026}", "add_note"),
             MenuItem::new("Delete annotation", "delete_mark"),
+            MenuItem::separator(),
+            MenuItem::submenu(
+                "Page",
+                Menu::new(vec![
+                    MenuItem::new("Move earlier", "page_earlier"),
+                    MenuItem::new("Move later", "page_later"),
+                    MenuItem::new("Turn right and keep", "page_turn"),
+                    MenuItem::new("Delete page", "page_delete"),
+                ]),
+            ),
         ],
         view: vec![
             MenuItem::new("Fit width", "fit_width").radio(1, fit == Some(Fit::Width)),
@@ -713,6 +723,16 @@ impl Reader {
             .as_ref()
             .and_then(|d| d.info.as_ref())
             .is_some_and(|i| i.pdf)
+    }
+
+    fn edit_page(&mut self, ui: &mut Ui, edit: PageEdit) {
+        let page = self.current(ui);
+        let target = edit.lands_on(page, self.pages());
+        let Some(d) = &mut self.doc else { return };
+        if d.handle.send(Request::EditPage { page, edit }) {
+            d.dirty = true;
+            self.restore = Some(target);
+        }
     }
 
     fn current(&self, ui: &Ui) -> usize {
@@ -1329,6 +1349,9 @@ impl Reader {
         self.enable(ui, "highlight", pdf);
         self.enable(ui, "add_note", pdf);
         self.enable(ui, "delete_mark", pdf);
+        for c in ["page_earlier", "page_later", "page_turn", "page_delete"] {
+            self.enable(ui, c, pdf);
+        }
         self.enable(ui, "back", !self.history.is_empty());
         self.enable(ui, "forward", !self.forward.is_empty());
         self.enable(
@@ -2024,6 +2047,10 @@ impl Reader {
             "highlight" => self.highlight(ui),
             "add_note" => self.add_note(ui),
             "delete_mark" => self.delete_mark(ui),
+            "page_earlier" => self.edit_page(ui, PageEdit::Earlier),
+            "page_later" => self.edit_page(ui, PageEdit::Later),
+            "page_turn" => self.edit_page(ui, PageEdit::TurnRight),
+            "page_delete" => self.edit_page(ui, PageEdit::Delete),
             "preferences" => {
                 if let Some(e) = self.component.open_preferences(ui, None) {
                     self.problem(ui, e);

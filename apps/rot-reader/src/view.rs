@@ -1020,7 +1020,10 @@ impl CanvasDelegate for View {
         let (current_hit, selected) = if cx.focused && cx.window_focused {
             (colors.selection, colors.selection)
         } else {
-            (cx.theme.tokens.selection_quiet, cx.theme.tokens.selection_quiet)
+            (
+                cx.theme.tokens.selection_quiet,
+                cx.theme.tokens.selection_quiet,
+            )
         };
         let back = if self.presenting {
             Rgba::BLACK
@@ -1102,12 +1105,7 @@ impl CanvasDelegate for View {
                     }
                 }
                 for r in self.selection_page_rects(slot.page) {
-                    overlays.push((
-                        slot.page,
-                        dest,
-                        selected.with_alpha(SELECT_ALPHA),
-                        r,
-                    ));
+                    overlays.push((slot.page, dest, selected.with_alpha(SELECT_ALPHA), r));
                 }
             }
         }
