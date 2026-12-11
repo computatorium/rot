@@ -193,7 +193,7 @@ pub enum TextRole {
     Mono,
 }
 
-pub(crate) const TEXT_CONTRAST: f64 = 4.5;
+pub const TEXT_CONTRAST: f64 = 4.5;
 
 pub(crate) const INDICATOR_CONTRAST: f64 = 3.0;
 
@@ -209,7 +209,7 @@ const PAPER_STRIP_MIX: f64 = 0.08;
 
 const PAPER_MUTED_MIX: f64 = 0.35;
 
-const PAPER_GLASS_ALPHA: u8 = 217;
+const GLASS_ALPHA: u8 = 217;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -285,6 +285,8 @@ pub struct PaperInk {
     pub text: Rgba,
     pub muted: Rgba,
     pub glass: Rgba,
+    pub selection: Rgba,
+    pub selection_quiet: Rgba,
 }
 
 pub const WEIGHT_REGULAR: f32 = 400.0;
@@ -463,6 +465,8 @@ pub struct Tokens {
 
     pub selection_soft: Rgba,
 
+    pub glass_alpha: u8,
+
     pub console: [Rgba; 16],
     pub typography: Typography,
     pub density: Density,
@@ -578,6 +582,7 @@ impl Tokens {
             accent_fg,
             selection_quiet,
             selection_soft,
+            glass_alpha: GLASS_ALPHA,
             typography,
             density,
             spacing: density.spacing(),
@@ -601,15 +606,24 @@ impl Tokens {
             &[self.colors.text, self.colors.background],
             TEXT_CONTRAST,
         );
+        let selection = fill.mix(&self.colors.selection, SOFT_MIX);
+        let selection_quiet = fill.mix(&self.colors.text, QUIET_MIX);
+        let text = text
+            .ensure_contrast(&strip, TEXT_CONTRAST)
+            .ensure_contrast(&selection, TEXT_CONTRAST)
+            .ensure_contrast(&selection_quiet, TEXT_CONTRAST);
         let muted = text
             .mix(&fill, PAPER_MUTED_MIX)
-            .ensure_contrast(&fill, INDICATOR_CONTRAST);
+            .ensure_contrast(&fill, TEXT_CONTRAST)
+            .ensure_contrast(&strip, TEXT_CONTRAST);
         PaperInk {
             paper: fill,
-            glass: fill.with_alpha(PAPER_GLASS_ALPHA),
+            glass: fill.with_alpha(self.glass_alpha),
             strip,
-            text: text.ensure_contrast(&strip, TEXT_CONTRAST),
+            text,
             muted,
+            selection,
+            selection_quiet,
         }
     }
 

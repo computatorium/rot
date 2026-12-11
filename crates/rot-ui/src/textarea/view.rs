@@ -17,6 +17,14 @@ pub(crate) struct Metrics {
     pub(crate) lh: f32,
 
     pub(crate) cw: f32,
+
+    ink: Ink,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Ink {
+    fg: rot_theme::Rgba,
+    bg: rot_theme::Rgba,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -186,10 +194,17 @@ impl TextArea {
             src = src.family(&theme.tokens.typography.document_family);
         }
         let asked = (src.key(), i16::from(self.zoom));
+        let ink = Ink {
+            fg: look.fg,
+            bg: look
+                .bg
+                .or(theme.window.bg)
+                .unwrap_or(theme.tokens.colors.background),
+        };
         if self
             .m
             .as_ref()
-            .is_some_and(|m| m.asked == asked && m.scale == scale)
+            .is_some_and(|m| m.asked == asked && m.scale == scale && m.ink == ink)
         {
             return;
         }
@@ -208,6 +223,7 @@ impl TextArea {
             style,
             lh,
             cw: probe.width().max(1.0),
+            ink,
         });
     }
 
@@ -311,7 +327,7 @@ impl TextArea {
             let le = core.buf.line_end(n);
             styled.extend(rich.runs_in(ls, le).map(|run| {
                 let (a, b) = (run.range.start.max(ls) - ls, run.range.end.min(le) - ls);
-                span_of(&run.style, at(a)..at(b), m.style.size)
+                span_of(&run.style, at(a)..at(b), m.style.size, m.ink)
             }));
             if let Some((
                 Para {
@@ -649,12 +665,19 @@ impl TextArea {
     }
 }
 
-fn span_of(c: &CharStyle, range: std::ops::Range<usize>, base: f32) -> rot_text::Span {
+fn span_of(c: &CharStyle, range: std::ops::Range<usize>, base: f32, ink: Ink) -> rot_text::Span {
+    let min = rot_theme::TEXT_CONTRAST;
+    let color = match (c.color, c.highlight) {
+        (Some(col), Some(hl)) => Some(col.ensure_contrast(&hl, min)),
+        (None, Some(hl)) => Some(rot_theme::Rgba::text_on(&hl, &[ink.fg, ink.bg], min)),
+        (Some(col), None) => Some(col.ensure_contrast(&ink.bg, min)),
+        (None, None) => None,
+    };
     rot_text::Span {
         range,
         weight: c.bold.then_some(rot_theme::WEIGHT_STRONG),
         italic: c.italic.then_some(true),
-        color: c.color,
+        color,
         size: (c.size != super::rich::SizeStep::Normal).then(|| base * c.size.factor()),
         family: c.family.as_deref().map(str::to_string),
         underline: c.underline || c.link.is_some(),

@@ -175,6 +175,8 @@ pub fn style(ui: &mut Ui, v: &View, paper: Paper, translucent: bool) {
         t.editor.bg = None;
         t.editor.fg = ink.text;
         t.editor.muted = ink.muted;
+        t.editor.selection_soft = ink.selection;
+        t.editor.selection_quiet = ink.selection_quiet;
     });
     let ink = ui.theme().tokens.paper(paper);
     let root = ui.root();

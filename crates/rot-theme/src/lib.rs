@@ -14,5 +14,5 @@ pub use scheme::{Scheme, SchemeKind, SchemeSource, Schemes};
 pub use space::{CSS_NAMES, CssFormat, Hsl, Hsv, Lab, Oklab, Oklch};
 pub use tokens::{
     AccentSetting, Density, Easing, Mode, ModeSetting, Motion, NamedAccent, Overrides, Paper,
-    PaperInk, Spacing, TextRole, Tokens, Typography, WEIGHT_REGULAR, WEIGHT_STRONG,
+    PaperInk, Spacing, TEXT_CONTRAST, TextRole, Tokens, Typography, WEIGHT_REGULAR, WEIGHT_STRONG,
 };
