@@ -78,18 +78,38 @@ pub fn wipe_bytes(b: &mut [u8]) {
     b.zeroize();
 }
 
-pub fn take_env(var: &str) -> Option<Secret> {
-    let v = std::env::var(var).ok()?;
-    if only_thread() {
-        #[allow(
-            unsafe_code,
-            reason = "remove_var races only with other threads, and this process has none (checked above)"
-        )]
-        unsafe {
-            std::env::remove_var(var)
-        };
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnvNotCleared {
+    pub var: String,
+}
+
+impl fmt::Display for EnvNotCleared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} could not be removed from the environment (the process already runs other threads or /proc is unreadable), so child processes would inherit it",
+            self.var
+        )
     }
-    Some(Secret::new(v))
+}
+
+impl std::error::Error for EnvNotCleared {}
+
+pub fn take_env(var: &str) -> Result<Option<Secret>, EnvNotCleared> {
+    let Ok(v) = std::env::var(var) else {
+        return Ok(None);
+    };
+    if !only_thread() {
+        return Err(EnvNotCleared { var: var.into() });
+    }
+    #[allow(
+        unsafe_code,
+        reason = "remove_var races only with other threads, and this process has none (checked above)"
+    )]
+    unsafe {
+        std::env::remove_var(var)
+    };
+    Ok(Some(Secret::new(v)))
 }
 
 fn only_thread() -> bool {

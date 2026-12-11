@@ -66,6 +66,7 @@ const PAM_NEW_AUTHTOK_REQD: c_int = 12;
 const PAM_ACCT_EXPIRED: c_int = 13;
 const PAM_CONV_ERR: c_int = 19;
 const PAM_REFRESH_CRED: c_int = 0x0010;
+const PAM_DISALLOW_NULL_AUTHTOK: c_int = 0x0001;
 const MAX_MESSAGES: c_int = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -177,6 +178,10 @@ unsafe extern "C" fn converse(
         };
         let asks = matches!(prompt, Prompt::Secret(_) | Prompt::Visible(_));
         match (answer(prompt), asks) {
+            (Some(secret), true) if secret.expose().as_bytes().contains(&0) => {
+                unsafe { free_responses(out, n) };
+                return PAM_CONV_ERR;
+            }
             (Some(secret), true) => {
                 let p = malloc_copy(secret.expose().as_bytes());
                 if p.is_null() {
@@ -226,9 +231,9 @@ pub fn authenticate(
             format!("PAM could not start (error {started})"),
         ));
     }
-    let mut code = unsafe { pam_authenticate(pamh, 0) };
+    let mut code = unsafe { pam_authenticate(pamh, PAM_DISALLOW_NULL_AUTHTOK) };
     if code == PAM_SUCCESS {
-        code = match unsafe { pam_acct_mgmt(pamh, 0) } {
+        code = match unsafe { pam_acct_mgmt(pamh, PAM_DISALLOW_NULL_AUTHTOK) } {
             PAM_NEW_AUTHTOK_REQD => PAM_SUCCESS,
             other => other,
         };

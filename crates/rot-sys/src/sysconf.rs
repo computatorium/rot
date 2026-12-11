@@ -10,7 +10,9 @@ pub fn physical_memory() -> u64 {
     let info = rustix::system::sysinfo();
     Some(info.totalram)
         .filter(|n| *n > 0)
-        .map_or(u64::MAX, |n| n.saturating_mul(u64::from(info.mem_unit.max(1))))
+        .map_or(u64::MAX, |n| {
+            n.saturating_mul(u64::from(info.mem_unit.max(1)))
+        })
 }
 
 pub fn boot_time() -> std::time::Duration {

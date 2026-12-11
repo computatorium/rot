@@ -35,11 +35,16 @@ impl CancelToken {
         }
         drop(self.inner.cancel_signal.0.lock());
         self.inner.cancel_signal.1.notify_all();
-        let groups: Vec<i32> = self.groups();
-        for &pgid in &groups {
-            signal_group(pgid, Signal::TERM);
-        }
-        if !groups.is_empty() {
+        let signalled = match self.inner.groups.lock() {
+            Ok(groups) => {
+                for &pgid in groups.iter() {
+                    signal_group(pgid, Signal::TERM);
+                }
+                !groups.is_empty()
+            }
+            Err(_) => false,
+        };
+        if signalled {
             let token = self.clone();
             thread::spawn(move || token.kill_after(Duration::from_secs(10)));
         }
@@ -54,16 +59,12 @@ impl CancelToken {
         self.is_cancelled()
     }
 
-    pub fn reset(&self) {
-        self.inner.cancelled.store(false, Ordering::SeqCst);
-    }
-
     pub(crate) fn register_group(&self, pgid: i32) {
         if let Ok(mut g) = self.inner.groups.lock() {
             g.push(pgid);
-        }
-        if self.is_cancelled() {
-            signal_group(pgid, Signal::TERM);
+            if self.is_cancelled() {
+                signal_group(pgid, Signal::TERM);
+            }
         }
     }
 
@@ -88,14 +89,6 @@ impl CancelToken {
         for &pgid in left.iter() {
             signal_group(pgid, Signal::KILL);
         }
-    }
-
-    fn groups(&self) -> Vec<i32> {
-        self.inner
-            .groups
-            .lock()
-            .map(|g| g.clone())
-            .unwrap_or_default()
     }
 
     pub fn install_signal_handler(&self) -> anyhow::Result<()> {

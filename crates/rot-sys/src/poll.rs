@@ -67,7 +67,10 @@ pub fn wait(entries: &mut [Entry<'_>], timeout: Option<Duration>) -> io::Result<
 
 pub fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
     let flags = rustix::fs::fcntl_getfl(fd)?;
-    Ok(rustix::fs::fcntl_setfl(fd, flags | rustix::fs::OFlags::NONBLOCK)?)
+    Ok(rustix::fs::fcntl_setfl(
+        fd,
+        flags | rustix::fs::OFlags::NONBLOCK,
+    )?)
 }
 
 pub fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {

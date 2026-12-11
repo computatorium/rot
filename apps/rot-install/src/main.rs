@@ -71,19 +71,22 @@ struct Given {
 }
 
 impl Given {
-    fn take() -> Given {
-        Given {
-            user: rot_sys::secret::take_env("ROT_INSTALL_PASSWORD"),
-            root: rot_sys::secret::take_env("ROT_INSTALL_ROOT_PASSWORD"),
-            luks: rot_sys::secret::take_env("ROT_INSTALL_LUKS_PASSPHRASE"),
-        }
+    fn take() -> Result<Given, rot_sys::secret::EnvNotCleared> {
+        Ok(Given {
+            user: rot_sys::secret::take_env("ROT_INSTALL_PASSWORD")?,
+            root: rot_sys::secret::take_env("ROT_INSTALL_ROOT_PASSWORD")?,
+            luks: rot_sys::secret::take_env("ROT_INSTALL_LUKS_PASSPHRASE")?,
+        })
     }
 }
 
 fn main() -> ExitCode {
     let given = Given::take();
     rot_sys::secret::harden_process();
-    cli::finish("rot-install", real_main(Args::parse(), given))
+    let result = given
+        .map_err(anyhow::Error::from)
+        .and_then(|given| real_main(Args::parse(), given));
+    cli::finish("rot-install", result)
 }
 
 fn real_main(a: Args, given: Given) -> Result<()> {

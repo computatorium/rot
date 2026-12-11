@@ -15,21 +15,31 @@ pub fn columns(fd: &impl AsFd) -> Option<usize> {
 pub struct NoEcho {
     fd: OwnedFd,
     saved: Termios,
+    guarded: bool,
 }
 
 impl NoEcho {
     pub fn new(fd: &impl AsFd) -> io::Result<NoEcho> {
         let fd = fd.as_fd().try_clone_to_owned()?;
         let saved = tcgetattr(&fd)?;
+        let guarded = crate::signal::restore_on_terminate(fd.try_clone()?, saved.clone())?;
         let mut t = saved.clone();
         t.local_modes.remove(LocalModes::ECHO);
-        tcsetattr(&fd, OptionalActions::Now, &t)?;
-        Ok(NoEcho { fd, saved })
+        if let Err(e) = tcsetattr(&fd, OptionalActions::Now, &t) {
+            if guarded {
+                crate::signal::forget_terminal();
+            }
+            return Err(e.into());
+        }
+        Ok(NoEcho { fd, saved, guarded })
     }
 }
 
 impl Drop for NoEcho {
     fn drop(&mut self) {
+        if self.guarded {
+            crate::signal::forget_terminal();
+        }
         let _ = tcsetattr(&self.fd, OptionalActions::Now, &self.saved);
     }
 }
