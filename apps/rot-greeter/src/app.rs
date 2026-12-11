@@ -308,7 +308,7 @@ impl Greeter {
             .and_then(|i| self.sessions.get(i))
             .map(|s| s.command.clone())
             .unwrap_or_default();
-        let _ = state::save(&Remembered {
+        state::save(&Remembered {
             user: self.user.clone(),
             session,
         });

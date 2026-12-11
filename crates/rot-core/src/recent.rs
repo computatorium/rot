@@ -1,9 +1,8 @@
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
 
+use crate::state::{self, Encoding};
+
 pub const MAX: usize = 10;
-const READ_CAP: u64 = 1 << 20;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -11,20 +10,13 @@ pub struct Recent(Vec<String>);
 
 impl Recent {
     pub fn load(app: &str) -> Recent {
-        file(app)
-            .and_then(|p| rot_sys::fsutil::read_capped(&p, READ_CAP).ok())
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .map(|mut r: Recent| {
-                r.0.truncate(MAX);
-                r
-            })
-            .unwrap_or_default()
+        let mut r: Recent = state::load(&file(app), Encoding::Json);
+        r.0.truncate(MAX);
+        r
     }
 
     pub fn save(&self, app: &str) {
-        if let (Some(p), Ok(bytes)) = (file(app), serde_json::to_vec(self)) {
-            let _ = rot_sys::fsutil::atomic_write(&p, &bytes, 0o644);
-        }
+        state::keep(&file(app), Encoding::Json, self);
     }
 
     pub fn push(&mut self, item: impl Into<String>) {
@@ -55,8 +47,6 @@ impl Recent {
     }
 }
 
-fn file(app: &str) -> Option<PathBuf> {
-    rot_sys::fsutil::xdg_state_home()
-        .ok()
-        .map(|s| s.join(format!("rot/{app}/recent.json")))
+fn file(app: &str) -> String {
+    format!("{app}/recent.json")
 }

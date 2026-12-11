@@ -896,7 +896,7 @@ impl Editor {
         self.state.active = active;
         self.state.zoom = self.zoom;
         self.state.folder = Some(self.folder.to_string_lossy().into_owned());
-        let _ = session::save(&self.state);
+        session::save(&self.state);
     }
 
     pub fn load_folder(&mut self, ui: &mut Ui) {

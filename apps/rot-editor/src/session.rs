@@ -1,7 +1,5 @@
-use std::path::PathBuf;
-
-use anyhow::{Context, Result};
 use rot_core::recent::Recent;
+use rot_core::state::{self, Encoding};
 use serde::{Deserialize, Serialize};
 
 pub const CLOSED_MAX: usize = 20;
@@ -27,23 +25,12 @@ pub struct State {
     pub closed: Vec<String>,
 }
 
-fn file() -> Result<PathBuf> {
-    Ok(rot_sys::fsutil::xdg_state_home()?.join("rot/editor/state.toml"))
-}
+const FILE: &str = "editor/state.toml";
 
 pub fn load() -> State {
-    let Ok(f) = file() else {
-        return State::default();
-    };
-    rot_sys::fsutil::read_opt(&f)
-        .ok()
-        .flatten()
-        .and_then(|t| toml::from_str(&t).ok())
-        .unwrap_or_default()
+    state::load(FILE, Encoding::Toml)
 }
 
-pub fn save(state: &State) -> Result<()> {
-    let f = file()?;
-    let text = toml::to_string(state).context("writing the session")?;
-    rot_sys::fsutil::atomic_write(&f, text.as_bytes(), 0o600)
+pub fn save(session: &State) {
+    state::keep(FILE, Encoding::Toml, session);
 }
