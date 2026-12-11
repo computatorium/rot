@@ -1,9 +1,8 @@
 use rot_codec::Frame;
-use rot_theme::Rgba;
 use rot_text::{Align, Canvas, PixelOrder, TextStyle, TextSystem, mul255};
+use rot_theme::Rgba;
 use tiny_skia::{
-    FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke,
-    Transform,
+    FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform,
 };
 
 use super::{Mark, Pt, Redaction, Shape, Span, TextBox};
@@ -38,7 +37,12 @@ impl Map {
 
 fn skia_rect(s: Span) -> Option<Rect> {
     let n = s.normalized();
-    Rect::from_ltrb(n.a.x, n.a.y, n.b.x.max(n.a.x + 0.01), n.b.y.max(n.a.y + 0.01))
+    Rect::from_ltrb(
+        n.a.x,
+        n.a.y,
+        n.b.x.max(n.a.x + 0.01),
+        n.b.y.max(n.a.y + 0.01),
+    )
 }
 
 fn paint_of(c: rot_theme::Rgba) -> Paint<'static> {
@@ -177,8 +181,16 @@ fn draw_mark(pm: &mut Pixmap, mark: &Mark, map: Map, ts: &mut TextSystem) {
         Shape::Redact(s, Redaction::Solid) => {
             let n = s.normalized();
             let (x0, y0) = (n.a.x.floor(), n.a.y.floor());
-            if let Some(r) = Rect::from_ltrb(x0, y0, n.b.x.ceil().max(x0 + 1.0), n.b.y.ceil().max(y0 + 1.0)) {
-                let mut p = paint_of(Rgba { a: 255, ..mark.stroke });
+            if let Some(r) = Rect::from_ltrb(
+                x0,
+                y0,
+                n.b.x.ceil().max(x0 + 1.0),
+                n.b.y.ceil().max(y0 + 1.0),
+            ) {
+                let mut p = paint_of(Rgba {
+                    a: 255,
+                    ..mark.stroke
+                });
                 p.anti_alias = false;
                 pm.fill_path(&PathBuilder::from_rect(r), &p, FillRule::Winding, tf, None);
             }
@@ -217,11 +229,7 @@ fn region_of(area: Span, fw: u32, fh: u32) -> Option<Region> {
 
 fn extract(data: &[u8], fw: usize, r: &Region) -> Vec<u8> {
     let mut out = Vec::with_capacity(r.w * r.h * 4);
-    for row in data
-        .chunks_exact(fw * 4)
-        .skip(r.y)
-        .take(r.h)
-    {
+    for row in data.chunks_exact(fw * 4).skip(r.y).take(r.h) {
         if let Some(line) = row.get(r.x * 4..(r.x + r.w) * 4) {
             out.extend_from_slice(line);
         }

@@ -10,9 +10,9 @@ use crate::zoom::{Fit, Pair, WHEEL_STEP, Zoom};
 
 use super::Empty;
 use super::annotate::{Annotation, Release, Style};
+use super::canvas::{Canvas, CanvasDelegate};
 use crate::marks::{Mark, Pt, Tool};
 use std::sync::Arc;
-use super::canvas::{Canvas, CanvasDelegate};
 
 pub fn mip_level(zoom: f32) -> usize {
     if zoom >= 1.0 || zoom <= 0.0 {

@@ -249,9 +249,9 @@ impl Annotation {
                         ..
                     }) = &mut self.live
                     {
-                        let far = points.last().is_none_or(|l| {
-                            (l.x - to.x).hypot(l.y - to.y) >= tol * PEN_STEP
-                        });
+                        let far = points
+                            .last()
+                            .is_none_or(|l| (l.x - to.x).hypot(l.y - to.y) >= tol * PEN_STEP);
                         if far {
                             points.push(to);
                         }

@@ -1,7 +1,7 @@
 use rot_ui::marks::{Redaction, Tool};
 use rot_ui::{
-    Align, ColorButton, ComboBox, Container, FontPicker, Id, Label, Layout, MarkStyle,
-    Rgba, Space, SpinBox, ToolItem, Toolbar, Ui, WidgetId,
+    Align, ColorButton, ComboBox, Container, FontPicker, Id, Label, Layout, MarkStyle, Rgba, Space,
+    SpinBox, ToolItem, Toolbar, Ui, WidgetId,
 };
 
 const REDACTIONS: [(Redaction, &str); 3] = [
@@ -81,7 +81,11 @@ impl Bar {
             .collect();
         let tools = ui.add(row, Toolbar::new(items), Layout::default());
         ui.add(row, Label::new("Colour"), Layout::default());
-        let stroke = ui.add(row, ColorButton::new(c.urgent).alpha(true), Layout::default());
+        let stroke = ui.add(
+            row,
+            ColorButton::new(c.urgent).alpha(true),
+            Layout::default(),
+        );
         ui.add(row, Label::new("Fill"), Layout::default());
         let clear = Rgba { a: 0, ..c.urgent };
         let fill = ui.add(row, ColorButton::new(clear).alpha(true), Layout::default());

@@ -23,9 +23,8 @@ fn axis(buf: &mut [u8], w: usize, h: usize, r: usize, horizontal: bool) {
                 .map_or([0; 4], |p| p.map(u32::from));
             let before = prefix.get(i).copied().unwrap_or([0; 4]);
             if let Some(slot) = prefix.get_mut(i + 1) {
-                *slot = [0, 1, 2, 3].map(|c| {
-                    before.get(c).copied().unwrap_or(0) + p.get(c).copied().unwrap_or(0)
-                });
+                *slot = [0, 1, 2, 3]
+                    .map(|c| before.get(c).copied().unwrap_or(0) + p.get(c).copied().unwrap_or(0));
             }
         }
         for i in 0..len {

@@ -215,10 +215,16 @@ fn batch(
     let mut seen = std::collections::HashSet::new();
     for (input, out) in files.iter().zip(&targets) {
         if !seen.insert(out.clone()) {
-            usage!("{} would be written more than once; use {{n}} in --name", out.display());
+            usage!(
+                "{} would be written more than once; use {{n}} in --name",
+                out.display()
+            );
         }
         if !force && (out == input || out.exists()) {
-            usage!("{} already exists; pass --force to overwrite it", out.display());
+            usage!(
+                "{} already exists; pass --force to overwrite it",
+                out.display()
+            );
         }
     }
     let mut done = Vec::new();

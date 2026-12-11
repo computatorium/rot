@@ -287,7 +287,10 @@ impl Mark {
     }
 
     pub fn remap(&self, from: Span, to: Span) -> Mark {
-        let (fw, fh) = (from.width().max(f32::EPSILON), from.height().max(f32::EPSILON));
+        let (fw, fh) = (
+            from.width().max(f32::EPSILON),
+            from.height().max(f32::EPSILON),
+        );
         let (kx, ky) = (to.width() / fw, to.height() / fh);
         self.mapped(|p| {
             Pt::new(

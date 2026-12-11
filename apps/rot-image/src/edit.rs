@@ -289,7 +289,7 @@ impl Session {
         }
     }
 
-pub fn dirty(&self) -> bool {
+    pub fn dirty(&self) -> bool {
         self.history.can_undo()
     }
 

@@ -18,21 +18,22 @@ use rot_ui::StatusReport;
 use rot_ui::marks::{Mark, Tool};
 use rot_ui::standard::Configured;
 use rot_ui::{
-    ACTIVATE_DOUBLE, ACTIVATE_MARKS, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, ACTIVATE_TEXT, Align, App, Backdrop, ButtonRole, Cell,
-    Change, ClipData, Column, ColumnWidth, Container, DialogBody, DialogButton, DialogId,
-    DialogResult, DialogSpec, Empty, Event, FILE_OK, FileActions, FileDialog, FileOutcome, Fit,
-    IconGrid, Id, Image, ImageView, JobFailed, KeyPress, Label, Layout, MESSAGE_CONFIRM, Menu,
-    MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator, Space, StatusBar, Table,
-    TableModel, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker, WidgetId,
+    ACTIVATE_DOUBLE, ACTIVATE_MARKS, ACTIVATE_NEXT, ACTIVATE_PREVIOUS, ACTIVATE_TEXT, Align, App,
+    Backdrop, ButtonRole, Cell, Change, ClipData, Column, ColumnWidth, Container, DialogBody,
+    DialogButton, DialogId, DialogResult, DialogSpec, Empty, Event, FILE_OK, FileActions,
+    FileDialog, FileOutcome, Fit, IconGrid, Id, Image, ImageView, JobFailed, KeyPress, Label,
+    Layout, MESSAGE_CONFIRM, Menu, MenuBar, MenuItem, MenuSpec, Message, MessageDialog, Separator,
+    Space, StatusBar, Table, TableModel, ThumbReady, Thumbs, Tone, ToolItem, Toolbar, Ui, Waker,
+    WidgetId,
 };
 
 use crate::Start;
 use crate::adjust::{self, Control};
 use crate::config::Config;
 use crate::edit::{self, Effect, Op, Session, State};
-use crate::markup;
 use crate::folder::{Entry, Folder, Sort, Source, scan};
 use crate::load::{self, Loaded};
+use crate::markup;
 use crate::strip::Strip;
 use rot_core::config::{LayerTexts, Loaded as ConfigLoaded};
 use rot_core::recent::Recent;
@@ -1436,7 +1437,9 @@ impl Viewer {
         let work = move || -> Result<(State, Image), String> {
             let next = match job_step {
                 Step::Do(op) => state.step(&op),
-                Step::Undo => edit::replay(&orig, ops.get(..ops.len().saturating_sub(1)).unwrap_or(&[])),
+                Step::Undo => {
+                    edit::replay(&orig, ops.get(..ops.len().saturating_sub(1)).unwrap_or(&[]))
+                }
                 Step::Redo => match redo {
                     Some(op) => state.step(&op),
                     None => Err(anyhow::anyhow!("nothing to redo")),
@@ -1541,7 +1544,9 @@ impl Viewer {
         self.session = None;
         self.annotate_off(ui);
         let style = self.markup.style(ui);
-        ui.update(self.view, |v| v.set_marks(Arc::from(Vec::new()), style, (0, 0)));
+        ui.update(self.view, |v| {
+            v.set_marks(Arc::from(Vec::new()), style, (0, 0))
+        });
     }
 
     fn frame_size(&self, ui: &Ui) -> (u32, u32) {
@@ -1635,9 +1640,7 @@ impl Viewer {
     }
 
     fn marks_synced(&mut self, ui: &mut Ui) {
-        let Some((selected, base)) = ui
-            .get(self.view)
-            .map(|v| (v.selected_mark(), v.style()))
+        let Some((selected, base)) = ui.get(self.view).map(|v| (v.selected_mark(), v.style()))
         else {
             return;
         };
@@ -1650,10 +1653,13 @@ impl Viewer {
         let Some((text, _)) = ui.get(self.view).and_then(ImageView::text_target) else {
             return;
         };
-        let spec = DialogSpec::new("Text", DialogBody::Text("Type the text for the picture.".into()))
-            .text_field(TEXT, "Text", text)
-            .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
-            .button(DialogButton::new(OK, "Done", ButtonRole::Primary));
+        let spec = DialogSpec::new(
+            "Text",
+            DialogBody::Text("Type the text for the picture.".into()),
+        )
+        .text_field(TEXT, "Text", text)
+        .button(DialogButton::new(CANCEL, "Cancel", ButtonRole::Cancel))
+        .button(DialogButton::new(OK, "Done", ButtonRole::Primary));
         ui.open_dialog_tagged(spec, Tag::Text);
     }
 
@@ -1675,7 +1681,10 @@ impl Viewer {
         if !self.annotating(ui) {
             return false;
         }
-        let selected = ui.get(self.view).and_then(ImageView::selected_mark).is_some();
+        let selected = ui
+            .get(self.view)
+            .and_then(ImageView::selected_mark)
+            .is_some();
         let (dx, dy) = match cmd {
             "nudge_left" => (-NUDGE, 0.0),
             "nudge_right" => (NUDGE, 0.0),
