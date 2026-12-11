@@ -45,7 +45,7 @@ pub enum FsState {
     Refused(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Loader {
     pub dir: String,
 
@@ -72,6 +72,8 @@ pub struct EspInfo {
     pub efi_dirs: Vec<String>,
 
     pub foreign_entries: bool,
+
+    pub fallback: bool,
 }
 
 impl EspInfo {
@@ -90,6 +92,34 @@ impl EspInfo {
     pub fn shared(&self) -> bool {
         self.foreign(true)
     }
+
+    pub fn chainload(&self) -> Vec<Loader> {
+        let mut v = Vec::new();
+        if self.windows {
+            v.push(Loader {
+                dir: "Microsoft".into(),
+                efi: "/EFI/Microsoft/Boot/bootmgfw.efi".into(),
+                title: "Windows Boot Manager".into(),
+            });
+        }
+        v.extend(self.loaders.iter().cloned());
+        v
+    }
+
+    pub fn systems(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if self.windows {
+            v.push("Windows".to_string());
+        }
+        if self.arch {
+            v.push("Arch Linux".into());
+        }
+        v.extend(self.loaders.iter().map(|l| l.title.clone()));
+        if self.foreign_entries && !self.arch {
+            v.push("the systems in its systemd-boot menu".into());
+        }
+        v
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -97,6 +127,10 @@ pub struct Inspection {
     pub held: BTreeMap<String, String>,
     pub fs: BTreeMap<String, FsState>,
     pub esps: BTreeMap<String, Result<EspInfo, String>>,
+
+    pub systems: BTreeMap<String, String>,
+
+    pub interrupted: BTreeMap<String, String>,
 }
 
 pub fn system_partition(p: &BlockDev) -> bool {
@@ -282,6 +316,9 @@ pub fn read_esp(root: &Path) -> Result<EspInfo> {
         foreign_entries: loader_entries
             .iter()
             .any(|n| !n.to_ascii_lowercase().starts_with("rot")),
+        fallback: crate::receipt::FALLBACK_LOADERS
+            .iter()
+            .any(|f| has(root, &["EFI", "BOOT", f])),
     })
 }
 
@@ -371,6 +408,79 @@ pub fn run(storage: &Storage, opts: InspectOptions, cancel: &CancelToken) -> Ins
     out
 }
 
+pub fn ro_options(fstype: &str) -> &'static str {
+    match fstype {
+        "btrfs" => "nodev,nosuid,noexec,subvolid=5",
+        "ext4" | "ext3" => "nodev,nosuid,noexec,noload",
+        "xfs" => "nodev,nosuid,noexec,norecovery",
+        _ => "nodev,nosuid,noexec",
+    }
+}
+
+pub fn system_roots(dir: &Path, fstype: &str) -> Vec<PathBuf> {
+    if fstype == "btrfs" {
+        vec![dir.join(crate::snapshot::ROOT_SUBVOL), dir.to_path_buf()]
+    } else {
+        vec![dir.to_path_buf()]
+    }
+}
+
+fn os_name(root: &Path) -> Option<String> {
+    if has(root, &["Windows", "System32"]) {
+        return Some("Windows".into());
+    }
+    let text = ["etc/os-release", "usr/lib/os-release"]
+        .iter()
+        .find_map(|p| rot_sys::fsutil::read_capped(&root.join(p), 1 << 16).ok())?;
+    let field = |k: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
+            .map(|v| v.trim().trim_matches('"').to_string())
+            .filter(|v| !v.is_empty())
+    };
+    Some(
+        field("PRETTY_NAME")
+            .or_else(|| field("NAME"))
+            .unwrap_or_else(|| "a Linux system".into()),
+    )
+}
+
+struct Found {
+    os: Option<String>,
+    interrupted: Option<String>,
+}
+
+fn installed_system(p: &BlockDev, e: Elevation, cancel: &CancelToken) -> Result<Found> {
+    let fstype = p.fstype.as_deref().unwrap_or_default();
+    let drivers: &[&str] = if fstype == "ntfs" {
+        &["ntfs3", "ntfs-3g"]
+    } else {
+        &[fstype]
+    };
+    let mut last = None;
+    for driver in drivers {
+        let found = with_mounted_ro(&p.path, driver, ro_options(fstype), e, cancel, |dir| {
+            let roots = system_roots(dir, fstype);
+            let receipt = crate::receipt::RECEIPT_PATH.trim_start_matches('/');
+            Ok(Found {
+                os: roots.iter().find_map(|r| os_name(r)),
+                interrupted: roots
+                    .iter()
+                    .find_map(|r| crate::receipt::Receipt::load(&r.join(receipt)).ok())
+                    .filter(|r| r.state == crate::receipt::ReceiptState::Installing)
+                    .map(|r| r.created),
+            })
+        });
+        match found {
+            Ok(f) => return Ok(f),
+            Err(err) => last = Some(err),
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("{} has no file system type", p.path)))
+}
+
+const SYSTEM_FS: [&str; 6] = ["ntfs", "ext4", "ext3", "btrfs", "xfs", "f2fs"];
+
 fn inspect_disk(
     disk: &Disk,
     storage: &Storage,
@@ -378,6 +488,21 @@ fn inspect_disk(
     cancel: &CancelToken,
     out: &mut Inspection,
 ) {
+    for p in disk.parts.iter().filter(|p| {
+        !system_partition(p)
+            && SYSTEM_FS.contains(&p.fstype.as_deref().unwrap_or_default())
+            && !out.held.contains_key(&p.path)
+            && storage.partition_busy(p).is_empty()
+    }) {
+        if let Ok(found) = installed_system(p, opts.elevation, cancel) {
+            if let Some(os) = found.os {
+                out.systems.insert(p.path.clone(), os);
+            }
+            if let Some(created) = found.interrupted {
+                out.interrupted.insert(p.path.clone(), created);
+            }
+        }
+    }
     if disk.dev.pttype.as_deref() != Some("gpt") {
         return;
     }

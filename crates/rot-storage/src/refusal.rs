@@ -1,5 +1,8 @@
 use rot_core::fmt;
 
+use crate::risk::{Risk, unaccepted};
+use crate::safety::Member;
+
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Refusal {
     #[error("{0}")]
@@ -38,7 +41,7 @@ pub enum Refusal {
     #[error(
         "{device} is a {what} member. Rot does not write to devices that belong to encrypted volumes, volume groups or arrays; remove it from the {what} setup first."
     )]
-    ForeignMember { device: String, what: String },
+    ForeignMember { device: String, what: Member },
     #[error(
         "{device} is encrypted with BitLocker. Rot cannot resize or reuse it; decrypt it in Windows (or suspend and shrink it there) first."
     )]
@@ -79,6 +82,16 @@ pub enum Refusal {
         "The confirmed plan ({confirmed}) is not the plan being executed ({actual}). Nothing was written; review the plan again."
     )]
     DigestMismatch { confirmed: String, actual: String },
+    #[error("{}", unaccepted(risks))]
+    Unaccepted { risks: Vec<Risk> },
+    #[error(
+        "This computer started the installer through 32-bit UEFI firmware. Rot installs a 64-bit boot loader, which this firmware cannot start; Rot cannot be installed here."
+    )]
+    Uefi32,
+    #[error(
+        "{device} holds {system}. Rot does not install over another operating system in a prepared partition; choose an empty partition, or erase the disk."
+    )]
+    HoldsSystem { device: String, system: String },
     #[error("Internal safety check failed: {0}. Nothing was written.")]
     Internal(String),
 }

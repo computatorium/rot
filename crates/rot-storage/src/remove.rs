@@ -9,13 +9,14 @@ use sha2::{Digest, Sha256};
 use crate::discover::{Firmware, Snapshot};
 use crate::lsblk::Disk;
 use crate::plan::{DiskIdentity, Role};
-use crate::receipt::{OwnedResource, RECOVERY_DIR, Receipt, ownership_check};
+use crate::receipt::{OwnedResource, RECOVERY_DIR, Receipt, ReceiptState, ownership_check};
 use crate::refusal::Refusal;
+use crate::risk::{self, Risk};
 use crate::steps::Step;
 use crate::verify::{DeviceCheck, DiskCheck, PartCheck};
 use rot_core::fmt;
 
-pub const REMOVAL_SCHEMA: u32 = 1;
+pub const REMOVAL_SCHEMA: u32 = 2;
 
 pub const ESP_MOUNT: &str = "/run/rot-remove/esp";
 
@@ -112,7 +113,11 @@ pub struct Removal {
 
     pub unconfirmed: Vec<String>,
 
+    pub kept: Vec<String>,
+
     pub homes: Option<Vec<String>>,
+
+    pub risks: Vec<Risk>,
 }
 
 pub struct Installation {
@@ -132,8 +137,15 @@ impl Removal {
 
     pub fn describe(&self) -> Vec<String> {
         let mut v = vec![format!(
-            "Remove the Rot installation of {} (Rot {}, {}).",
-            self.receipt.created, self.receipt.rot_version, self.receipt.platform
+            "Remove the {}Rot installation of {} (Rot {}, {}).",
+            if self.receipt.state == ReceiptState::Installing {
+                "interrupted "
+            } else {
+                ""
+            },
+            self.receipt.created,
+            self.receipt.rot_version,
+            self.receipt.platform
         )];
         for d in &self.disks {
             v.push(format!("Disk {}", d.line()));
@@ -159,7 +171,7 @@ impl Removal {
         }
         for e in &self.efi_entries {
             v.push(format!(
-                "Delete the firmware boot entry Boot{} \"{}\" ({}).",
+                "Delete the firmware boot entry Boot{} \"{}\" ({}); it also leaves the firmware's boot order, so the other entries keep their order from before Rot was installed.",
                 e.number,
                 e.label,
                 e.path.as_deref().unwrap_or("?")
@@ -178,8 +190,18 @@ impl Removal {
         for u in &self.unconfirmed {
             v.push(format!("Left alone (not confirmed on this machine): {u}."));
         }
+        for k in &self.kept {
+            v.push(format!("Left alone: {k}."));
+        }
+        for r in &self.risks {
+            v.push(format!("CONFIRM: {}", r.describe()));
+        }
         v.push("Freed space stays unallocated; grow a neighbouring partition with that system's own tools if you like.".into());
         v
+    }
+
+    pub fn confirm_word(&self) -> String {
+        risk::phrase(&self.risks).unwrap_or_else(|| "remove".into())
     }
 
     pub fn home_note(&self) -> Option<String> {
@@ -367,6 +389,7 @@ pub fn plan_removal(
     homes: Option<&[String]>,
     snap: &Snapshot,
     efi: &[EfiEntry],
+    accept: &[Risk],
 ) -> Result<Removal, Refusal> {
     receipt
         .validate()
@@ -383,6 +406,8 @@ pub fn plan_removal(
     let mut esp_files = None;
     let mut disks: Vec<DiskIdentity> = Vec::new();
     let mut confirmed: Vec<String> = Vec::new();
+    let mut kept = Vec::new();
+    let mut found = Vec::new();
     for r in &owned {
         let OwnedResource::Partition {
             partuuid,
@@ -430,11 +455,36 @@ pub fn plan_removal(
 
         if !created_by_rot {
             if *role == Role::Root {
-                return Err(Refusal::InvalidRequest(format!(
-                    "The root partition {path} was not created by Rot (it was prepared before the installation), so the uninstaller does not erase it. Nothing is removed; delete its contents with the tools you prepared it with."
-                )));
+                kept.push(format!(
+                    "the root partition {path}, which was prepared before the installation: Rot's system stays in it, so delete its contents with the tools you prepared it with"
+                ));
             }
             continue;
+        }
+        if *role == Role::Esp {
+            match snap.inspection.esps.get(&p.path) {
+                Some(Ok(info)) => {
+                    let systems = info.systems();
+                    if !systems.is_empty() {
+                        found.push(Risk::OtherBootLoaders {
+                            esp: p.path.clone(),
+                            systems,
+                        });
+                    }
+                }
+                Some(Err(e)) => {
+                    return Err(Refusal::NotInspected {
+                        device: p.path.clone(),
+                        detail: e.clone(),
+                    });
+                }
+                None => {
+                    return Err(Refusal::NotInspected {
+                        device: p.path.clone(),
+                        detail: "its contents are unknown, so it may start other systems; the uninstaller needs root privileges to read it".into(),
+                    });
+                }
+            }
         }
         partitions.push(PartRemoval {
             role: *role,
@@ -560,7 +610,9 @@ pub fn plan_removal(
         efi_entries,
         bios_boot_code,
         unconfirmed,
+        kept,
         homes: homes.map(<[String]>::to_vec),
+        risks: risk::missing(found, accept).map_err(|risks| Refusal::Unaccepted { risks })?,
     })
 }
 
@@ -577,7 +629,13 @@ pub fn revalidate_removal(
             actual: digest,
         });
     }
-    let fresh = plan_removal(&reviewed.receipt, reviewed.homes.as_deref(), snap, efi)?;
+    let fresh = plan_removal(
+        &reviewed.receipt,
+        reviewed.homes.as_deref(),
+        snap,
+        efi,
+        &reviewed.risks,
+    )?;
     if fresh.digest()? != digest {
         return Err(Refusal::Changed {
             what: "The disks or firmware boot entries".into(),
@@ -597,15 +655,6 @@ pub fn root_candidates(snap: &Snapshot) -> Vec<&crate::lsblk::BlockDev> {
                 || p.label.as_deref() == Some(crate::plan::ROOT_LABEL)
         })
         .collect()
-}
-
-fn ro_options(fstype: &str) -> &'static str {
-    match fstype {
-        "btrfs" => "subvolid=5",
-        "ext4" | "ext3" => "noload",
-        "xfs" => "norecovery",
-        _ => "",
-    }
 }
 
 fn homes_in(dir: &Path) -> Vec<String> {
@@ -633,7 +682,7 @@ fn read_installation_from(
     crate::inspect::with_mounted_ro(
         device,
         fstype,
-        ro_options(fstype),
+        crate::inspect::ro_options(fstype),
         Elevation::None,
         cancel,
         |dir| {

@@ -31,6 +31,8 @@ pub struct Snapshot {
     pub platform: Platform,
     pub firmware: Firmware,
 
+    pub efi32: bool,
+
     pub boot_disk: Option<String>,
 
     pub asahi_esp: Option<String>,
@@ -43,6 +45,7 @@ impl Snapshot {
             inspection: Inspection::default(),
             platform,
             firmware,
+            efi32: false,
             boot_disk: None,
             asahi_esp: None,
         })
@@ -103,6 +106,12 @@ pub fn discover(opts: DiscoverOptions, cancel: &CancelToken) -> Result<Snapshot>
     let cmdline = rot_sys::fsutil::read_capped(std::path::Path::new("/proc/cmdline"), 1 << 16)
         .context("reading /proc/cmdline")?;
     let boot_disk = boot_disk(&cmdline, &storage);
+    let efi32 = firmware == Firmware::Uefi
+        && rot_sys::fsutil::read_capped(
+            std::path::Path::new("/sys/firmware/efi/fw_platform_size"),
+            64,
+        )
+        .is_ok_and(|s| s.trim() == "32");
     Ok(Snapshot {
         asahi_esp: (platform == Platform::AppleSilicon)
             .then(system::asahi_esp_partuuid)
@@ -111,6 +120,7 @@ pub fn discover(opts: DiscoverOptions, cancel: &CancelToken) -> Result<Snapshot>
         inspection,
         platform,
         firmware,
+        efi32,
         boot_disk,
     })
 }

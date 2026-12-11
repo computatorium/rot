@@ -53,7 +53,10 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
             .lines
             .iter()
             .map(|l| {
-                if l.starts_with("ERASE") || l.starts_with("  destroyed") {
+                if l.starts_with("ERASE")
+                    || l.starts_with("CONFIRM")
+                    || l.starts_with("  destroyed")
+                {
                     Line::styled(l.clone(), bold())
                 } else {
                     Line::raw(l.clone())

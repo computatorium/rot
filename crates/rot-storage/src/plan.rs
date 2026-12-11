@@ -4,16 +4,17 @@ use sha2::{Digest, Sha256};
 
 use crate::alongside::{self, BOOT_SIZE, MIN_ROOT, RECOMMENDED_ROOT};
 use crate::discover::{Firmware, Snapshot};
-use crate::inspect::ShrinkFs;
+use crate::inspect::{EspInfo, Loader, ShrinkFs};
 use crate::lsblk::{self, BlockDev, Disk, FreeRegion, gpt};
 use crate::refusal::Refusal;
 use crate::request::{AlongsideTarget, EspChoice, Filesystem, Ids, Mode, Request, Swap, fat_uuid};
+use crate::risk::{self, Risk};
 use crate::safety;
 use crate::units::{GIB, MIB, align_down};
 use crate::verify::{CreatedCheck, DiskCheck, PartCheck};
 use rot_core::fmt;
 
-pub const PLAN_SCHEMA: u32 = 4;
+pub const PLAN_SCHEMA: u32 = 5;
 pub const ESP_SIZE: u64 = GIB;
 pub const MIN_ESP: u64 = 256 * MIB;
 pub const BIOS_BOOT_SIZE: u64 = MIB;
@@ -252,6 +253,8 @@ pub struct Plan {
     pub boot: BootLocation,
     pub esp_loader_conf: bool,
     pub esp_loader_dir: bool,
+    pub esp_fallback_free: bool,
+    pub chainload: Vec<Loader>,
     pub luks: Option<LuksSpec>,
 
     pub root_device: String,
@@ -262,9 +265,21 @@ pub struct Plan {
     pub erased: Vec<String>,
     pub kept: Vec<String>,
     pub warnings: Vec<String>,
+    pub risks: Vec<Risk>,
 }
 
 impl Plan {
+    pub fn confirm_word(&self) -> String {
+        risk::phrase(&self.risks).unwrap_or_else(|| {
+            if !self.erased.is_empty() || self.table.as_ref().is_some_and(|t| t.new_label.is_some())
+            {
+                "erase".into()
+            } else {
+                "install".into()
+            }
+        })
+    }
+
     pub fn digest(&self) -> Result<String, Refusal> {
         let bytes = serde_json::to_vec(self)
             .map_err(|e| Refusal::Internal(format!("the plan did not serialize: {e}")))?;
@@ -461,6 +476,9 @@ impl Plan {
         }
         for w in &self.warnings {
             v.push(format!("Warning: {w}"));
+        }
+        for r in &self.risks {
+            v.push(format!("CONFIRM: {}", r.describe()));
         }
         v
     }
@@ -1060,6 +1078,12 @@ fn plan_manual(req: &Request, snap: &Snapshot, root_partuuid: &str) -> Result<La
     let (esp_disk, esp) = find_partition(snap, esp_partuuid)?;
     safety::check_partition(snap, root_disk, root)?;
     safety::check_partition(snap, esp_disk, esp)?;
+    if let Some(system) = snap.inspection.systems.get(&root.path) {
+        return Err(Refusal::HoldsSystem {
+            device: root.path.clone(),
+            system: system.clone(),
+        });
+    }
     if root.is_esp_type()
         || [
             gpt::XBOOTLDR,
@@ -1113,10 +1137,6 @@ fn plan_manual(req: &Request, snap: &Snapshot, root_partuuid: &str) -> Result<La
     erased.push(root.describe());
     let mut erased_paths = vec![root.path.clone()];
     let shared = if format_esp {
-        warnings.push(format!(
-            "{} will be formatted; boot files of every other system on it are erased.",
-            esp.path
-        ));
         erased.push(esp.describe());
         erased_paths.push(esp.path.clone());
         false
@@ -1532,7 +1552,59 @@ fn verify_geometry(snap: &Snapshot, lay: &Layout) -> Result<(), Refusal> {
     Ok(())
 }
 
+fn hazards(snap: &Snapshot, lay: &Layout, mode: &Mode) -> (Vec<Risk>, Vec<String>) {
+    let mut risks = Vec::new();
+    let mut warnings = Vec::new();
+    for path in &lay.erased_paths {
+        let Some((_, p)) = snap.storage.partition(path) else {
+            continue;
+        };
+        if !p.is_esp_type() || p.fstype.as_deref() != Some("vfat") {
+            continue;
+        }
+        match snap.inspection.esps.get(path) {
+            Some(Ok(info)) => {
+                let systems = info.systems();
+                if !systems.is_empty() {
+                    risks.push(Risk::OtherBootLoaders {
+                        esp: path.clone(),
+                        systems,
+                    });
+                }
+            }
+            _ => warnings.push(format!(
+                "The EFI system partition {path} was not inspected, so it is unknown which systems it starts; a system on another disk that it starts no longer starts once it is erased."
+            )),
+        }
+    }
+    if !matches!(mode, Mode::Erase { .. }) {
+        let volumes: Vec<String> = snap
+            .storage
+            .all
+            .iter()
+            .filter(|d| {
+                d.fstype.as_deref() == Some("BitLocker") && !lay.erased_paths.contains(&d.path)
+            })
+            .map(|d| d.path.clone())
+            .collect();
+        if !volumes.is_empty() {
+            risks.push(Risk::BitLocker { volumes });
+        }
+    }
+    for (path, created) in &snap.inspection.interrupted {
+        if !lay.erased_paths.contains(path) {
+            warnings.push(format!(
+                "An interrupted Rot installation (started {created}) is on {path}. `rot-install --uninstall` removes it and its boot entries; erasing its disk removes it too."
+            ));
+        }
+    }
+    (risks, warnings)
+}
+
 pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
+    if snap.efi32 {
+        return Err(Refusal::Uefi32);
+    }
     if let Some(p) = req.ids.problem() {
         return Err(Refusal::InvalidRequest(format!(
             "Invalid identifiers: {p}."
@@ -1572,6 +1644,9 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         Mode::AppleFree { region_start } => plan_apple(req, snap, *region_start)?,
     };
     verify_geometry(snap, &lay)?;
+    let (found, hazard_warnings) = hazards(snap, &lay, &req.mode);
+    let risks = risk::missing(found, &req.accept).map_err(|risks| Refusal::Unaccepted { risks })?;
+    lay.warnings.extend(hazard_warnings);
 
     for v in lay.volumes.iter().chain([&lay.root]).filter(|v| !v.created) {
         unique_partuuid(snap, &v.partuuid)?;
@@ -1695,7 +1770,7 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         .then(|| {
             lay.volumes
                 .iter()
-                .find(|v| v.role == Role::Esp && !v.created)
+                .find(|v| v.role == Role::Esp && !v.created && v.format.is_none())
         })
         .flatten()
         .and_then(|v| match snap.inspection.esps.get(&v.device) {
@@ -1704,6 +1779,8 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         });
     let esp_loader_conf = shared_esp.is_some_and(|i| !i.loader_conf);
     let esp_loader_dir = shared_esp.is_some_and(|i| !i.loader_dir);
+    let esp_fallback_free = shared_esp.is_some_and(|i| !i.fallback);
+    let chainload = shared_esp.map(EspInfo::chainload).unwrap_or_default();
 
     Ok(Plan {
         schema: PLAN_SCHEMA,
@@ -1718,6 +1795,8 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         boot: lay.boot,
         esp_loader_conf,
         esp_loader_dir,
+        esp_fallback_free,
+        chainload,
         luks,
         root_device,
         root_format,
@@ -1727,5 +1806,6 @@ pub fn plan(req: &Request, snap: &Snapshot) -> Result<Plan, Refusal> {
         erased: lay.erased,
         kept: lay.kept,
         warnings: lay.warnings,
+        risks,
     })
 }

@@ -105,6 +105,9 @@ pub fn draw(app: &App, f: &mut Frame, area: Rect) {
         "A username uses lowercase letters, digits, - and _, and starts with a letter.",
         dim(),
     ));
+    if !app.keyboard.is_empty() {
+        lines.push(Line::styled(app.keyboard.clone(), dim()));
+    }
     f.render_widget(block("Your account", true), area);
     text(f, area.inner(Margin::new(1, 1)), lines);
 }

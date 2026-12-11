@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rot_core::catalog::Catalog;
-use rot_storage::{EspChoice, Filesystem, Ids, Mode, Request, Swap};
+use rot_storage::{EspChoice, Filesystem, Ids, Mode, Request, Risk, Swap};
 use rot_sys::secret::Secret;
 
 use crate::secure::Firmware;
@@ -85,6 +85,9 @@ pub struct StorageChoice {
     pub swap: Swap,
     #[serde(default)]
     pub esp: EspChoice,
+
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accept: Vec<Risk>,
 }
 
 impl StorageChoice {
@@ -96,6 +99,7 @@ impl StorageChoice {
             encrypt: false,
             swap: Swap::default(),
             esp: EspChoice::default(),
+            accept: Vec::new(),
         }
     }
 
@@ -106,6 +110,7 @@ impl StorageChoice {
         r.encrypt = self.encrypt;
         r.swap = self.swap;
         r.esp = self.esp.clone();
+        r.accept = self.accept.clone();
         r
     }
 }

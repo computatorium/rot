@@ -388,7 +388,15 @@ pub fn snapshot_note() -> Option<&'static str> {
     )
 }
 
-const KEYRINGS: [&str; 2] = ["archlinux-keyring", "rot-keyring"];
+const KEYRINGS: [&str; 3] = ["archlinux-keyring", "archlinuxarm-keyring", "rot-keyring"];
+
+pub fn keyrings_in(installed: &BTreeSet<String>) -> Vec<String> {
+    KEYRINGS
+        .iter()
+        .filter(|k| installed.contains(**k))
+        .map(|k| k.to_string())
+        .collect()
+}
 
 pub const SNAPPER_ROOT_CONFIG: &str = "/etc/snapper/configs/root";
 
@@ -484,11 +492,7 @@ impl Transaction {
                     crate::snapshot::pre_update_argv(crate::snapshot::DEFAULT_CONFIG)?,
                 ));
             }
-            let keyrings: Vec<&str> = KEYRINGS
-                .iter()
-                .copied()
-                .filter(|k| have.contains(*k))
-                .collect();
+            let keyrings = keyrings_in(&have);
             if !keyrings.is_empty() {
                 let local = format!("{SYSTEM_DB}/local");
                 let sync = format!("{KEYRING_DB}/sync");
@@ -507,7 +511,7 @@ impl Transaction {
                 }
                 a.extend(extra.iter().map(|e| e.to_string()));
                 a.push("--".into());
-                a.extend(keyrings.into_iter().map(String::from));
+                a.extend(keyrings);
                 all.push((
                     "Refresh the package signing keys (the system's package database is not touched)".into(),
                     a,

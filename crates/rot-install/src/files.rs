@@ -1,6 +1,7 @@
 use rot_core::boot::KernelImage;
 use rot_core::catalog::Repository;
 use rot_core::greeter::Greeter;
+use rot_storage::inspect::Loader;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FsEntry {
@@ -115,6 +116,38 @@ pub fn loader_conf(default_entry: &str) -> String {
 
 pub fn shared_loader_conf(default_entry: &str) -> String {
     format!("default {default_entry}\ntimeout 5\nconsole-mode keep\neditor no\n")
+}
+
+pub fn chain_entry(l: &Loader) -> String {
+    format!("title   {}\nefi     {}\n", l.title, l.efi)
+}
+
+pub fn grub_chainload(loaders: &[Loader], esp_uuid: &str) -> String {
+    let mut s = String::from("# Rot installer: the other systems on the EFI system partition.\n");
+    for l in loaders {
+        let title: String = l
+            .title
+            .chars()
+            .filter(|c| !matches!(c, '\'' | '\\'))
+            .collect();
+        s.push_str(&format!(
+            "menuentry '{title}' {{\n\tinsmod part_gpt\n\tinsmod fat\n\tinsmod chain\n\tsearch --no-floppy --fs-uuid --set=root {esp_uuid}\n\tchainloader {}\n}}\n",
+            l.efi
+        ));
+    }
+    s
+}
+
+pub fn with_cache_dir(conf: &str, dir: &str) -> String {
+    let mut out = String::new();
+    for line in conf.lines() {
+        out.push_str(line);
+        out.push('\n');
+        if line.trim() == "[options]" {
+            out.push_str(&format!("CacheDir = {dir}/\n"));
+        }
+    }
+    out
 }
 
 pub fn grub_cmdline(cmdline: &str) -> String {
