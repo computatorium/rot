@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::{Cmd, Elevation};
 use serde::Serialize;
@@ -264,6 +264,8 @@ impl Recorded {
 
 const SYSTEM_DB: &str = "/var/lib/pacman";
 
+pub const CONFIG: &str = "/etc/pacman.conf";
+
 struct ScratchDb {
     dir: std::path::PathBuf,
     config: Option<std::path::PathBuf>,
@@ -291,27 +293,45 @@ impl ScratchDb {
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        std::fs::DirBuilder::new()
+            .mode(0o755)
+            .create(&dir)
+            .with_context(|| format!("creating {}", dir.display()))?;
         let mut db = ScratchDb { dir, config: None };
         if let Some(text) = config {
             let path = db.dir.join("pacman.conf");
-            rot_sys::fsutil::atomic_write(&path, text.as_bytes(), 0o600)?;
+            rot_sys::fsutil::atomic_write(&path, text.as_bytes(), 0o644)?;
             db.config = Some(path);
         }
         db.refresh()?;
         Ok(db)
     }
 
-    fn refresh(&self) -> Result<()> {
-        let system = std::path::Path::new(SYSTEM_DB);
-        std::os::unix::fs::symlink(system.join("local"), self.dir.join("local"))?;
-        let sync = self.dir.join("sync");
-        std::fs::create_dir(&sync)?;
-        for e in std::fs::read_dir(system.join("sync"))?.flatten() {
+    fn seed(&self, sync: &std::path::Path) -> Result<()> {
+        let system = std::path::Path::new(SYSTEM_DB).join("sync");
+        let entries = match std::fs::read_dir(&system) {
+            Ok(e) => e,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e).with_context(|| format!("reading {}", system.display())),
+        };
+        for e in entries.flatten() {
             if e.path().extension().is_some_and(|x| x == "db") {
-                std::fs::copy(e.path(), sync.join(e.file_name()))?;
+                let to = sync.join(e.file_name());
+                std::fs::copy(e.path(), &to)
+                    .with_context(|| format!("copying {} to {}", e.path().display(), to.display()))?;
             }
         }
+        Ok(())
+    }
+
+    fn refresh(&self) -> Result<()> {
+        let local = std::path::Path::new(SYSTEM_DB).join("local");
+        let link = self.dir.join("local");
+        std::os::unix::fs::symlink(&local, &link)
+            .with_context(|| format!("linking {} to {}", link.display(), local.display()))?;
+        let sync = self.dir.join("sync");
+        std::fs::create_dir(&sync).with_context(|| format!("creating {}", sync.display()))?;
+        self.seed(&sync)?;
         let f = Cmd::tool("pacman")?
             .arg("-Sy")
             .args(self.args())
@@ -320,7 +340,10 @@ impl ScratchDb {
             .timeout(std::time::Duration::from_secs(600))
             .capture(&CancelToken::new())?;
         if !f.success() {
-            bail!(f.describe_failure("pacman -Sy (scratch database)"));
+            bail!(
+                "{}. Check the network connection and the mirrors in /etc/pacman.d/mirrorlist.",
+                f.describe_failure("pacman -Sy (package databases)")
+            );
         }
         Ok(())
     }
