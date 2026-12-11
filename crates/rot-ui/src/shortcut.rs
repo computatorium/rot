@@ -218,10 +218,7 @@ impl Shortcuts {
     }
 
     pub fn triggered<C: rot_base::Named>(&self, k: &KeyPress) -> Option<C> {
-        self.bindings
-            .iter()
-            .filter(|b| b.chord.matches(k))
-            .find_map(|b| C::parse(&b.command))
+        C::ALL.iter().copied().find(|c| self.triggers(c.name(), k))
     }
 
     pub fn chords_for(&self, command: &str) -> Vec<String> {

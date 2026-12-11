@@ -17,7 +17,7 @@ use anyhow::Result;
 use rot_base::stats;
 use rot_ui::{
     Align, App, Edge, Event, Extent, Id, Key, KeyPress, KeyboardMode, Layer, LayerSpec, Layout,
-    List, ListRow, LookOverride, Space, TextInput, Ui, WindowSpec,
+    List, ListRow, LookOverride, Space, TextInput, Ui, WindowSize, WindowSpec,
 };
 
 use crate::extras::{Act, Extra, Extras, Mode};
@@ -562,13 +562,12 @@ fn run(args: Args) -> Result<i32> {
     if let Some(focus) = args.preferences.clone() {
         rot_ui::check_display()?;
         rot_ui::run(read, |ui, _, component| {
-            let m = ui.theme().metrics;
             (
-                WindowSpec::toplevel(
+                WindowSpec::sized(
+                    ui,
                     "Launcher preferences",
                     "org.rot.Launch",
-                    m.dialog_normal as u32,
-                    m.dialog_narrow as u32,
+                    WindowSize::Compact,
                 ),
                 PrefsHost::build(ui, component, focus),
             )

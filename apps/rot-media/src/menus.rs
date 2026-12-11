@@ -94,9 +94,6 @@ pub fn playback(repeat_one: bool, repeat_all: bool, shuffle: bool) -> Vec<MenuIt
         MenuItem::new("Screenshot", Command::Screenshot),
         MenuItem::new("Screenshot with subtitles", Command::ScreenshotSubs),
         MenuItem::new("Clear queue", Command::ClearQueue),
-        MenuItem::separator(),
-        MenuItem::new("Play selected", "lib.play"),
-        MenuItem::new("Add selected to queue", "lib.enqueue"),
     ]
 }
 
