@@ -153,7 +153,9 @@ pub fn run(json: bool, cmd: DisplayCmd) -> Result<()> {
                 })
                 .collect();
             emit(json, &rows, |rows| {
-                let mut t = fmt::Table::new(&["Output", "Monitor", "Mode", "Scale", "Position", "Rotation"]);
+                let mut t = fmt::Table::new(&[
+                    "Output", "Monitor", "Mode", "Scale", "Position", "Rotation",
+                ]);
                 for r in rows {
                     t.row([
                         r.name.clone(),

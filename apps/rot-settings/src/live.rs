@@ -1,7 +1,6 @@
 use crate::backends::alerts::AlertState;
 use crate::backends::audio::AudioState;
 use crate::backends::bluez::AgentEvent;
-use rot_desktop::bluez::BtState;
 use crate::backends::login::LoginState;
 use crate::backends::mime::MimeState;
 use crate::backends::nm::{NetState, Security};
@@ -9,6 +8,7 @@ use crate::backends::outputs::Head;
 use crate::backends::power::{Battery, Profiles};
 use crate::backends::users::UsersState;
 use rot_core::greeter::{Flag, Kind};
+use rot_desktop::bluez::BtState;
 use rot_desktop::printers::{Found, Overview};
 use rot_desktop::region::Region;
 

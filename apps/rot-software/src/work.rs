@@ -24,6 +24,7 @@ pub enum Msg {
     Search(String, Result<Vec<Package>, String>),
     Installed(bool, Result<Vec<Fields>, String>),
     Updates(Result<Vec<Update>, String>),
+    Firmware(Result<Vec<crate::firmware::Update>, String>),
     News(Result<Vec<news::Item>, String>),
     Details(String, Result<Fields, String>),
     Preview(u64, Result<Vec<Change>, String>),
@@ -104,6 +105,10 @@ pub fn installed(w: &Waker, orphans: bool) {
 
 pub fn check_updates(w: &Waker) {
     go(w, || Msg::Updates(text(pacman::pending_updates())));
+}
+
+pub fn check_firmware(w: &Waker) {
+    go(w, || Msg::Firmware(crate::firmware::pending()));
 }
 
 pub fn fetch_news(w: &Waker) {

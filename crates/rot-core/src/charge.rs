@@ -32,7 +32,9 @@ pub fn check(limit: u8) -> Result<u8, String> {
     if (MIN..=MAX).contains(&limit) {
         Ok(limit)
     } else {
-        Err(format!("the charge limit is between {MIN} and {MAX} percent"))
+        Err(format!(
+            "the charge limit is between {MIN} and {MAX} percent"
+        ))
     }
 }
 

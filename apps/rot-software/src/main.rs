@@ -1,5 +1,6 @@
 mod app;
 mod config;
+mod firmware;
 mod flatpak;
 mod model;
 mod work;

@@ -108,7 +108,12 @@ impl Rot {
         let method = self.c.config.raw.input.method.program();
         let env = self.c.child_env.clone();
         let s = &mut self.c.startup;
-        toggle(&mut s.method_pid, method.is_some(), method.unwrap_or_default(), &env);
+        toggle(
+            &mut s.method_pid,
+            method.is_some(),
+            method.unwrap_or_default(),
+            &env,
+        );
         toggle(&mut s.reader_pid, want_reader, "orca", &env);
         toggle(&mut s.agent_pid, want_agent, LOCATION_AGENT, &env);
         let choice = self.c.config.raw.accessibility.on_screen_keyboard;

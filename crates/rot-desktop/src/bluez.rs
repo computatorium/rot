@@ -180,5 +180,7 @@ pub async fn set_power(conn: &Connection, adapter: &str, on: bool) -> Result<(),
     let p = uncached(conn, BLUEZ, adapter, I_ADAPTER)
         .await
         .map_err(|e| e.to_string())?;
-    p.set_property("Powered", on).await.map_err(|e| e.to_string())
+    p.set_property("Powered", on)
+        .await
+        .map_err(|e| e.to_string())
 }

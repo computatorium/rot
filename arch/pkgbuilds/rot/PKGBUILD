@@ -273,6 +273,7 @@ package_rot-software() {
   optdepends=('foot: terminal for AUR installs (paru)'
               'paru: install AUR packages with PKGBUILD review'
               'xdg-utils: open Arch news in the browser'
+              'fwupd: firmware updates on the Updates view'
               'orca: screen reader (rot-software exports AT-SPI via AccessKit)')
   cd "$pkgbase-$pkgver"
   _rot_ui_app rot-software Software
@@ -286,6 +287,7 @@ package_rot-explorer() {
               'gvfs-smb: connect to smb:// shares without administrator rights'
               'cifs-utils: connect to smb:// shares when gvfs is absent (mount.cifs via pkexec)'
               'rclone: connect to webdav:// servers'
+              'udisks2: mount, unlock and eject drives'
               'fuse3: unmount sftp and webdav servers (fusermount3)'
               'polkit: mount smb:// shares with mount.cifs (pkexec)'
               'orca: screen reader (rot-explorer exports AT-SPI via AccessKit)')

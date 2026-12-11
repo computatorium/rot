@@ -78,7 +78,9 @@ fn start_text_greeter(command: &[String]) -> Result<()> {
     let mut greeter = Greeter::parse(&line)
         .map_err(anyhow::Error::msg)?
         .into_kind(Kind::Tuigreet);
-    greeter.rest.extend(["--greeting".to_string(), FALLBACK_GREETING.to_string()]);
+    greeter
+        .rest
+        .extend(["--greeting".to_string(), FALLBACK_GREETING.to_string()]);
     let text = greeter.render();
     let words = split_words(&text).map_err(anyhow::Error::msg)?;
     let (program, args) = words

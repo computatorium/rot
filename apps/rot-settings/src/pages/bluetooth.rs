@@ -1,7 +1,7 @@
 use crate::backends::bluez::{AgentEvent, AskKind};
-use rot_desktop::bluez::{Adapter, BtDevice, BtState};
 use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
+use rot_desktop::bluez::{Adapter, BtDevice, BtState};
 
 pub const ID: &str = "bluetooth";
 

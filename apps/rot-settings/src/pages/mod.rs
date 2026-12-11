@@ -25,7 +25,6 @@ pub mod wallpaper;
 
 use crate::backends::alerts::AlertState;
 use crate::backends::audio::AudioState;
-use rot_desktop::bluez::BtState;
 use crate::backends::login::LoginState;
 use crate::backends::mime::MimeState;
 use crate::backends::nm::NetState;
@@ -33,6 +32,7 @@ use crate::backends::power::{Battery, Profiles};
 use crate::backends::users::UsersState;
 use crate::live::Feed;
 use crate::model::Page;
+use rot_desktop::bluez::BtState;
 
 #[derive(Default)]
 pub struct Data {

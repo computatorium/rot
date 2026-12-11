@@ -64,7 +64,9 @@ fn fingerprint() -> Vec<Item> {
         return vec![Item::new(
             "privacy.fingerprint.missing",
             "Fingerprint reader",
-            Kind::Value("Install the fingerprint group (fprintd) to use a fingerprint reader.".into()),
+            Kind::Value(
+                "Install the fingerprint group (fprintd) to use a fingerprint reader.".into(),
+            ),
         )];
     }
     let on = fingerprint::lock_on();

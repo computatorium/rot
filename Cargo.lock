@@ -4707,6 +4707,7 @@ dependencies = [
  "rot-sys",
  "rot-ui",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
