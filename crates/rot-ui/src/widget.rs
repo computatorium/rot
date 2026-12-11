@@ -969,6 +969,10 @@ pub trait Widget: Any {
         false
     }
 
+    fn is_default(&self) -> bool {
+        false
+    }
+
     fn claims_press(&self, _button: u32) -> bool {
         false
     }

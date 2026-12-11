@@ -236,6 +236,10 @@ impl Widget for Button {
         true
     }
 
+    fn is_default(&self) -> bool {
+        self.style == ButtonStyle::Primary
+    }
+
     fn invalidate(&mut self) {
         self.cache = None;
     }
