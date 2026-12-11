@@ -147,6 +147,20 @@ packages = ["networkmanager", "wireless-regdb", "iwd", "openssh"]
 rot = ["rot-network"]
 
 [[group]]
+id = "vpn-openvpn"
+name = "OpenVPN"
+category = "system"
+description = "The NetworkManager OpenVPN plugin, so Settings and `rot network vpn add openvpn` can create and run OpenVPN connections."
+packages = ["networkmanager-openvpn"]
+
+[[group]]
+id = "vpn-ipsec"
+name = "IPsec/IKEv2 (strongSwan)"
+category = "system"
+description = "The NetworkManager strongSwan plugin for IKEv2 VPNs that use a password or a certificate."
+packages = ["networkmanager-strongswan"]
+
+[[group]]
 id = "console-tools"
 name = "Console tools"
 category = "system"

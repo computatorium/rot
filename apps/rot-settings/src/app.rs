@@ -21,6 +21,7 @@ use crate::bindings;
 use crate::config::Config;
 use crate::debounce::{self, Debounce};
 use crate::dialogs;
+use crate::netforms;
 use crate::host::Host;
 use crate::live::{Feed, Op, Update};
 use crate::model::{self, Action, Control, Finder, Found, Item, Kind, Page, State, Toggle};
@@ -228,6 +229,14 @@ fn act(op: &Op) -> Result<(), String> {
         Op::Airplane { .. }
         | Op::WifiScan
         | Op::WifiConnect { .. }
+        | Op::WifiEnterprise { .. }
+        | Op::WiredEnterprise { .. }
+        | Op::AskWiredEap { .. }
+        | Op::AskHiddenWifi { .. }
+        | Op::AskConnection { .. }
+        | Op::ConnectionApply { .. }
+        | Op::AskHotspot { .. }
+        | Op::Hotspot { .. }
         | Op::WifiDisconnect { .. }
         | Op::WifiForget { .. }
         | Op::Profile(_)
@@ -261,6 +270,8 @@ fn act(op: &Op) -> Result<(), String> {
         | Op::VpnDisconnect { .. }
         | Op::VpnRemove { .. }
         | Op::AskVpnImport
+        | Op::AskVpnAdd
+        | Op::VpnAdd { .. }
         | Op::PrinterScan
         | Op::NotifyMute { .. } => Err("The D-Bus worker is not running.".into()),
     }
@@ -273,10 +284,16 @@ enum FormKind {
     RemoveUser { user: String, uid: u32 },
     Timezone,
     VpnImport,
+    HiddenWifi { device: String },
 }
 
 enum Ask {
     Wifi(Op),
+    Eap(Box<netforms::Flow>),
+    Vpn(Box<netforms::VpnFlow>),
+    Conn(Box<netforms::ConnFlow>),
+    Hotspot(String),
+    Confirm(Box<Op>),
     ResetPage(Vec<(Target, String)>),
 
     Bluetooth { id: u64, kind: AskKind },
@@ -2179,9 +2196,20 @@ impl Settings {
                     false,
                 );
             }
-            (Ok(()), Op::WifiConnect { ssid, .. }) => {
+            (
+                Ok(()),
+                Op::WifiConnect { ssid, .. } | Op::WifiEnterprise { ssid, .. },
+            ) => {
                 self.say(ui, &format!("Connecting to {ssid}\u{2026}"), false);
             }
+            (Ok(()), Op::Hotspot { ssid, password, .. }) => self.say(
+                ui,
+                &format!(
+                    "Hotspot {ssid} is on. Password: {}. Write it down; it is not shown again.",
+                    password.expose()
+                ),
+                false,
+            ),
             (Ok(()), _) => self.clear_as(ui, "op"),
         }
     }
@@ -2220,7 +2248,29 @@ impl Settings {
             Op::OutApply => self.apply_displays(ui),
             Op::OutSave => self.save_displays(ui),
             Op::WifiConnect { .. } => self.connect(ui, op),
+            Op::AskWiredEap { device, name } => {
+                let flow = netforms::Flow::start(netforms::Target::Wired { device, name });
+                ui.open_dialog_tagged(flow.spec(), Ask::Eap(flow));
+            }
+            Op::AskConnection { uuid } => {
+                let saved = match &self.data.net {
+                    Feed::Up(n) => n.saved.iter().find(|s| s.uuid == uuid).cloned(),
+                    _ => None,
+                };
+                if let Some(saved) = saved {
+                    let flow = netforms::ConnFlow::start(saved);
+                    ui.open_dialog_tagged(flow.spec(), Ask::Conn(flow));
+                }
+            }
+            Op::AskHotspot { device } => {
+                ui.open_dialog_tagged(netforms::hotspot_spec(), Ask::Hotspot(device));
+            }
+            Op::AskHiddenWifi { device } => self.ask(ui, FormKind::HiddenWifi { device }),
             Op::AskVpnImport => self.ask(ui, FormKind::VpnImport),
+            Op::AskVpnAdd => {
+                let flow = netforms::VpnFlow::start();
+                ui.open_dialog_tagged(flow.spec(), Ask::Vpn(flow));
+            }
             Op::PrinterScan => {
                 let known = match &self.data.printers {
                     Feed::Up(o) => o.printers.clone(),
@@ -2282,16 +2332,36 @@ impl Settings {
     }
 
     fn connect(&mut self, ui: &mut Ui, op: Op) {
-        let Op::WifiConnect { ssid, security, .. } = &op else {
+        let Op::WifiConnect {
+            device,
+            ap,
+            ssid,
+            security,
+            hidden,
+            ..
+        } = &op
+        else {
             return;
         };
         let known = matches!(&self.data.net, Feed::Up(n)
             if n.aps.iter().any(|a| &a.ssid == ssid && a.known));
-        if security.needs_password() && !known {
+        if security.needs_eap() && !known {
+            let flow = netforms::Flow::start(netforms::Target::Wifi {
+                device: device.clone(),
+                ap: ap.clone(),
+                ssid: ssid.clone(),
+                hidden: *hidden,
+            });
+            ui.open_dialog_tagged(flow.spec(), Ask::Eap(flow));
+        } else if security.needs_password() && !known {
             ui.open_dialog_tagged(dialogs::wifi(ssid), Ask::Wifi(op));
         } else {
             self.act_async(ui, op, None);
         }
+    }
+
+    fn hotspot_drops_uplink(&self) -> bool {
+        matches!(&self.data.net, Feed::Up(n) if rot_desktop::nm_conn::drops_uplink(n))
     }
 
     fn ask(&mut self, ui: &mut Ui, kind: FormKind) {
@@ -2308,6 +2378,7 @@ impl Settings {
                 &[("user", "User name (lowercase)"), ("full", "Full name")],
                 "Add user",
             ),
+            FormKind::HiddenWifi { .. } => netforms::hidden_spec(),
             FormKind::VpnImport => dialogs::picker(
                 "Import a VPN connection",
                 "An OpenVPN .ovpn file or a WireGuard .conf file.".into(),
@@ -2378,6 +2449,15 @@ impl Settings {
                 }
                 Op::VpnImport { path: text("path") }
             }
+            FormKind::HiddenWifi { device } => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match netforms::hidden_op(device, &text("ssid"), &text("security")) {
+                    Ok(op) => return self.run_op(ui, op),
+                    Err(e) => return self.say(ui, &e, true),
+                }
+            }
             FormKind::Timezone => {
                 if !r.is(dialogs::CONNECT) {
                     return;
@@ -2415,10 +2495,85 @@ impl Settings {
                     self.reset_keys(ui, keys, label, None);
                 }
             }
+            Ask::Eap(flow) => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match flow.answer(r) {
+                    netforms::Next::Ask(flow) => {
+                        ui.open_dialog_tagged(flow.spec(), Ask::Eap(flow));
+                    }
+                    netforms::Next::Run(op) => self.act_async(ui, *op, None),
+                }
+            }
+            Ask::Vpn(flow) => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match flow.answer(r) {
+                    netforms::VpnNext::Ask(flow) => {
+                        ui.open_dialog_tagged(flow.spec(), Ask::Vpn(flow));
+                    }
+                    netforms::VpnNext::Run(op) => self.act_async(ui, *op, None),
+                }
+            }
+            Ask::Conn(flow) => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match flow.answer(r) {
+                    netforms::ConnNext::Ask(flow) => {
+                        ui.open_dialog_tagged(flow.spec(), Ask::Conn(flow));
+                    }
+                    netforms::ConnNext::Run(op) => self.act_async(ui, *op, None),
+                }
+            }
+            Ask::Confirm(op) => {
+                if r.is(MESSAGE_CONFIRM) {
+                    self.act_async(ui, *op, None);
+                }
+            }
+            Ask::Hotspot(device) => {
+                if !r.is(dialogs::CONNECT) {
+                    return;
+                }
+                match netforms::hotspot_op(device, &mut r) {
+                    Ok(op) if self.hotspot_drops_uplink() => {
+                        let spec = MessageDialog::confirm(
+                            "Start the hotspot?",
+                            "Wi-Fi is your only connection to the internet. The hotspot uses the same adapter, so this computer will go offline and have nothing to share.",
+                            "Start anyway",
+                        )
+                        .spec();
+                        ui.open_dialog_tagged(spec, Ask::Confirm(Box::new(op)));
+                    }
+                    Ok(op) => self.act_async(ui, op, None),
+                    Err(e) => self.say(ui, &e, true),
+                }
+            }
             Ask::Wifi(op) => {
                 if !r.is(dialogs::CONNECT) {
                     return;
                 }
+                let all = r.bool(dialogs::ALL_USERS_KEY).unwrap_or(false);
+                let op = match op {
+                    Op::WifiConnect {
+                        device,
+                        ap,
+                        ssid,
+                        security,
+                        hidden,
+                        ..
+                    } => Op::WifiConnect {
+                        device,
+                        ap,
+                        ssid,
+                        security,
+                        hidden,
+                        all_users: all,
+                    },
+                    other => other,
+                };
                 match r.take_text(dialogs::PASSWORD).filter(|t| !t.is_empty()) {
                     Some(typed) => self.act_async(ui, op, Some(Secret::new(typed))),
                     None => self.say(ui, "A password is needed to connect.", true),

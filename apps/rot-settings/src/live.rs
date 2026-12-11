@@ -7,6 +7,10 @@ use rot_desktop::audio::AudioState;
 use rot_desktop::bluez::BtState;
 use rot_desktop::defaults::MimeState;
 use rot_desktop::nm::{NetState, Security};
+use rot_desktop::nm_conn::Props;
+use rot_desktop::nm_eap::Eap;
+use rot_sys::secret::Secret;
+use rot_desktop::nm_vpn::Spec;
 use rot_desktop::power::Profiles;
 use rot_desktop::printers::{Found, Overview};
 use rot_desktop::region::Region;
@@ -36,6 +40,44 @@ pub enum Op {
         ap: String,
         ssid: String,
         security: Security,
+        hidden: bool,
+        all_users: bool,
+    },
+    WifiEnterprise {
+        device: String,
+        ap: String,
+        ssid: String,
+        hidden: bool,
+        all_users: bool,
+        eap: Box<Eap>,
+    },
+    WiredEnterprise {
+        device: String,
+        name: String,
+        all_users: bool,
+        eap: Box<Eap>,
+    },
+    AskWiredEap {
+        device: String,
+        name: String,
+    },
+    AskHiddenWifi {
+        device: String,
+    },
+    AskConnection {
+        uuid: String,
+    },
+    ConnectionApply {
+        uuid: String,
+        props: Box<Props>,
+    },
+    AskHotspot {
+        device: String,
+    },
+    Hotspot {
+        device: String,
+        ssid: String,
+        password: Secret,
     },
     WifiDisconnect {
         device: String,
@@ -165,6 +207,10 @@ pub enum Op {
         uuid: String,
     },
     AskVpnImport,
+    AskVpnAdd,
+    VpnAdd {
+        spec: Box<Spec>,
+    },
     VpnImport {
         path: String,
     },
@@ -252,11 +298,16 @@ impl Op {
             Op::Airplane { .. }
                 | Op::WifiScan
                 | Op::WifiConnect { .. }
+                | Op::WifiEnterprise { .. }
+                | Op::WiredEnterprise { .. }
                 | Op::WifiDisconnect { .. }
                 | Op::WifiForget { .. }
                 | Op::VpnConnect { .. }
                 | Op::VpnDisconnect { .. }
                 | Op::VpnRemove { .. }
+                | Op::VpnAdd { .. }
+                | Op::ConnectionApply { .. }
+                | Op::Hotspot { .. }
                 | Op::Profile(_)
         ) || self.is_bluetooth()
             || self.is_accounts()

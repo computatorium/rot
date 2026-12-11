@@ -9,6 +9,7 @@ mod dialogs;
 mod host;
 mod live;
 mod model;
+mod netforms;
 mod pages;
 mod programs;
 mod schemas;

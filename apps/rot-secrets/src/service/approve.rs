@@ -212,11 +212,15 @@ fn build(ui: &mut Ui, ask: &Ask) -> (Id<Button>, Id<Button>) {
     (allow, deny)
 }
 
-fn layer(tokens: &Tokens) -> LayerSpec {
+pub fn protected() -> bool {
+    rot_sys::ipc::own_scope().ends_with(SERVICE)
+}
+
+pub fn layer(tokens: &Tokens, namespace: &str) -> LayerSpec {
     let m = Metrics::from_tokens(tokens);
     let width = u32::try_from(rot_ui::geom::px(m.dialog_normal + 2.0 * m.lg, 1.0)).unwrap_or(0);
     LayerSpec {
-        namespace: NAMESPACE.into(),
+        namespace: namespace.into(),
         layer: Layer::Overlay,
         anchor: Anchor::default(),
         width: Extent::Px(width),
@@ -233,7 +237,7 @@ fn layer(tokens: &Tokens) -> LayerSpec {
 
 impl Dialogs {
     pub fn new() -> Dialogs {
-        let protected = rot_sys::ipc::own_scope().ends_with(SERVICE);
+        let protected = protected();
         if !protected {
             eprintln!(
                 "rot-secrets: approvals are refused because Secrets is not running as rot-secrets.service, so the compositor cannot protect them"
@@ -340,7 +344,7 @@ impl Dialogs {
             let mut ui = Ui::new(cx.tokens);
             let (allow, deny) = build(&mut ui, &request.ask);
             match host.open(
-                WindowSpec::layer("Secrets approval", layer(cx.tokens)),
+                WindowSpec::layer("Secrets approval", layer(cx.tokens, NAMESPACE)),
                 None,
                 ui,
             ) {

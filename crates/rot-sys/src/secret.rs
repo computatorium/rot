@@ -334,3 +334,20 @@ impl Drop for LockedBytes {
         }
     }
 }
+
+const PASSWORD_ALPHABET: &[u8] = b"abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+pub fn random_password(len: usize) -> Option<Secret> {
+    let limit = 256 - (256 % PASSWORD_ALPHABET.len());
+    let mut out = Zeroizing::new(String::with_capacity(len));
+    let mut bytes = Zeroizing::new([0u8; 64]);
+    while out.len() < len {
+        rustix::rand::getrandom(&mut *bytes, rustix::rand::GetRandomFlags::empty()).ok()?;
+        for b in bytes.iter() {
+            if out.len() < len && usize::from(*b) < limit {
+                out.push(char::from(*PASSWORD_ALPHABET.get(usize::from(*b) % PASSWORD_ALPHABET.len())?));
+            }
+        }
+    }
+    Some(Secret::new(std::mem::take(&mut *out)))
+}

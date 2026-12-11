@@ -133,6 +133,7 @@ pub struct Resident {
     browser: Option<service::browser::Handle>,
     waker: Option<Waker>,
     approvals: approve::Dialogs,
+    network: service::nm_prompt::Prompts,
     window: Option<(SurfaceId, Secrets)>,
     first: Option<Show>,
     open: bool,
@@ -160,6 +161,7 @@ impl Resident {
             browser: None,
             waker: None,
             approvals: approve::Dialogs::new(),
+            network: service::nm_prompt::Prompts::default(),
             window: None,
             first,
             open: false,
@@ -354,6 +356,7 @@ impl MultiApp for Resident {
             Ok(handle) => self.browser = Some(handle),
             Err(e) => eprintln!("rot-secrets: {e}"),
         }
+        service::nm_agent::start(worker.clone(), waker.clone());
         watch_session(&waker);
         waker.send_after(IDLE_TICK, Call::Tick);
         self.worker = Some(worker);
@@ -364,6 +367,10 @@ impl MultiApp for Resident {
     }
 
     fn key(&mut self, host: &mut Host<'_>, surface: SurfaceId, k: &KeyPress) -> bool {
+        if self.network.owns(surface) {
+            self.network.key(host, &self.tokens, k);
+            return true;
+        }
         if self.approvals.owns(surface) {
             if let Some(waker) = &self.waker {
                 let cx = approve::Context {
@@ -392,6 +399,10 @@ impl MultiApp for Resident {
             }
             return;
         }
+        if self.network.owns(surface) {
+            self.network.event(host, &self.tokens, &e);
+            return;
+        }
         self.activity = Instant::now();
         if let Some((id, app)) = &mut self.window
             && *id == surface
@@ -415,6 +426,20 @@ impl MultiApp for Resident {
                     };
                     self.approvals.push(host, &cx, *request);
                 }
+                return;
+            }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<service::nm_prompt::Request>() {
+            Ok(request) => {
+                self.network.push(host, &self.tokens, *request);
+                return;
+            }
+            Err(m) => m,
+        };
+        let msg = match msg.downcast::<service::nm_prompt::Close>() {
+            Ok(close) => {
+                self.network.close(host, &self.tokens, close.0);
                 return;
             }
             Err(m) => m,
@@ -458,6 +483,10 @@ impl MultiApp for Resident {
     }
 
     fn surface_closed(&mut self, host: &mut Host<'_>, surface: SurfaceId) {
+        if self.network.owns(surface) {
+            self.network.surface_closed(host, &self.tokens, surface);
+            return;
+        }
         if self.approvals.owns(surface) {
             if let Some(waker) = &self.waker {
                 let cx = approve::Context {

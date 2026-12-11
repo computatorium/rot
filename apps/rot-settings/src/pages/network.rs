@@ -2,6 +2,7 @@ use crate::live::{Feed, Op};
 use crate::model::{Group, Item, Kind, Page};
 use rot_desktop::nm::{Ap, DevKind, DevState, Device, NetState};
 use rot_desktop::nm::{Vpn, VpnState};
+use rot_desktop::nm_vpn;
 
 pub const ID: &str = "network";
 
@@ -18,6 +19,9 @@ fn device_item(d: &Device) -> Item {
     }
     if let Some(ip) = &d.ip4 {
         text = format!("{text}, {ip}");
+    }
+    if let Some(f) = d.failure {
+        text = format!("{text}. {}", f.explain());
     }
     Item::new(
         format!("network.device.{}", d.iface),
@@ -44,9 +48,8 @@ fn ap_item(a: &Ap) -> Item {
             id,
             a.ssid.clone(),
             Kind::Value(format!(
-                "{}, {}. Connect with nmtui or nmcli.",
-                a.security.label(),
-                format_args!("{}%", a.strength)
+                "WEP, {}%. WEP can be broken in minutes and is not supported. Ask the network owner for WPA2 or WPA3.",
+                a.strength
             )),
         );
     }
@@ -65,6 +68,8 @@ fn ap_item(a: &Ap) -> Item {
                 ap: a.path.clone(),
                 ssid: a.ssid.clone(),
                 security: a.security,
+                hidden: false,
+                all_users: false,
             },
         )
     };
@@ -141,7 +146,29 @@ fn up(n: &NetState) -> Vec<Group> {
             .keywords(["flight", "radio", "wifi", "wireless"]),
         ],
     )];
-    let devices: Vec<Item> = n.devices.iter().map(device_item).collect();
+    let mut devices: Vec<Item> = n.devices.iter().map(device_item).collect();
+    devices.extend(
+        n.devices
+            .iter()
+            .filter(|d| d.kind == DevKind::Ethernet)
+            .map(|d| {
+                Item::new(
+                    format!("network.8021x.{}", d.iface),
+                    format!("Wired 802.1X on {}", d.iface),
+                    Kind::Do {
+                        button: "Set up\u{2026}".into(),
+                        op: Op::AskWiredEap {
+                            device: d.path.clone(),
+                            name: format!("{} (802.1X)", d.iface),
+                        },
+                        extra: None,
+                        enabled: true,
+                    },
+                )
+                .describe("Sign in to a wired network that asks for a user name or certificate.")
+                .keywords(["802.1x", "eap", "enterprise", "ethernet", "radius"])
+            }),
+    );
     groups.push(Group::new(
         "Devices",
         if devices.is_empty() {
@@ -176,6 +203,24 @@ fn up(n: &NetState) -> Vec<Group> {
                 ));
             }
             items.extend(n.aps.iter().map(ap_item));
+            if let Some(d) = n.devices.iter().find(|d| d.kind == DevKind::Wifi) {
+                items.push(
+                    Item::new(
+                        "network.wifi.hidden",
+                        "Join a hidden network",
+                        Kind::Do {
+                            button: "Join\u{2026}".into(),
+                            op: Op::AskHiddenWifi {
+                                device: d.path.clone(),
+                            },
+                            extra: None,
+                            enabled: true,
+                        },
+                    )
+                    .describe("For a network that does not announce its name.")
+                    .keywords(["hidden", "ssid", "wifi"]),
+                );
+            }
         } else {
             items.push(Item::new(
                 "network.wifi.off",
@@ -184,6 +229,51 @@ fn up(n: &NetState) -> Vec<Group> {
             ));
         }
         groups.push(Group::new("Wi-Fi", items));
+    }
+    if let Some(d) = n.devices.iter().find(|d| d.kind == DevKind::Wifi) {
+        groups.push(Group::new(
+            "Share",
+            vec![
+                Item::new(
+                    "network.hotspot",
+                    "Wi-Fi hotspot",
+                    Kind::Do {
+                        button: "Set up\u{2026}".into(),
+                        op: Op::AskHotspot {
+                            device: d.path.clone(),
+                        },
+                        extra: None,
+                        enabled: n.wifi_enabled,
+                    },
+                )
+                .describe("Share this computer's internet connection over Wi-Fi.")
+                .keywords(["hotspot", "tethering", "share", "access point"]),
+            ],
+        ));
+    }
+    if !n.saved.is_empty() {
+        groups.push(Group::new(
+            "Saved connections",
+            n.saved
+                .iter()
+                .map(|s| {
+                    Item::new(
+                        format!("network.saved.{}", s.uuid),
+                        s.name.clone(),
+                        Kind::Do {
+                            button: "Edit\u{2026}".into(),
+                            op: Op::AskConnection {
+                                uuid: s.uuid.clone(),
+                            },
+                            extra: None,
+                            enabled: true,
+                        },
+                    )
+                    .describe("Automatic connection, data use, IP address, DNS, MTU, hardware address and proxy.")
+                    .keywords(["static", "ip", "dns", "mtu", "metered", "mac", "proxy", "autoconnect"])
+                })
+                .collect(),
+        ));
     }
     groups.push(Group::new("VPN", vpn_items(&n.vpns)));
     groups
@@ -236,6 +326,35 @@ fn vpn_items(vpns: &[Vpn]) -> Vec<Item> {
             "network.vpn.none",
             "VPN",
             Kind::Value("No VPN connections are set up.".into()),
+        ));
+    }
+    items.push(
+        Item::new(
+            "network.vpn.add",
+            "Add a connection",
+            Kind::Do {
+                button: "Add\u{2026}".into(),
+                op: Op::AskVpnAdd,
+                extra: None,
+                enabled: true,
+            },
+        )
+        .describe("WireGuard, OpenVPN or IPsec.")
+        .keywords(["vpn", "wireguard", "openvpn", "ipsec"]),
+    );
+    let missing: Vec<String> = nm_vpn::Kind::ALL
+        .iter()
+        .filter(|k| !k.installed())
+        .filter_map(|k| Some(format!("{} (group {})", k.label(), k.group()?)))
+        .collect();
+    if !missing.is_empty() {
+        items.push(Item::new(
+            "network.vpn.plugins",
+            "Optional VPN types",
+            Kind::Value(format!(
+                "Not installed: {}. Install a group from Software or with `rot group add`.",
+                missing.join("; ")
+            )),
         ));
     }
     items.push(
