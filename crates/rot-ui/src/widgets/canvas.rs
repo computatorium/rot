@@ -106,7 +106,7 @@ impl<D: CanvasDelegate> Canvas<D> {
             geom: (None, None),
             grab: None,
             hover: None,
-            line: 20.0,
+            line: 0.0,
         }
     }
 

@@ -21,6 +21,7 @@ pub(super) struct ComboList {
     search: Option<Id<TextInput>>,
 
     shown: Vec<usize>,
+    preview: bool,
 }
 
 pub fn filter_items(items: &[String], needle: &str) -> Vec<usize> {
@@ -41,6 +42,18 @@ impl ComboList {
             list: None,
             search: None,
             shown: Vec::new(),
+            preview: false,
+        })
+    }
+
+    pub(super) fn families(items: Vec<String>, selected: Option<usize>) -> Box<ComboList> {
+        Box::new(ComboList {
+            items,
+            selected,
+            list: None,
+            search: None,
+            shown: Vec::new(),
+            preview: true,
         })
     }
 
@@ -48,7 +61,14 @@ impl ComboList {
         self.shown
             .iter()
             .filter_map(|i| self.items.get(*i))
-            .map(|t| ListRow::new(t.clone()))
+            .map(|t| {
+                let row = ListRow::new(t.clone());
+                if self.preview {
+                    row.family(t.clone())
+                } else {
+                    row
+                }
+            })
             .collect()
     }
 
@@ -71,7 +91,7 @@ impl PopupContent for ComboList {
         let look = ui.theme().panel();
         ui.set_look(root, look);
         self.shown = (0..self.items.len()).collect();
-        if self.items.len() > SEARCH_THRESHOLD {
+        if self.preview || self.items.len() > SEARCH_THRESHOLD {
             let s = ui.add(
                 root,
                 TextInput::new().placeholder("Search"),
@@ -143,12 +163,139 @@ impl PopupContent for ComboList {
     }
 }
 
-pub struct ComboBox {
-    items: Vec<String>,
-    selected: Option<usize>,
+#[derive(Default)]
+pub(super) struct Dropdown {
     open: bool,
     dismissed: Option<Instant>,
     arrow: super::Glyph,
+}
+
+pub(super) enum Step {
+    Open,
+    Choose(usize),
+    Used,
+    Ignored,
+}
+
+pub(super) fn step_index(key: Key, current: Option<usize>, n: usize) -> Option<usize> {
+    let last = n.checked_sub(1)?;
+    Some(match key {
+        Key::Up => current.map_or(0, |c| c.saturating_sub(1)),
+        Key::Down => current.map_or(0, |c| (c + 1).min(last)),
+        Key::Home => 0,
+        Key::End => last,
+        _ => return None,
+    })
+}
+
+impl Dropdown {
+    pub(super) fn opened(&mut self) {
+        self.open = true;
+    }
+
+    pub(super) fn measured(cx: &mut MeasureCx<'_>, content_w: impl FnOnce(f32) -> f32) -> Measured {
+        let look = cx.look(&cx.theme.button);
+        let h = cx.theme.metrics.control_h;
+        let b = super::control_baseline(cx, &look, h);
+        Measured::from((content_w(look.pad_x), h)).with_baseline(b)
+    }
+
+    pub(super) fn handle(&mut self, cx: &mut Cx<'_>, ev: &Input) -> Step {
+        match ev {
+            Input::PointerEnter | Input::PointerLeave | Input::FocusIn | Input::FocusOut => {
+                cx.repaint();
+                Step::Ignored
+            }
+            Input::Press {
+                button: BUTTON_LEFT,
+                ..
+            } => {
+                let again = self.dismissed.is_some_and(|t| t.elapsed() < REOPEN_GUARD);
+                if !self.open && !again {
+                    Step::Open
+                } else {
+                    Step::Used
+                }
+            }
+            Input::Release {
+                button: BUTTON_LEFT,
+                ..
+            } => Step::Used,
+            Input::Popup(r) => {
+                self.open = false;
+                match r {
+                    PopupResult::Index(i) => Step::Choose(*i),
+                    _ => {
+                        self.dismissed = Some(Instant::now());
+                        cx.repaint();
+                        Step::Used
+                    }
+                }
+            }
+            Input::Key(k) if !k.mods.ctrl && !k.mods.shift => {
+                let open_key = matches!(k.key, Key::Enter | Key::Space | Key::F(4))
+                    || (k.key == Key::Down && k.mods.alt);
+                if open_key { Step::Open } else { Step::Ignored }
+            }
+            _ => Step::Ignored,
+        }
+    }
+
+    pub(super) fn paint(&mut self, cx: &mut PaintCx<'_, '_>, text: &str, family: Option<&str>) {
+        let look = cx.look(&cx.theme.button);
+        let s = cx.scale;
+        let bg = if self.open {
+            look.bg_pressed
+        } else if cx.hovered {
+            look.bg_hover
+        } else {
+            look.bg
+        };
+        if let Some(bg) = bg {
+            cx.painter.fill(cx.px, bg);
+        }
+        let inner = control_frame(cx, &look, cx.px, self.open);
+        let base = cx.theme.text_style(&look);
+        let style = match family {
+            Some(f) => {
+                let mut st = base.clone();
+                st.families.insert(0, f.to_string());
+                std::borrow::Cow::Owned(st)
+            }
+            None => std::borrow::Cow::Borrowed(base),
+        };
+        let l = cx.text.layout_cached(text, &style, None, s);
+        let arrow_w = crate::geom::px(cx.theme.metrics.control_h * 0.5, s);
+        let (tx, ty) = super::text_origin(cx.bounds, inner, crate::geom::px(look.pad_x, s), &l, s);
+        let clip = cx.painter.clip();
+        let mut text_clip = clip.intersect(&inner);
+        text_clip.x1 = text_clip.x1.min(inner.x1 - arrow_w);
+        cx.painter.set_clip(text_clip);
+        cx.painter.text(cx.text, &l, tx, ty, look.fg);
+        cx.painter.set_clip(clip);
+
+        let ah = arrow_w / 2;
+        let area = crate::geom::PxRect::new(
+            inner.x1 - arrow_w - ah / 2,
+            inner.y0 + (inner.h() - ah) / 2,
+            inner.x1 - ah / 2,
+            inner.y0 + (inner.h() - ah) / 2 + ah,
+        );
+        self.arrow.draw(cx.painter, area, look.fg, None, |w, h| {
+            let mut pb = tiny_skia::PathBuilder::new();
+            pb.move_to(0.0, 0.0);
+            pb.line_to(w, 0.0);
+            pb.line_to(w / 2.0, h);
+            pb.close();
+            pb.finish()
+        });
+    }
+}
+
+pub struct ComboBox {
+    items: Vec<String>,
+    selected: Option<usize>,
+    dropdown: Dropdown,
     widest: Option<(rot_text::TextStyle, f32, f32)>,
 }
 
@@ -164,9 +311,7 @@ impl ComboBox {
         ComboBox {
             items,
             selected,
-            open: false,
-            dismissed: None,
-            arrow: super::Glyph::default(),
+            dropdown: Dropdown::default(),
             widest: None,
         }
     }
@@ -211,7 +356,7 @@ impl ComboBox {
         if self.items.is_empty() {
             return;
         }
-        self.open = true;
+        self.dropdown.opened();
         let content = ComboList::boxed(self.items.clone(), self.selected);
         let mut spec = PopupSpec::below(cx.bounds, content);
         spec.min_width = cx.bounds.w();
@@ -240,114 +385,40 @@ impl Widget for ComboBox {
             },
         };
         let h = cx.theme.metrics.control_h;
-        let b = super::control_baseline(cx, &look, h);
-        Measured::from(((widest + 2.0 * look.pad_x + h).max(h * 4.0), h)).with_baseline(b)
+        Dropdown::measured(cx, |pad| (widest + 2.0 * pad + h).max(h * 4.0))
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_, '_>) {
-        let look = cx.look(&cx.theme.button);
-        let s = cx.scale;
-        let bg = if self.open {
-            look.bg_pressed
-        } else if cx.hovered {
-            look.bg_hover
-        } else {
-            look.bg
-        };
-        if let Some(bg) = bg {
-            cx.painter.fill(cx.px, bg);
-        }
-        let inner = control_frame(cx, &look, cx.px, self.open);
-        let l = cx.text.layout_cached(
-            self.value_text().unwrap_or(""),
-            cx.theme.text_style(&look),
-            None,
-            s,
-        );
-        let arrow_w = crate::geom::px(cx.theme.metrics.control_h * 0.5, s);
-        let (tx, ty) = super::text_origin(cx.bounds, inner, crate::geom::px(look.pad_x, s), &l, s);
-        let clip = cx.painter.clip();
-        let mut text_clip = clip.intersect(&inner);
-        text_clip.x1 = text_clip.x1.min(inner.x1 - arrow_w);
-        cx.painter.set_clip(text_clip);
-        cx.painter.text(cx.text, &l, tx, ty, look.fg);
-        cx.painter.set_clip(clip);
-
-        let ah = arrow_w / 2;
-        let area = crate::geom::PxRect::new(
-            inner.x1 - arrow_w - ah / 2,
-            inner.y0 + (inner.h() - ah) / 2,
-            inner.x1 - ah / 2,
-            inner.y0 + (inner.h() - ah) / 2 + ah,
-        );
-        self.arrow.draw(cx.painter, area, look.fg, None, |w, h| {
-            let mut pb = tiny_skia::PathBuilder::new();
-            pb.move_to(0.0, 0.0);
-            pb.line_to(w, 0.0);
-            pb.line_to(w / 2.0, h);
-            pb.close();
-            pb.finish()
-        });
+        let text = self
+            .selected
+            .and_then(|i| self.items.get(i))
+            .map_or("", String::as_str);
+        self.dropdown.paint(cx, text, None);
     }
 
     fn input(&mut self, cx: &mut Cx<'_>, ev: &Input) -> bool {
-        match ev {
-            Input::PointerEnter | Input::PointerLeave => {
-                cx.repaint();
-                false
-            }
-            Input::Press {
-                button: BUTTON_LEFT,
-                ..
-            } => {
-                let again = self.dismissed.is_some_and(|t| t.elapsed() < REOPEN_GUARD);
-                if !self.open && !again {
-                    self.open(cx);
-                }
+        match self.dropdown.handle(cx, ev) {
+            Step::Open => {
+                self.open(cx);
                 true
             }
-            Input::Release {
-                button: BUTTON_LEFT,
-                ..
-            } => true,
-            Input::Popup(r) => {
-                self.open = false;
-                match r {
-                    PopupResult::Index(i) => self.choose(cx, *i),
-                    _ => {
-                        self.dismissed = Some(Instant::now());
-                        cx.repaint();
+            Step::Choose(i) => {
+                self.choose(cx, i);
+                true
+            }
+            Step::Used => true,
+            Step::Ignored => match ev {
+                Input::Key(k) if !k.mods.ctrl && !k.mods.alt => {
+                    match step_index(k.key, self.selected, self.items.len()) {
+                        Some(t) => {
+                            self.choose(cx, t);
+                            true
+                        }
+                        None => false,
                     }
                 }
-                true
-            }
-            Input::Key(k) if !k.mods.ctrl => {
-                let n = self.items.len();
-                let open_key = matches!(k.key, Key::Enter | Key::Space | Key::F(4))
-                    || (k.key == Key::Down && k.mods.alt);
-                if open_key && !k.mods.shift {
-                    self.open(cx);
-                    return true;
-                }
-                if k.mods.alt || n == 0 {
-                    return false;
-                }
-                let cur = self.selected;
-                let t = match k.key {
-                    Key::Up => cur.map_or(0, |c| c.saturating_sub(1)),
-                    Key::Down => cur.map_or(0, |c| (c + 1).min(n - 1)),
-                    Key::Home => 0,
-                    Key::End => n - 1,
-                    _ => return false,
-                };
-                self.choose(cx, t);
-                true
-            }
-            Input::FocusIn | Input::FocusOut => {
-                cx.repaint();
-                false
-            }
-            _ => false,
+                _ => false,
+            },
         }
     }
 

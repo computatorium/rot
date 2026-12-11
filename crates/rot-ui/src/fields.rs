@@ -8,7 +8,9 @@ use crate::file_dialog::FileDialog;
 use crate::layout::{Layout, Space};
 use crate::ui::Ui;
 use crate::widget::{Container, Event, Id, WidgetId};
-use crate::widgets::{Button, ButtonStyle, Checkbox, ColorButton, ComboBox, Label, SpinBox};
+use crate::widgets::{
+    Button, ButtonStyle, Checkbox, ColorButton, ComboBox, FontPicker, Label, SpinBox,
+};
 use crate::{DialogId, Rgba};
 
 const PICK_FILE: &str = "Choose a file\u{2026}";
@@ -240,19 +242,7 @@ pub enum Field {
     Path(PathField),
     Color(ColorField),
     Time(TimeField),
-}
-
-fn font_entries(ui: &Ui, mono: bool) -> Vec<(String, String)> {
-    let mut text = ui.env().text.borrow_mut();
-    let families = if mono {
-        text.monospace_families()
-    } else {
-        text.families()
-    };
-    families
-        .into_iter()
-        .map(|f| (f.name.clone(), f.name))
-        .collect()
+    Font(Id<FontPicker>),
 }
 
 impl Field {
@@ -279,10 +269,11 @@ impl Field {
                 value,
                 CURRENT,
             )),
-            Ty::Font { mono } => {
-                let entries = font_entries(ui, *mono);
-                Field::Names(Names::add(ui, parent, entries, None, value, NOT_INSTALLED))
-            }
+            Ty::Font { mono } => Field::Font(ui.add(
+                parent,
+                FontPicker::new(value).monospace(*mono),
+                Layout::default().grow(1.0),
+            )),
             Ty::Pick { source, named } => Field::Names(Names::add(
                 ui,
                 parent,
@@ -315,6 +306,7 @@ impl Field {
             Field::Path(p) => p.pick.id(),
             Field::Color(c) => c.button.id(),
             Field::Time(t) => t.hour.id(),
+            Field::Font(f) => f.id(),
         }
     }
 
@@ -326,6 +318,7 @@ impl Field {
                 c.button.id() == id || c.named.as_ref().is_some_and(|(k, _)| k.id() == id)
             }
             Field::Time(t) => t.hour.id() == id || t.minute.id() == id,
+            Field::Font(f) => f.id() == id,
         }
     }
 
@@ -335,6 +328,7 @@ impl Field {
             Field::Path(p) => Some(p.value.borrow().clone()),
             Field::Color(c) => c.value(ui),
             Field::Time(t) => t.value(ui),
+            Field::Font(f) => ui.get(*f).map(|p| p.value().to_string()),
         }
     }
 
@@ -344,6 +338,9 @@ impl Field {
             Field::Path(p) => p.show(ui, value),
             Field::Color(c) => c.set(ui, value),
             Field::Time(t) => t.set(ui, value),
+            Field::Font(f) => {
+                ui.update(*f, |p| p.set_value(value));
+            }
         }
     }
 
@@ -374,6 +371,7 @@ impl Field {
                 Some(true)
             }
             (Field::Color(c), Event::Changed(id)) if *id == c.button.id() => Some(true),
+            (Field::Font(f), Event::Changed(id)) if *id == f.id() => Some(true),
             (Field::Time(t), Event::Changed(id)) if *id == t.hour.id() || *id == t.minute.id() => {
                 Some(true)
             }

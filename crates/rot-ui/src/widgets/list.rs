@@ -15,6 +15,8 @@ pub struct ListRow {
 
     pub icon: Option<String>,
 
+    pub family: Option<String>,
+
     pub marks: Vec<std::ops::Range<usize>>,
 }
 
@@ -25,8 +27,13 @@ impl ListRow {
             detail: None,
             sub: None,
             icon: None,
+            family: None,
             marks: Vec::new(),
         }
+    }
+    pub fn family(mut self, family: impl Into<String>) -> ListRow {
+        self.family = Some(family.into());
+        self
     }
     pub fn marks(mut self, marks: Vec<std::ops::Range<usize>>) -> ListRow {
         self.marks = marks;
@@ -262,6 +269,7 @@ impl Widget for List {
         self.detail_face
             .sync(st, |b, _| b.clone().with_align(Align::Start));
         let st_detail = self.detail_face.get(st, 0);
+        let ring = cx.focused && cx.window_focused;
         for i in first..last {
             let y0 = cx.bounds.y0 + i as f32 * self.row_h - self.offset;
             let rb = Bounds::new(cx.bounds.x0, y0, cx.bounds.x1 - bar_l, y0 + self.row_h);
@@ -286,7 +294,14 @@ impl Widget for List {
                 cx.painter.fill(rp, bg);
             }
             let Some(row) = self.rows.get(i) else { break };
-            let title = cx.text.layout_cached(&row.text, st, None, s);
+            let title = match &row.family {
+                Some(f) => {
+                    let mut face = st.clone();
+                    face.families.insert(0, f.clone());
+                    cx.text.layout_cached(&row.text, &face, None, s)
+                }
+                None => cx.text.layout_cached(&row.text, st, None, s),
+            };
             let detail = row
                 .detail
                 .as_deref()
@@ -330,8 +345,19 @@ impl Widget for List {
                 let (sx, sy) = super::text_origin(lower, rp, lead, l, s);
                 cx.painter.text(cx.text, l, sx, sy, muted);
             }
+            if ring && selected {
+                cx.painter.set_clip(list_clip.intersect(&rp));
+                let fw = cx.line(cx.theme.metrics.border);
+                cx.painter.frame(rp.inset(fw), fw, look.selection_text);
+            }
         }
         cx.painter.set_clip(clip);
+        if ring {
+            cx.painter.set_clip(list_clip);
+            cx.painter
+                .frame(cx.px, cx.line(cx.theme.metrics.border), look.focus);
+            cx.painter.set_clip(clip);
+        }
         if overflow {
             let w = px(cx.theme.metrics.scrollbar, s);
             let strip = PxRect::new(cx.px.x1 - w, cx.px.y0, cx.px.x1, cx.px.y1);

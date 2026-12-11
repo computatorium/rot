@@ -192,6 +192,10 @@ pub enum TextRole {
     Mono,
 }
 
+pub(crate) const TEXT_CONTRAST: f64 = 4.5;
+
+pub(crate) const INDICATOR_CONTRAST: f64 = 3.0;
+
 pub const WEIGHT_REGULAR: f32 = 400.0;
 
 pub const WEIGHT_STRONG: f32 = 600.0;
@@ -247,6 +251,62 @@ impl<'de> Deserialize<'de> for AccentSetting {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
         s.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NamedAccent {
+    pub name: &'static str,
+    pub color: Rgba,
+}
+
+pub(crate) const ACCENTS: [NamedAccent; 9] = [
+    NamedAccent {
+        name: "blue",
+        color: Rgba::rgb(0x35, 0x84, 0xe4),
+    },
+    NamedAccent {
+        name: "teal",
+        color: Rgba::rgb(0x21, 0x90, 0xa4),
+    },
+    NamedAccent {
+        name: "green",
+        color: Rgba::rgb(0x3a, 0x94, 0x4a),
+    },
+    NamedAccent {
+        name: "yellow",
+        color: Rgba::rgb(0xc8, 0x88, 0x00),
+    },
+    NamedAccent {
+        name: "orange",
+        color: Rgba::rgb(0xed, 0x5b, 0x00),
+    },
+    NamedAccent {
+        name: "red",
+        color: Rgba::rgb(0xe6, 0x2d, 0x42),
+    },
+    NamedAccent {
+        name: "pink",
+        color: Rgba::rgb(0xd5, 0x61, 0x99),
+    },
+    NamedAccent {
+        name: "purple",
+        color: Rgba::rgb(0x91, 0x41, 0xac),
+    },
+    NamedAccent {
+        name: "slate",
+        color: Rgba::rgb(0x6f, 0x83, 0x96),
+    },
+];
+
+impl NamedAccent {
+    pub fn nearest_name(c: Rgba) -> &'static str {
+        let d = |x: u8, y: u8| (i32::from(x) - i32::from(y)).pow(2);
+        let distance = |a: &NamedAccent| d(c.r, a.color.r) + d(c.g, a.color.g) + d(c.b, a.color.b);
+        ACCENTS
+            .iter()
+            .min_by_key(|a| distance(a))
+            .map_or("blue", |a| a.name)
     }
 }
 
@@ -330,11 +390,17 @@ impl Tokens {
             .clone();
 
         if let Some(AccentSetting::Color(c)) = overrides.accent {
-            colors.accent = c;
-            colors.focused = c;
-            colors.accent_text = Rgba::text_on(&c, &[colors.background, colors.text], 4.5);
+            let ring = c
+                .ensure_contrast(&colors.background, INDICATOR_CONTRAST)
+                .ensure_contrast(&colors.surface, INDICATOR_CONTRAST);
+            colors.accent = ring;
+            colors.focused = ring;
+            colors.accent_text =
+                Rgba::text_on(&ring, &[colors.background, colors.text], TEXT_CONTRAST);
         }
-        let accent_fg = colors.accent.ensure_contrast(&colors.background, 4.5);
+        let accent_fg = colors
+            .accent
+            .ensure_contrast(&colors.background, TEXT_CONTRAST);
 
         let mut typography = Typography::default();
         if let Some(f) = &overrides.font {

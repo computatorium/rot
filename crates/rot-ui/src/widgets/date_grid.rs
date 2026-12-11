@@ -80,7 +80,7 @@ impl GridGeometry {
 
     fn edge_x(&self, i: usize) -> f32 {
         let x0 = self.bounds.x0 + self.weeks_w;
-        x0 + (self.bounds.x1 - x0) * i as f32 / 7.0
+        x0 + (self.bounds.x1 - x0) * i as f32 / DAYS
     }
 
     fn edge_y(&self, i: usize) -> f32 {
@@ -118,7 +118,7 @@ impl GridGeometry {
     pub fn header(&self) -> (Bounds, Bounds, Bounds) {
         let b = self.bounds;
         let (y0, y1) = (b.y0, b.y0 + self.header_h);
-        let side = self.header_h.min(b.w() / 3.0);
+        let side = self.header_h.min(b.w() / HEADER_ARROW_SHARE);
         (
             Bounds::new(b.x0, y0, b.x0 + side, y1),
             Bounds::new(b.x1 - side, y0, b.x1, y1),
@@ -171,6 +171,12 @@ pub struct DateGrid {
 
     last: Option<GridGeometry>,
 }
+
+const COMPACT_CELL_W: f32 = 1.25;
+const CELL_W: f32 = 3.0;
+const CELL_H: f32 = 2.5;
+const HEADER_ARROW_SHARE: f32 = 3.0;
+const DAYS: f32 = 7.0;
 
 const NUMBERS: [&str; 54] = [
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
@@ -339,12 +345,12 @@ impl Widget for DateGrid {
         let m = cx.theme.metrics;
         let g = self.geometry(Bounds::from_size(0.0, 0.0), &m);
         let (cw, ch) = if self.compact {
-            (m.control_h * 1.25, m.control_h)
+            (m.control_h * COMPACT_CELL_W, m.control_h)
         } else {
-            (m.control_h * 3.0, m.control_h * 2.5)
+            (m.control_h * CELL_W, m.control_h * CELL_H)
         };
         Measured::from((
-            g.weeks_w + cw * 7.0,
+            g.weeks_w + cw * DAYS,
             g.header_h + g.names_h + ch * WEEKS as f32,
         ))
     }
@@ -355,7 +361,7 @@ impl Widget for DateGrid {
         let s = cx.scale;
         let g = self.geometry(cx.bounds, &m);
         self.last = Some(g);
-        let lw = cx.line(1.0);
+        let lw = cx.line(m.border);
         let pad = crate::geom::px(m.xs, s);
         if let Some(bg) = look.bg {
             cx.painter.fill(cx.px, bg);

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::color::Rgba;
 use crate::error::ThemeError;
 use crate::scheme::Scheme;
-use crate::tokens::Mode;
+use crate::tokens::{INDICATOR_CONTRAST, Mode, TEXT_CONTRAST};
 
 pub const PALETTE_SCHEMA: u32 = 1;
 
@@ -155,13 +155,18 @@ impl Palette {
         let black = Rgba::BLACK;
         let white = Rgba::WHITE;
 
-        let both = |fg: Rgba| fg.ensure_contrast(&bg, 4.5).ensure_contrast(&surface, 4.5);
+        let at = |fg: Rgba, min: f64| fg.ensure_contrast(&bg, min).ensure_contrast(&surface, min);
+        let both = |fg: Rgba| at(fg, TEXT_CONTRAST);
         let text = both(c("base05")?);
         let muted = both(c("base04")?);
-        let accent = c("base0D")?.ensure_contrast(&bg, 3.0);
-        let on = |state: Rgba| Rgba::text_on(&state, &[bg, text], 4.5);
-        let (urgent, warning, success, info) =
-            (c("base08")?, c("base0A")?, c("base0B")?, c("base0C")?);
+        let accent = at(c("base0D")?, INDICATOR_CONTRAST);
+        let on = |state: Rgba| Rgba::text_on(&state, &[bg, text], TEXT_CONTRAST);
+        let (urgent, warning, success, info) = (
+            both(c("base08")?),
+            both(c("base0A")?),
+            both(c("base0B")?),
+            both(c("base0C")?),
+        );
 
         let bright = |normal: &str, bright: &str| -> Result<Rgba, ThemeError> {
             if scheme.has_base24() {
@@ -205,7 +210,7 @@ impl Palette {
             text,
             muted,
             separator: c("base02")?.ensure_contrast(&bg, 1.2),
-            unfocused: c("base03")?.ensure_contrast(&bg, 3.0),
+            unfocused: at(c("base03")?, INDICATOR_CONTRAST),
             focused: accent,
             accent,
             accent_text: on(accent),

@@ -467,7 +467,11 @@ impl Mark {
             .iter()
             .map(|r| Span::new(r.clone()).background(bg).color(fg))
             .collect();
-        ui.add(row, Label::new(text).spans(spans), Layout::default());
+        ui.add(
+            row,
+            Label::new(text).spans(spans).wrap(true),
+            Layout::default(),
+        );
         Mark { dot, reset: None }
     }
 

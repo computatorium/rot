@@ -9,8 +9,6 @@ pub struct ScrollBar {
     viewport: f32,
     offset: f32,
 
-    line: f32,
-
     grab: Option<i32>,
 
     geom: Option<(PxRect, Thumb)>,
@@ -29,7 +27,6 @@ impl ScrollBar {
             content: 0.0,
             viewport: 0.0,
             offset: 0.0,
-            line: 20.0,
             grab: None,
             geom: None,
         }
@@ -40,10 +37,6 @@ impl ScrollBar {
         self.viewport = viewport.max(0.0);
         self.offset = self.offset.clamp(0.0, self.max_offset());
         before != (self.content, self.viewport, self.offset)
-    }
-    pub fn set_line(&mut self, line: f32) -> bool {
-        let line = line.max(1.0);
-        std::mem::replace(&mut self.line, line) != line
     }
     pub fn offset(&self) -> f32 {
         self.offset
@@ -120,7 +113,7 @@ impl Widget for ScrollBar {
                         let o = scrollbar::page_to(
                             self.offset,
                             self.viewport,
-                            self.line,
+                            cx.theme.metrics.control_h,
                             self.max_offset(),
                             p,
                         );
