@@ -1,5 +1,5 @@
 component = "shell"
-schema = 2
+schema = 3
 title = "Panel and notifications"
 
 [[group]]
@@ -9,10 +9,6 @@ title = "Panel"
 [[group]]
 id = "launcher"
 title = "Launcher"
-
-[[group]]
-id = "power"
-title = "Power menu"
 
 [[group]]
 id = "clock"
@@ -101,8 +97,8 @@ help = "The screens that get a panel. Leave empty for every screen."
 path = "bar.left"
 group = "bar"
 type = "list"
-item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
-default = ["tags", "title"]
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Session menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
+default = ["launcher", "tags", "title"]
 label = "Left of the panel"
 keywords = ["widgets", "layout", "modules", "panel"]
 help = "The modules at the left edge, in order. A module can appear once in the whole panel."
@@ -111,7 +107,7 @@ help = "The modules at the left edge, in order. A module can appear once in the 
 path = "bar.center"
 group = "bar"
 type = "list"
-item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Session menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
 default = ["clock"]
 label = "Middle of the panel"
 keywords = ["widgets", "layout", "modules", "panel"]
@@ -121,8 +117,8 @@ help = "The modules in the middle, in order."
 path = "bar.right"
 group = "bar"
 type = "list"
-item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Power menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
-default = ["tray", "volume", "network", "battery", "notifications"]
+item = { type = "choice", choices = [["tags", "Workspaces"], ["title", "Window title"], ["clock", "Clock"], ["battery", "Battery"], ["volume", "Volume"], ["network", "Network"], ["bluetooth", "Bluetooth"], ["tray", "Tray"], ["taskbar", "Window list"], ["launcher", "Launcher button"], ["power", "Session menu"], ["brightness", "Brightness"], ["media", "Media player"], ["keyboard", "Keyboard layout"], ["notifications", "Notification centre"]] }
+default = ["tray", "volume", "network", "battery", "notifications", "power"]
 label = "Right of the panel"
 keywords = ["widgets", "layout", "modules", "panel", "tray"]
 help = "The modules at the right edge, in order."
@@ -293,46 +289,6 @@ label = "Launcher command"
 keywords = ["app launcher", "run", "start menu"]
 advanced = true
 help = "The command the launcher button runs."
-
-[[key]]
-path = "power.lock"
-group = "power"
-type = "string"
-default = "loginctl lock-session"
-label = "Lock command"
-keywords = ["shutdown", "session", "lock screen"]
-advanced = true
-help = "Run by the Lock entry of the power menu."
-
-[[key]]
-path = "power.suspend"
-group = "power"
-type = "string"
-default = "systemctl suspend"
-label = "Suspend command"
-keywords = ["shutdown", "sleep", "session"]
-advanced = true
-help = "Run by the Suspend entry of the power menu."
-
-[[key]]
-path = "power.reboot"
-group = "power"
-type = "string"
-default = "systemctl reboot"
-label = "Restart command"
-keywords = ["shutdown", "restart", "session"]
-advanced = true
-help = "Run by the Restart entry of the power menu."
-
-[[key]]
-path = "power.poweroff"
-group = "power"
-type = "string"
-default = "systemctl poweroff"
-label = "Shut down command"
-keywords = ["shutdown", "power off", "session"]
-advanced = true
-help = "Run by the Shut down entry of the power menu."
 
 [[key]]
 path = "notifications.muted"

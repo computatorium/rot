@@ -105,9 +105,11 @@ pub fn start(waker: Waker) {
         .spawn(move || {
             let cancel = CancelToken::new();
             loop {
-                for kind in ["keyboard", "capture"] {
-                    let request = if kind == "capture" { "capturing" } else { kind };
-                    if let Ok(data) = wm::request(json!({"request": request})) {
+                for (kind, request) in [
+                    ("keyboard", wm::Request::Keyboard {}),
+                    ("capture", wm::Request::Capturing {}),
+                ] {
+                    if let Ok(data) = wm::request(&request) {
                         let ev = json!({"event": kind, "data": data});
                         if let Some(e) = parse(&ev) {
                             waker.send(Msg::Wm(Box::new(e)));
@@ -115,7 +117,13 @@ pub fn start(waker: Waker) {
                     }
                 }
                 let mut open = true;
-                let _ = wm::subscribe(&["menu", "switcher", "keyboard", "capture"], |v| {
+                let events = [
+                    wm::EventKind::Menu,
+                    wm::EventKind::Switcher,
+                    wm::EventKind::Keyboard,
+                    wm::EventKind::Capture,
+                ];
+                let _ = wm::subscribe(&events, |v| {
                     if let Some(e) = parse(&v) {
                         open = waker.send(Msg::Wm(Box::new(e)));
                     }

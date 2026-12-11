@@ -1,8 +1,8 @@
 use rot_core::schema::{PathKind, Ty};
 use rot_desktop::nm::Security;
 use rot_desktop::nm_conn as conn;
-use rot_desktop::nm_vpn as vpn;
 use rot_desktop::nm_eap::{Draft, Eap, Kind, Phase2, Validation};
+use rot_desktop::nm_vpn as vpn;
 use rot_sys::secret::Secret;
 use rot_ui::{DialogBody, DialogResult, DialogSpec};
 
@@ -26,7 +26,11 @@ pub enum Stage {
     Details,
 }
 
-fn choice<T: Copy>(all: &[T], name: impl Fn(T) -> &'static str, label: impl Fn(T) -> &'static str) -> Ty {
+fn choice<T: Copy>(
+    all: &[T],
+    name: impl Fn(T) -> &'static str,
+    label: impl Fn(T) -> &'static str,
+) -> Ty {
     Ty::Choice(
         all.iter()
             .map(|v| (name(*v).to_string(), label(*v).to_string()))
@@ -111,7 +115,13 @@ impl Flow {
     }
 
     pub fn spec(&self) -> DialogSpec {
-        spec(self.target.label(), self.stage, &self.draft, self.error.as_deref(), self.all_users)
+        spec(
+            self.target.label(),
+            self.stage,
+            &self.draft,
+            self.error.as_deref(),
+            self.all_users,
+        )
     }
 
     pub fn answer(mut self: Box<Flow>, mut r: DialogResult) -> Next {
@@ -245,8 +255,18 @@ fn details(mut s: DialogSpec, draft: &Draft) -> DialogSpec {
             .password_field(dialogs::PASSWORD, "Password");
     } else {
         s = s
-            .pick_field(CERT, "Client certificate", certificate(CERT_FILES), draft.client_cert.clone())
-            .pick_field(KEY, "Private key", certificate(KEY_FILES), draft.private_key.clone())
+            .pick_field(
+                CERT,
+                "Client certificate",
+                certificate(CERT_FILES),
+                draft.client_cert.clone(),
+            )
+            .pick_field(
+                KEY,
+                "Private key",
+                certificate(KEY_FILES),
+                draft.private_key.clone(),
+            )
             .password_field(KEY_PASSWORD, "Private key password (if it has one)");
     }
     match draft.validation {
@@ -256,7 +276,12 @@ fn details(mut s: DialogSpec, draft: &Draft) -> DialogSpec {
             draft.domain.clone(),
         ),
         Validation::CaFile => s
-            .pick_field(CA, "CA certificate", certificate(CERT_FILES), draft.ca_file.clone())
+            .pick_field(
+                CA,
+                "CA certificate",
+                certificate(CERT_FILES),
+                draft.ca_file.clone(),
+            )
             .text_field(DOMAIN, "Server name (optional)", draft.domain.clone()),
         Validation::Unvalidated => s,
     }
@@ -269,7 +294,10 @@ pub fn read_choice(r: &DialogResult, draft: &mut Draft) {
             draft.phase2 = kind.phase2().first().copied().unwrap_or(draft.phase2);
         }
     }
-    if let Some(v) = r.text(VALIDATION).and_then(|t| t.parse::<Validation>().ok()) {
+    if let Some(v) = r
+        .text(VALIDATION)
+        .and_then(|t| t.parse::<Validation>().ok())
+    {
         draft.validation = v;
     }
 }
@@ -322,7 +350,9 @@ impl VpnFlow {
         if !self.chosen {
             let s = DialogSpec::new(
                 "Add a VPN",
-                DialogBody::Text(note("Choose the kind of VPN your provider or employer uses.")),
+                DialogBody::Text(note(
+                    "Choose the kind of VPN your provider or employer uses.",
+                )),
             )
             .pick_field(
                 "vpn-kind",
@@ -343,12 +373,20 @@ impl VpnFlow {
         s = match d.kind {
             vpn::Kind::WireGuard => s
                 .text_field("port", "Server port", d.port.clone())
-                .text_field("addresses", "Tunnel address (such as 10.0.0.2/24)", d.addresses.clone())
+                .text_field(
+                    "addresses",
+                    "Tunnel address (such as 10.0.0.2/24)",
+                    d.addresses.clone(),
+                )
                 .text_field("dns", "DNS servers (optional)", d.dns.clone())
                 .password_field("private-key", "Your private key")
                 .text_field("peer-key", "Server public key", d.peer_key.clone())
                 .password_field("preshared-key", "Preshared key (optional)")
-                .text_field("allowed-ips", "Send through the tunnel", d.allowed_ips.clone())
+                .text_field(
+                    "allowed-ips",
+                    "Send through the tunnel",
+                    d.allowed_ips.clone(),
+                )
                 .text_field("mtu", "MTU (optional)", d.mtu.clone()),
             vpn::Kind::OpenVpn => s
                 .text_field("port", "Port (optional)", d.port.clone())
@@ -356,25 +394,62 @@ impl VpnFlow {
                 .pick_field(
                     "auth",
                     "Authentication",
-                    choice(vpn::OpenVpnAuth::ALL, vpn::OpenVpnAuth::name, vpn::OpenVpnAuth::label),
+                    choice(
+                        vpn::OpenVpnAuth::ALL,
+                        vpn::OpenVpnAuth::name,
+                        vpn::OpenVpnAuth::label,
+                    ),
                     d.openvpn_auth.name(),
                 )
                 .text_field("username", "User name", d.username.clone())
-                .pick_field("ca", "CA certificate (needed for certificate login)", certificate(CERT_FILES), d.ca.clone())
-                .pick_field("cert", "Client certificate", certificate(CERT_FILES), d.cert.clone())
+                .pick_field(
+                    "ca",
+                    "CA certificate (needed for certificate login)",
+                    certificate(CERT_FILES),
+                    d.ca.clone(),
+                )
+                .pick_field(
+                    "cert",
+                    "Client certificate",
+                    certificate(CERT_FILES),
+                    d.cert.clone(),
+                )
                 .pick_field("key", "Private key", certificate(KEY_FILES), d.key.clone())
-                .check_field("encrypted-key", "The private key has a password", d.encrypted_key),
+                .check_field(
+                    "encrypted-key",
+                    "The private key has a password",
+                    d.encrypted_key,
+                ),
             vpn::Kind::Ipsec => s
                 .pick_field(
                     "auth",
                     "Authentication",
-                    choice(vpn::IpsecAuth::ALL, vpn::IpsecAuth::name, vpn::IpsecAuth::label),
+                    choice(
+                        vpn::IpsecAuth::ALL,
+                        vpn::IpsecAuth::name,
+                        vpn::IpsecAuth::label,
+                    ),
                     d.ipsec_auth.name(),
                 )
                 .text_field("username", "User name", d.username.clone())
-                .pick_field("ca", "CA certificate (optional)", certificate(CERT_FILES), d.ca.clone())
-                .pick_field("cert", "Client certificate (certificate login)", certificate(CERT_FILES), d.cert.clone())
-                .pick_field("key", "Private key (certificate login)", certificate(KEY_FILES), d.key.clone()),
+                .pick_field(
+                    "ca",
+                    "CA certificate (optional)",
+                    certificate(CERT_FILES),
+                    d.ca.clone(),
+                )
+                .pick_field(
+                    "cert",
+                    "Client certificate (certificate login)",
+                    certificate(CERT_FILES),
+                    d.cert.clone(),
+                )
+                .pick_field(
+                    "key",
+                    "Private key (certificate login)",
+                    certificate(KEY_FILES),
+                    d.key.clone(),
+                ),
         };
         dialogs::with_buttons(s.check_field("all-users", ALL_USERS, d.all_users), "Add")
     }
@@ -413,10 +488,16 @@ impl VpnFlow {
             d.openvpn_auth = a.parse().unwrap_or(d.openvpn_auth);
             d.ipsec_auth = a.parse().unwrap_or(d.ipsec_auth);
         }
-        d.private_key = r.take_text("private-key").map_or_else(Secret::default, Secret::new);
-        d.preshared_key = r.take_text("preshared-key").map_or_else(Secret::default, Secret::new);
+        d.private_key = r
+            .take_text("private-key")
+            .map_or_else(Secret::default, Secret::new);
+        d.preshared_key = r
+            .take_text("preshared-key")
+            .map_or_else(Secret::default, Secret::new);
         match self.draft.clone().build() {
-            Ok(spec) => VpnNext::Run(Box::new(Op::VpnAdd { spec: Box::new(spec) })),
+            Ok(spec) => VpnNext::Run(Box::new(Op::VpnAdd {
+                spec: Box::new(spec),
+            })),
             Err(e) => {
                 self.error = Some(e.to_string());
                 VpnNext::Ask(self)
@@ -458,7 +539,11 @@ impl ConnFlow {
             .pick_field(
                 "metered",
                 "Data use",
-                choice(conn::Metered::ALL, conn::Metered::name, conn::Metered::label),
+                choice(
+                    conn::Metered::ALL,
+                    conn::Metered::name,
+                    conn::Metered::label,
+                ),
                 d.metered.name(),
             )
             .pick_field(
@@ -467,7 +552,11 @@ impl ConnFlow {
                 choice(conn::Method::ALL, conn::Method::name, conn::Method::label),
                 d.ipv4.method.name(),
             )
-            .text_field("address4", "IPv4 address with prefix (manual), such as 192.168.1.20/24", d.ipv4.address.clone())
+            .text_field(
+                "address4",
+                "IPv4 address with prefix (manual), such as 192.168.1.20/24",
+                d.ipv4.address.clone(),
+            )
             .text_field("gateway4", "IPv4 gateway (manual)", d.ipv4.gateway.clone())
             .pick_field(
                 "method6",
@@ -475,9 +564,17 @@ impl ConnFlow {
                 choice(conn::Method::ALL, conn::Method::name, conn::Method::label),
                 d.ipv6.method.name(),
             )
-            .text_field("address6", "IPv6 address with prefix (manual), such as fd00::20/64", d.ipv6.address.clone())
+            .text_field(
+                "address6",
+                "IPv6 address with prefix (manual), such as fd00::20/64",
+                d.ipv6.address.clone(),
+            )
             .text_field("gateway6", "IPv6 gateway (manual)", d.ipv6.gateway.clone())
-            .text_field("dns", "DNS servers (comma separated, empty for automatic)", d.dns.clone())
+            .text_field(
+                "dns",
+                "DNS servers (comma separated, empty for automatic)",
+                d.dns.clone(),
+            )
             .pick_field(
                 "mac",
                 "Hardware address",
@@ -485,7 +582,11 @@ impl ConnFlow {
                 d.mac.name(),
             )
             .text_field("mtu", "MTU (empty for automatic)", d.mtu.clone())
-            .text_field("pac", "Proxy auto-config address (empty for none)", d.pac.clone());
+            .text_field(
+                "pac",
+                "Proxy auto-config address (empty for none)",
+                d.pac.clone(),
+            );
         dialogs::with_buttons(s, "Save")
     }
 

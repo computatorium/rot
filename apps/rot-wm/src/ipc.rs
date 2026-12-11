@@ -4,60 +4,28 @@ use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub const VERSION: u64 = 1;
+pub use rot_desktop::wm::VERSION;
 
 pub const MAX_MESSAGE: usize = 64 * 1024;
 
 pub const MAX_QUEUED: usize = 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(tag = "request", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Request {
-    Version {},
-    Outputs {},
-    Windows {},
-    Tags {},
-    Keyboard {},
-    Capturing {},
-    Action { action: String },
-    Subscribe { events: Vec<EventKind> },
-}
+pub use rot_desktop::wm::{EventKind, Request};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum EventKind {
-    Focus,
-
-    Window,
-
-    Tags,
-
-    Outputs,
-
-    Menu,
-
-    Switcher,
-
-    Keyboard,
-
-    Capture,
-}
-
-impl EventKind {
-    fn bit(self) -> u8 {
-        match self {
-            EventKind::Focus => 1,
-            EventKind::Window => 2,
-            EventKind::Tags => 4,
-            EventKind::Outputs => 8,
-            EventKind::Menu => 16,
-            EventKind::Switcher => 32,
-            EventKind::Keyboard => 64,
-            EventKind::Capture => 128,
-        }
+fn bit(k: EventKind) -> u16 {
+    match k {
+        EventKind::Focus => 1,
+        EventKind::Window => 2,
+        EventKind::Tags => 4,
+        EventKind::Outputs => 8,
+        EventKind::Menu => 16,
+        EventKind::Switcher => 32,
+        EventKind::Keyboard => 64,
+        EventKind::Capture => 128,
+        EventKind::Shortcut => 256,
     }
 }
 
@@ -95,6 +63,10 @@ pub fn parse_request(line: &str) -> Result<Request, ParseError> {
 
 pub fn reply_ok(data: Value) -> String {
     json!({"v": VERSION, "ok": true, "data": data}).to_string()
+}
+
+pub fn reply(data: &impl serde::Serialize) -> String {
+    reply_ok(serde_json::to_value(data).unwrap_or(Value::Null))
 }
 
 pub fn reply_err(msg: &str) -> String {
@@ -211,8 +183,9 @@ pub struct Client {
     pub stream: UnixStream,
     pub framer: Framer,
     pub out: OutQueue,
-    subscriptions: u8,
+    subscriptions: u16,
     pub token: Option<calloop::RegistrationToken>,
+    pub portal: bool,
 }
 
 impl Client {
@@ -223,17 +196,18 @@ impl Client {
             out: OutQueue::default(),
             subscriptions: 0,
             token: None,
+            portal: false,
         }
     }
 
     pub fn subscribe(&mut self, kinds: &[EventKind]) {
         for k in kinds {
-            self.subscriptions |= k.bit();
+            self.subscriptions |= bit(*k);
         }
     }
 
     pub fn subscribed(&self, k: EventKind) -> bool {
-        self.subscriptions & k.bit() != 0
+        self.subscriptions & bit(k) != 0
     }
 
     pub fn read_lines(&mut self) -> Result<Vec<String>, String> {

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Keyboard Shortcuts
+Comment=The key bindings of the Rot desktop, searchable
+Exec=rot-shell msg bindings
+TryExec=rot-shell
+Icon=preferences-desktop-keyboard-shortcuts
+Terminal=false
+Categories=Settings;
+Keywords=keys;bindings;hotkeys;cheat sheet;help;super;
+StartupNotify=false

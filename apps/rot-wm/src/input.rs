@@ -32,7 +32,7 @@ use tracing::warn;
 
 use crate::action::{Action, Mods, normalize};
 use crate::config::FocusPolicy;
-use crate::state::Rot;
+use crate::state::{Rot, SuperTap};
 
 pub const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
@@ -44,6 +44,8 @@ enum KeyAction {
     SwitcherCancel,
 
     Relock,
+
+    Shortcut(crate::grabs::Hit, bool),
 }
 
 pub struct Swipe {
@@ -60,6 +62,16 @@ impl Rot {
             let seat = self.c.seat.clone();
             self.c.idle_notifier.notify_activity(&seat);
             self.activity();
+        }
+        if !matches!(
+            event,
+            InputEvent::Keyboard { .. }
+                | InputEvent::PointerMotion { .. }
+                | InputEvent::PointerMotionAbsolute { .. }
+                | InputEvent::DeviceAdded { .. }
+                | InputEvent::DeviceRemoved { .. }
+        ) {
+            self.c.super_tap = SuperTap::Idle;
         }
         match event {
             InputEvent::Keyboard { event } => self.on_key::<I>(event),
@@ -522,6 +534,11 @@ impl Rot {
         });
         let has_inhibitor = inhibitor.is_some();
         let inhibited = inhibitor.as_ref().is_some_and(|i| i.is_active());
+        let shielded = kb
+            .current_focus()
+            .is_some_and(|f| crate::protocols::protected_surface(f.surface()));
+        let tap_ok = !self.c.config.raw.accessibility.sticky_keys
+            && !self.c.seat.get_pointer().is_some_and(|p| p.is_grabbed());
         let result = kb.input_from_source(
             source,
             self,
@@ -530,8 +547,22 @@ impl Rot {
             serial,
             time,
             |rot, mods, handle| {
+                let logo_key = matches!(handle.modified_sym(), Keysym::Super_L | Keysym::Super_R);
+                rot.c.super_tap = match (state, logo_key, rot.c.super_tap) {
+                    (KeyState::Pressed, true, _)
+                        if tap_ok && !(mods.ctrl || mods.alt || mods.shift) =>
+                    {
+                        SuperTap::Armed
+                    }
+                    (KeyState::Released, true, SuperTap::Armed) => SuperTap::Fire,
+                    _ => SuperTap::Idle,
+                };
                 if state == KeyState::Released {
                     rot.c.shell.note_modifiers(mods);
+                    if let Some(hit) = rot.c.grabs.release(code.raw()) {
+                        rot.c_suppressed_remove(code.raw());
+                        return FilterResult::Intercept(Some(KeyAction::Shortcut(hit, false)));
+                    }
                     if rot.c_suppressed_remove(code.raw()) {
                         return FilterResult::Intercept(None);
                     }
@@ -586,6 +617,10 @@ impl Rot {
                         rot.c_suppressed_add(code.raw());
                         return FilterResult::Intercept(Some(KeyAction::Run(a)));
                     }
+                    if !shielded && let Some(hit) = rot.c.grabs.press(code.raw(), m, s) {
+                        rot.c_suppressed_add(code.raw());
+                        return FilterResult::Intercept(Some(KeyAction::Shortcut(hit, true)));
+                    }
                 }
                 FilterResult::Forward
             },
@@ -599,6 +634,7 @@ impl Rot {
             Some(KeyAction::SwitchVt(vt)) if !from_virtual => self.backend.change_vt(vt),
             Some(KeyAction::SwitchVt(_)) => {}
             Some(KeyAction::Relock) => self.spawn_lock(),
+            Some(KeyAction::Shortcut(hit, pressed)) => self.c.shortcut(hit, pressed),
             Some(KeyAction::SwitcherCancel) => self.switcher_cancel(),
             Some(KeyAction::ToggleInhibit) => {
                 if let Some(i) = inhibitor {
@@ -614,6 +650,15 @@ impl Rot {
                 }
             }
             None => {}
+        }
+        if self.c.super_tap == SuperTap::Fire {
+            self.c.super_tap = SuperTap::Idle;
+            let open = !self.c.lock.is_locked() && !inhibited;
+            if let Some(a) = self.c.config.super_tap.clone().filter(|_| open)
+                && let Err(e) = self.run(a)
+            {
+                warn!("super tap action failed: {e}");
+            }
         }
         if self.c.shell.take_release() {
             self.switcher_commit();

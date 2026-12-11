@@ -195,7 +195,12 @@ impl Draft {
             metered: p.metered,
             ipv4: Family::of(&p.ipv4),
             ipv6: Family::of(&p.ipv6),
-            dns: p.dns.iter().map(IpAddr::to_string).collect::<Vec<_>>().join(", "),
+            dns: p
+                .dns
+                .iter()
+                .map(IpAddr::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
             mac: p.mac,
             mtu: p.mtu.map(|m| m.to_string()).unwrap_or_default(),
             pac: p.pac.clone().unwrap_or_default(),
@@ -273,7 +278,11 @@ fn read_props(s: &Dict) -> Option<(Props, bool)> {
         "802-3-ethernet" => false,
         _ => return None,
     };
-    let link = s.get(if wifi { "802-11-wireless" } else { "802-3-ethernet" });
+    let link = s.get(if wifi {
+        "802-11-wireless"
+    } else {
+        "802-3-ethernet"
+    });
     let (ipv4, mut dns) = read_ip(s, "ipv4");
     let (ipv6, dns6) = read_ip(s, "ipv6");
     dns.extend(dns6);
@@ -290,7 +299,9 @@ fn read_props(s: &Dict) -> Option<(Props, bool)> {
             ipv6,
             dns,
             mac,
-            mtu: link.and_then(|l| number::<u32>(l, "mtu")).filter(|m| *m > 0),
+            mtu: link
+                .and_then(|l| number::<u32>(l, "mtu"))
+                .filter(|m| *m > 0),
             pac: s
                 .get("proxy")
                 .filter(|p| number::<i32>(p, "method") == Some(1))
@@ -435,7 +446,9 @@ pub async fn apply(conn: &Connection, uuid: &str, p: &Props) -> Result<(), ConnE
         .call("GetConnectionByUuid", &(uuid,))
         .await
         .map_err(|_| ConnError::Gone)?;
-    let c = proxy(conn, path.as_str(), I_CONNECTION).await.map_err(bus)?;
+    let c = proxy(conn, path.as_str(), I_CONNECTION)
+        .await
+        .map_err(bus)?;
     let mut current: Dict = c.call("GetSettings", &()).await.map_err(bus)?;
     for name in SECRET_SETTINGS {
         if current.contains_key(*name)
@@ -480,7 +493,10 @@ pub fn hotspot_settings(ssid: &str, password: &Secret) -> Result<Settings, ConnE
                 ("type", Value::from("802-11-wireless")),
                 ("id", Value::from(HOTSPOT_ID)),
                 ("autoconnect", Value::from(false)),
-                ("permissions", Value::from(vec![format!("user:{}:", current_user())])),
+                (
+                    "permissions",
+                    Value::from(vec![format!("user:{}:", current_user())]),
+                ),
             ]),
         ),
         (

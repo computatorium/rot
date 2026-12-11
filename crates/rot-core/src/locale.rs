@@ -771,6 +771,10 @@ pub fn strftime(at: &Zoned, pattern: &str) -> String {
     locale().strftime_zoned(pattern, at)
 }
 
+pub fn unix_millis() -> u64 {
+    u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or(0)
+}
+
 pub fn utc_stamp() -> String {
     strftime(
         &jiff::Timestamp::now().to_zoned(TimeZone::UTC),

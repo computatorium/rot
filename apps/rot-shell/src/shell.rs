@@ -1,6 +1,9 @@
 use crate::config::{Config, Module};
 use crate::notify::{Queue, QueueConfig};
-use crate::sys::{Backlight, Battery, Bt, Net, Track, Vol};
+use rot_desktop::bluez::BtState;
+
+use crate::quick::Detail;
+use crate::sys::{Backlight, Battery, Net, Track, Vol};
 use crate::tray::Item;
 use crate::wmlink::{Capturing, Layouts};
 
@@ -10,7 +13,8 @@ pub struct Model {
     pub battery: Option<Battery>,
     pub volume: Option<Vol>,
     pub net: Net,
-    pub bluetooth: Option<Bt>,
+    pub bluetooth: Option<BtState>,
+    pub detail: Detail,
     pub clock_text: String,
     pub tray: Vec<Item>,
     pub brightness: Option<Backlight>,
@@ -44,6 +48,7 @@ impl Model {
             volume: None,
             net: Net::UNAVAILABLE,
             bluetooth: None,
+            detail: Detail::default(),
             clock_text: String::new(),
             tray: Vec::new(),
             brightness: None,

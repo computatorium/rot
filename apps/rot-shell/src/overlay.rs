@@ -13,7 +13,7 @@ use crate::notes;
 use crate::notify::Queue;
 use crate::wmlink::{MenuOpen, Switch, WinInfo};
 
-pub const POPUP: &str = "rot-shell-popup";
+pub use rot_desktop::wm::POPUP_NAMESPACE as POPUP;
 
 pub(crate) fn spec(
     namespace: &str,

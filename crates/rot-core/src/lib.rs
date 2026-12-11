@@ -29,6 +29,7 @@ pub mod recent;
 pub mod recur;
 pub mod schema;
 pub mod service;
+pub mod shortcuts;
 pub mod snapshot;
 pub mod state;
 pub mod step;

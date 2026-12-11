@@ -345,7 +345,9 @@ pub fn random_password(len: usize) -> Option<Secret> {
         rustix::rand::getrandom(&mut *bytes, rustix::rand::GetRandomFlags::empty()).ok()?;
         for b in bytes.iter() {
             if out.len() < len && usize::from(*b) < limit {
-                out.push(char::from(*PASSWORD_ALPHABET.get(usize::from(*b) % PASSWORD_ALPHABET.len())?));
+                out.push(char::from(
+                    *PASSWORD_ALPHABET.get(usize::from(*b) % PASSWORD_ALPHABET.len())?,
+                ));
             }
         }
     }

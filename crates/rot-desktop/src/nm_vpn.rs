@@ -386,9 +386,16 @@ fn vpn_section(service: &str, data: Data) -> Section {
 }
 
 fn ip_section(addresses: &[Cidr], dns: &[IpAddr], v6: bool, routes_default: bool) -> Section {
-    let mine: Vec<&Cidr> = addresses.iter().filter(|a| a.addr.is_ipv6() == v6).collect();
+    let mine: Vec<&Cidr> = addresses
+        .iter()
+        .filter(|a| a.addr.is_ipv6() == v6)
+        .collect();
     if mine.is_empty() {
-        let method = if routes_default { "link-local" } else { "disabled" };
+        let method = if routes_default {
+            "link-local"
+        } else {
+            "disabled"
+        };
         return Section::from([("method", Value::from(method.to_string()))]);
     }
     let data: Vec<HashMap<String, Value<'static>>> = mine

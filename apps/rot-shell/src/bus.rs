@@ -95,6 +95,8 @@ struct Gates {
     bluetooth: Gate<()>,
     tray: Gate<()>,
     volume: Gate<Reader>,
+    detail: Gate<sys::Feed>,
+    sound: Gate<Reader>,
 }
 
 pub struct Bus {
@@ -107,6 +109,14 @@ pub struct Bus {
 impl Bus {
     pub fn volume(&self) -> Option<Reader> {
         self.volume.clone()
+    }
+
+    pub fn set_detail(&self, feed: Option<sys::Feed>) {
+        self.gates.detail.set(feed);
+    }
+
+    pub fn set_sound(&self, reader: Option<Reader>) {
+        self.gates.sound.set(reader);
     }
 
     pub fn set_uses(&mut self, uses: Uses) {
@@ -144,6 +154,8 @@ pub fn start(waker: Waker, uses: Uses) -> (Bus, Reader) {
         bluetooth: Gate::new(on(uses.bluetooth)),
         tray: Gate::new(on(uses.tray)),
         volume: Gate::new(volume.clone()),
+        detail: Gate::new(None),
+        sound: Gate::new(None),
     };
     let (g, w) = (gates.clone(), waker.clone());
     let spawned = thread::Builder::new()
@@ -161,7 +173,16 @@ pub fn start(waker: Waker, uses: Uses) -> (Bus, Reader) {
                         })
                         .await;
                 };
-                future::zip(future::zip(system, session), pactl).await;
+                let sound = async {
+                    let _ = g
+                        .sound
+                        .run(|r| async move {
+                            sys::sound_events(r).await;
+                            Ok(())
+                        })
+                        .await;
+                };
+                future::zip(future::zip(system, session), future::zip(pactl, sound)).await;
             });
         });
     if let Err(e) = spawned {
@@ -197,7 +218,10 @@ async fn system_bus(waker: &Waker, gates: &Gates) {
                         ),
                         gates.bluetooth.run(|()| sys::bluetooth(&conn, &w)),
                     ),
-                    polkit::serve(&conn),
+                    future::try_zip(
+                        polkit::serve(&conn),
+                        gates.detail.run(|f| sys::feed(&conn, &w, f)),
+                    ),
                 )
                 .await
                 .map(|_| ())

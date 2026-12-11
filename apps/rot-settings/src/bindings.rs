@@ -31,10 +31,7 @@ struct Model {
 }
 
 fn shown_chord(wm: &str) -> String {
-    KeyCombo::from_str(wm)
-        .ok()
-        .and_then(|k| k.to_chord())
-        .map_or_else(|| wm.to_string(), |c| c.to_string())
+    KeyCombo::from_str(wm).map_or_else(|_| wm.to_string(), |k| k.shown())
 }
 
 impl TableModel for Model {

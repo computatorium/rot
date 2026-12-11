@@ -314,7 +314,18 @@ pub struct Autostart {
 pub struct Xwayland {
     pub enable: bool,
 
+    pub follow: XFollow,
     pub scale: f64,
+    pub app_scale: BTreeMap<String, f64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum XFollow {
+    #[default]
+    Primary,
+    Sharpest,
+    Fixed,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -378,6 +389,7 @@ pub struct Input {
     pub cursor: Cursor,
     pub gestures: Gestures,
     pub focus: FocusPolicy,
+    pub super_tap: String,
 
     #[serde(default)]
     pub keyboard_device: Vec<KeyboardDevice>,
@@ -775,6 +787,13 @@ pub fn parse_mode(s: &str) -> Result<Option<ModeSpec>, String> {
 pub struct Binding {
     pub combo: KeyCombo,
     pub action: Action,
+    pub text: String,
+}
+
+impl Binding {
+    pub fn about(&self) -> String {
+        self.action.about(&self.text)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -789,6 +808,8 @@ pub struct Validated {
     pub autostart: Vec<Vec<String>>,
 
     pub lock_command: Vec<String>,
+
+    pub super_tap: Option<Action>,
 }
 
 impl Validated {
@@ -816,6 +837,7 @@ impl Validated {
 
     fn into_greeter(mut self, command: Vec<String>) -> Validated {
         self.bindings.clear();
+        self.super_tap = None;
         self.rules.clear();
         self.autostart = vec![command];
         self.raw.general.gaps_inner = 0.0;
@@ -914,6 +936,14 @@ impl Config {
                 a.magnifier_step, a.magnifier_max
             ));
         }
+        let super_tap = match self.input.super_tap.parse::<Action>() {
+            Ok(Action::None) => None,
+            Ok(a) => Some(a),
+            Err(e) => {
+                errs.push(format!("input.super_tap: {e}"));
+                None
+            }
+        };
         let mut lock_command = Vec::new();
         match crate::action::split_words(&i.lock_command) {
             Ok(v) if !v.is_empty() => lock_command = v,
@@ -982,7 +1012,11 @@ impl Config {
                 continue;
             }
             if action != Action::None {
-                bindings.push(Binding { combo, action });
+                bindings.push(Binding {
+                    combo,
+                    action,
+                    text: v.trim().to_string(),
+                });
             }
         }
 
@@ -1010,6 +1044,7 @@ impl Config {
                 outputs,
                 autostart,
                 lock_command,
+                super_tap,
             })
         } else {
             Err(errs)

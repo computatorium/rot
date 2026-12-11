@@ -310,7 +310,10 @@ fn text(raw: &[u8]) -> String {
         .to_string()
 }
 
-#[allow(unsafe_code, reason = "ioctl with a request/argument pair of this module's plain structs")]
+#[allow(
+    unsafe_code,
+    reason = "ioctl with a request/argument pair of this module's plain structs"
+)]
 fn ioctl<T: Plain>(fd: BorrowedFd<'_>, request: libc::c_ulong, arg: &mut T) -> io::Result<()> {
     loop {
         let r = unsafe { libc::ioctl(fd.as_raw_fd(), request, std::ptr::from_mut(arg)) };
@@ -324,7 +327,10 @@ fn ioctl<T: Plain>(fd: BorrowedFd<'_>, request: libc::c_ulong, arg: &mut T) -> i
     }
 }
 
-#[allow(unsafe_code, reason = "all-zero bytes are a valid value of every Plain struct")]
+#[allow(
+    unsafe_code,
+    reason = "all-zero bytes are a valid value of every Plain struct"
+)]
 fn zeroed<T: Plain>() -> T {
     unsafe { std::mem::zeroed() }
 }
@@ -506,11 +512,17 @@ struct Map {
     len: usize,
 }
 
-#[allow(unsafe_code, reason = "the mapping is owned and only read while the buffer is dequeued")]
+#[allow(
+    unsafe_code,
+    reason = "the mapping is owned and only read while the buffer is dequeued"
+)]
 unsafe impl Send for Map {}
 
 impl Map {
-    #[allow(unsafe_code, reason = "mmap of a V4L2 buffer at the offset the driver reported")]
+    #[allow(
+        unsafe_code,
+        reason = "mmap of a V4L2 buffer at the offset the driver reported"
+    )]
     fn new(fd: BorrowedFd<'_>, len: usize, offset: u64) -> io::Result<Map> {
         let ptr = unsafe {
             rustix::mm::mmap(
@@ -525,7 +537,10 @@ impl Map {
         Ok(Map { ptr, len })
     }
 
-    #[allow(unsafe_code, reason = "reads a mapping this struct owns, clamped to its length")]
+    #[allow(
+        unsafe_code,
+        reason = "reads a mapping this struct owns, clamped to its length"
+    )]
     fn bytes(&self, used: usize) -> &[u8] {
         let n = used.min(self.len);
         unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), n) }
@@ -588,7 +603,9 @@ impl Stream {
             let mut buf = stream.buffer(index);
             ioctl(stream.fd.as_fd(), QUERYBUF, &mut buf)?;
             let len = buf.length as usize;
-            stream.maps.push(Map::new(stream.fd.as_fd(), len, u64::from(buf.offset))?);
+            stream
+                .maps
+                .push(Map::new(stream.fd.as_fd(), len, u64::from(buf.offset))?);
             ioctl(stream.fd.as_fd(), QBUF, &mut buf)?;
         }
         let mut kind = TYPE_CAPTURE as libc::c_int;

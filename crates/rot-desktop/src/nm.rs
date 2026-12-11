@@ -187,7 +187,6 @@ const PORTAL_FALLBACK: &str = "http://neverssl.com";
 const ACTIVATING: u32 = 1;
 const ACTIVATED: u32 = 2;
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VpnState {
     Off,
@@ -225,10 +224,7 @@ async fn saved_vpns(conn: &Connection) -> zbus::Result<Vec<(Vpn, OwnedObjectPath
         if kind != "vpn" && kind != "wireguard" {
             continue;
         }
-        let (Some(uuid), Some(name)) = (
-            text(head, "uuid"),
-            text(head, "id"),
-        ) else {
+        let (Some(uuid), Some(name)) = (text(head, "uuid"), text(head, "id")) else {
             continue;
         };
         out.push((
@@ -567,7 +563,8 @@ const I_DEVICE_STATE: &str = "org.freedesktop.NetworkManager.Device";
 
 fn state_change(msg: &zbus::Message) -> Option<(String, u32, Failure)> {
     let header = msg.header();
-    if header.member()?.as_str() != "StateChanged" || header.interface()?.as_str() != I_DEVICE_STATE {
+    if header.member()?.as_str() != "StateChanged" || header.interface()?.as_str() != I_DEVICE_STATE
+    {
         return None;
     }
     let (new, _old, reason): (u32, u32, u32) = msg.body().deserialize().ok()?;
@@ -592,7 +589,10 @@ impl Latch {
     }
 
     fn note(&self, device: String, state: u32, failure: Failure) {
-        let mut map = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut map = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match state {
             STATE_FAILED => {
                 map.insert(device, failure);
@@ -618,7 +618,11 @@ impl Latch {
     }
 }
 
-pub async fn wait_activation(conn: &Connection, device: &str, limit: std::time::Duration) -> Result<(), String> {
+pub async fn wait_activation(
+    conn: &Connection,
+    device: &str,
+    limit: std::time::Duration,
+) -> Result<(), String> {
     let rule = rule(false)?;
     let mut stream = zbus::MessageStream::for_match_rule(rule, conn, None)
         .await
@@ -911,7 +915,10 @@ pub struct Join<'a> {
 
 fn personal(head: &mut crate::nm_types::Section, all_users: bool) {
     if !all_users {
-        head.insert("permissions", Value::from(vec![format!("user:{}:", current_user())]));
+        head.insert(
+            "permissions",
+            Value::from(vec![format!("user:{}:", current_user())]),
+        );
     }
 }
 

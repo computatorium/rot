@@ -387,6 +387,7 @@ fn job_of(kind: &Kind) -> Option<Job> {
     match kind {
         Kind::Action { action, .. } => match action {
             Action::EditBindings => None,
+            Action::AppShortcuts => None,
             Action::ReloadUpdates => Some(Job::Updates),
             Action::ShowNews => Some(Job::News),
             Action::CopyAbout => None,
@@ -409,9 +410,15 @@ fn job_of(kind: &Kind) -> Option<Job> {
     }
 }
 
+pub struct Start {
+    pub page: Option<String>,
+    pub join: Option<String>,
+}
+
 pub struct Settings {
     env: Env,
     host: Host,
+    join: Option<String>,
     data: Data,
     pages: Vec<Page>,
     current: usize,
@@ -459,9 +466,11 @@ impl Settings {
         component: Component,
         env: Env,
         host: Host,
-        open: Option<String>,
+        open: Start,
         preferences: Option<Option<String>>,
     ) -> Settings {
+        let Start { page: open, join } = open;
+        let open = open.or_else(|| join.as_ref().map(|_| network::ID.to_string()));
         let config_problem = problem_line(&loaded.problems);
         let config = loaded.value;
         let data = Data::default();
@@ -543,6 +552,7 @@ impl Settings {
             preferences,
             env,
             host,
+            join,
             data,
             pages,
             current,
@@ -1919,6 +1929,9 @@ impl Settings {
             Action::EditBindings => {
                 ui.open_dialog(bindings::dialog(self.env.clone(), self.waker.clone()));
             }
+            Action::AppShortcuts => {
+                ui.open_dialog(crate::grants::dialog(self.waker.clone()));
+            }
             Action::ReloadUpdates => {
                 self.start_updates(ui);
                 self.clear_status(ui);
@@ -1967,6 +1980,7 @@ impl Settings {
             }
             Update::Net(r) => {
                 self.data.net = Feed::from_result(r);
+                self.pending_join(ui);
                 network::ID
             }
             Update::Profiles(r) => {
@@ -2296,6 +2310,24 @@ impl Settings {
                 same_note: None,
             }
         });
+    }
+
+    fn pending_join(&mut self, ui: &mut Ui) {
+        let Feed::Up(n) = &self.data.net else { return };
+        let Some(ssid) = self.join.take() else { return };
+        let Some(a) = n.aps.iter().find(|a| a.ssid == ssid) else {
+            self.problem(ui, format!("{ssid} is not in range."));
+            return;
+        };
+        let op = Op::WifiConnect {
+            device: a.device.clone(),
+            ap: a.path.clone(),
+            ssid: a.ssid.clone(),
+            security: a.security,
+            hidden: false,
+            all_users: false,
+        };
+        self.connect(ui, op);
     }
 
     fn connect(&mut self, ui: &mut Ui, op: Op) {

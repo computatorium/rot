@@ -2,6 +2,7 @@
 mod app;
 mod bar;
 mod bus;
+mod cheatsheet;
 mod command;
 mod config;
 mod dbusmenu;
@@ -13,8 +14,10 @@ mod notifyd;
 mod overlay;
 mod polkit;
 mod polkit_ui;
+mod popover;
 mod preview;
 mod proto;
+mod quick;
 mod shell;
 mod sys;
 mod target;
@@ -28,7 +31,17 @@ use serde_json::json;
 pub enum Msg {
     Battery(Option<sys::Battery>),
     Network(sys::Net),
-    Bluetooth(Option<sys::Bt>),
+    Bluetooth(Option<rot_desktop::bluez::BtState>),
+    NetDetail(Option<rot_desktop::nm::NetState>),
+    Profiles(Option<rot_desktop::power::Profiles>),
+    Audio(Result<rot_desktop::audio::AudioState, String>),
+    QuickProblem(String),
+    Bindings(Result<Vec<cheatsheet::Shortcut>, String>),
+    Mic(Result<rot_desktop::audio::Vol, String>),
+    Blockers(
+        rot_desktop::session::Leave,
+        Vec<rot_desktop::session::Blocker>,
+    ),
     Volume(Option<sys::Vol>),
     Notify(Box<notify::Incoming>),
     CloseNotification(u32),
@@ -76,10 +89,13 @@ The Rot bar, notifications, tray and on-screen displays.
 
   msg dnd on|off|toggle|status
   msg volume up|down|mute
+  msg mic mute    Mute or unmute the microphone.
   msg brightness up|down|set PERCENT
   msg media play-pause|next|previous
   msg notifications toggle|clear
   msg osk on|off|toggle
+  msg session     Open the session menu (lock, sleep, log out, restart, shut down).
+  msg bindings    Show the compositor's key bindings.
   --version       Show the version.
   -h, --help      Show this help.
 
@@ -122,6 +138,9 @@ fn main() -> ExitCode {
         ["msg", "notifications", action @ ("toggle" | "clear")] => {
             send(json!({"v":1,"request":"notifications","action":action}))
         }
+        ["msg", "session"] => send(json!({"v":1,"request":"session"})),
+        ["msg", "bindings"] => send(json!({"v":1,"request":"bindings"})),
+        ["msg", "mic", "mute"] => send(json!({"v":1,"request":"mic","action":"mute"})),
         ["msg", "osk", mode @ ("on" | "off" | "toggle")] => {
             match rot_desktop::wm::action(&format!("osk {mode}")) {
                 Ok(_) => ExitCode::SUCCESS,

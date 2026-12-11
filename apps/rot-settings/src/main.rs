@@ -7,6 +7,7 @@ mod cmd;
 mod config;
 mod debounce;
 mod dialogs;
+mod grants;
 mod host;
 mod live;
 mod model;
@@ -21,7 +22,7 @@ use rot_ui::standard;
 use rot_ui::{WindowSize, WindowSpec};
 
 pub const USAGE: &str = "\
-Usage: rot-settings [PAGE] [--preferences [KEY]]
+Usage: rot-settings [PAGE] [--join SSID] [--preferences [KEY]]
 
 System-wide settings in sections: connectivity (network, bluetooth), device
 (displays, sound, power, keyboard, mouse, printers), personal (appearance,
@@ -35,6 +36,7 @@ configuration (clock, launch, ...).
                   wallpaper, accessibility, users, privacy, datetime, region,
                   updates, backup, default-applications, about, applications,
                   or a component name such as clock.
+  --join SSID     Open the network page and join this Wi-Fi network.
   --preferences [KEY]  Open Settings' own preferences, at KEY.
   -V, --version   Show the version.
   -h, --help      Show this help.
@@ -45,13 +47,24 @@ Configuration: ~/.config/rot/settings.toml [keys] (see
 
 fn main() {
     let mut page = None;
+    let mut join = None;
     let argv = standard::argv(std::env::args_os().skip(1));
-    for a in argv.text() {
+    let mut words = argv.text().into_iter();
+    while let Some(a) = words.next() {
         match a.as_str() {
             "-h" | "--help" => {
                 println!("{USAGE}");
                 return;
             }
+            "--join" => match words.next() {
+                Some(s) if !s.is_empty() && s.len() <= MAX_SSID => join = Some(s),
+                _ => {
+                    eprintln!(
+                        "rot-settings: --join needs a network name of 1 to {MAX_SSID} bytes\n\n{USAGE}"
+                    );
+                    std::process::exit(2);
+                }
+            },
             p if !p.starts_with('-') && page.is_none() => page = Some(p.to_string()),
             o => {
                 eprintln!("rot-settings: unknown argument {o:?}\n\n{USAGE}");
@@ -59,7 +72,7 @@ fn main() {
             }
         }
     }
-    if let Err(e) = run(page, argv.preferences) {
+    if let Err(e) = run(app::Start { page, join }, argv.preferences) {
         eprintln!("rot-settings: {e:#}");
         std::process::exit(1);
     }
@@ -71,7 +84,9 @@ pub fn env() -> Result<rot_desktop::store::Env> {
     })
 }
 
-fn run(page: Option<String>, preferences: Option<Option<String>>) -> Result<()> {
+const MAX_SSID: usize = 32;
+
+fn run(page: app::Start, preferences: Option<Option<String>>) -> Result<()> {
     let read = standard::Config::<config::Config>::start(config::SCHEMA, &[])?;
     let env = env()?;
     let host = host::Host::system();

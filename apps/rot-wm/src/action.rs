@@ -690,6 +690,11 @@ impl KeyCombo {
         })
     }
 
+    pub fn shown(&self) -> String {
+        self.to_chord()
+            .map_or_else(|| self.to_string(), |c| c.to_string())
+    }
+
     pub fn to_chord(&self) -> Option<Chord> {
         let name = xkb::keysym_get_name(self.sym);
         let key = NAMED_KEYS
@@ -768,5 +773,77 @@ impl FromStr for KeyCombo {
             mods: m,
             sym: normalize(sym),
         })
+    }
+}
+
+impl Action {
+    fn template(&self) -> &'static str {
+        match self {
+            Action::Spawn(_) => "Run {}",
+            Action::Window(_, inner) => inner.template(),
+            Action::WindowMenu => "Window menu",
+            Action::Switcher(_) => "Switch windows ({})",
+            Action::Grab(_) => "Grab the window to {}",
+            Action::Pip(_) => "Picture in picture ({})",
+            Action::KeyboardLayout(_) => "Keyboard layout: {}",
+            Action::Osk(_) => "On-screen keyboard ({})",
+            Action::Close => "Close the window",
+            Action::View(_) => "Show workspace {}",
+            Action::ToggleView(_) => "Show or hide workspace {} beside the current one",
+            Action::ViewPrevious => "Back to the previous workspace",
+            Action::ViewRelative(_) => "Workspace {}",
+            Action::Dpms(_) => "Screens power ({})",
+            Action::Lock => "Lock the screen",
+            Action::Capture(_) => "Screenshot: {}",
+            Action::Magnify(_) => "Magnifier: {}",
+            Action::MoveToTag(_) => "Move the window to workspace {}",
+            Action::ToggleTag(_) => "Also show the window on workspace {}",
+            Action::FocusNext | Action::FocusPrev | Action::FocusDir(_) => "Focus {}",
+            Action::MoveDir(_) => "Move the window {}",
+            Action::SwapMaster => "Swap with the main window",
+            Action::MasterRatio(_) => "Main area size {}",
+            Action::IncMaster(_) => "Main windows {}",
+            Action::CycleLayout => "Next layout",
+            Action::SetLayout(_) => "Layout: {}",
+            Action::Split(_) => "Split {}",
+            Action::Container(_) => "Container: {}",
+            Action::ToggleFloating => "Float or tile the window",
+            Action::ToggleFullscreen => "Fullscreen",
+            Action::ToggleSticky => "Show the window on every workspace",
+            Action::ToggleMaximized => "Maximize or restore",
+            Action::ToggleAbove => "Keep the window on top",
+            Action::Minimize => "Minimize",
+            Action::Restore => "Restore minimized windows",
+            Action::ShowDesktop => "Show the desktop",
+            Action::Snap(_) => "Snap the window: {}",
+            Action::MoveBy(..) => "Move the window by {}",
+            Action::ResizeBy(..) => "Resize the window by {}",
+            Action::Opacity(_) => "Window opacity {}",
+            Action::FocusRecent => "Focus the previous window",
+            Action::FocusWindow(_) => "Focus window {}",
+            Action::MoveWorkspaceToOutput(_) => "Move the workspace to the {} screen",
+            Action::ScratchpadToggle(_) => "Show or hide scratchpad {}",
+            Action::ScratchpadMove(_) => "Move the window to scratchpad {}",
+            Action::Mark(_) => "Mark the window {}",
+            Action::FocusMark(_) => "Focus the window marked {}",
+            Action::FocusOutput(_) => "Focus the {} screen",
+            Action::MoveToOutput(_) => "Move the window to the {} screen",
+            Action::Reload => "Reload the configuration",
+            Action::Exit => "Leave the session",
+            Action::None => "Nothing",
+        }
+    }
+
+    pub fn about(&self, text: &str) -> String {
+        let text = text.trim();
+        let rest = text
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, r)| r.trim());
+        if let Action::Spawn(_) = self
+            && let Some(verb) = rest.strip_prefix("rot-shell msg ")
+        {
+            return format!("Panel: {verb}");
+        }
+        self.template().replace("{}", rest)
     }
 }

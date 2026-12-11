@@ -9,6 +9,7 @@ use rot_ui::{
 
 use crate::Config;
 use crate::portal::{self, Answer, Ask, Kind, Options, Outcome, PortalFilter};
+use crate::shortcuts::{self, Consent, Shared, Want};
 
 const PROGRAM: &str = "rot-file-chooser";
 const GLOB: u32 = 0;
@@ -16,7 +17,15 @@ const MIME: u32 = 1;
 
 pub enum Msg {
     Ask(Box<Ask>),
+    Consent(Box<Consent>),
     Close(String),
+}
+
+struct Asking {
+    surface: SurfaceId,
+    handle: String,
+    wanted: Vec<Want>,
+    reply: async_channel::Sender<Option<Vec<(String, String)>>>,
 }
 
 struct Pending {
@@ -32,6 +41,7 @@ pub struct Chooser {
     tokens: Tokens,
     show_hidden: bool,
     pending: Vec<Pending>,
+    asking: Vec<Asking>,
 }
 
 fn filter_of(f: &PortalFilter) -> Filter {
@@ -142,6 +152,7 @@ impl Chooser {
             tokens,
             show_hidden: loaded.value.file_chooser.show_hidden,
             pending: Vec::new(),
+            asking: Vec::new(),
         }
     }
 
@@ -163,7 +174,29 @@ impl Chooser {
         }
     }
 
+    fn consent(&mut self, host: &mut Host<'_>, mut ask: Consent) {
+        let spec = crate::consent::spec(&ask);
+        let ui = Ui::new(&self.tokens);
+        match host.open_dialog(spec, ui, ask.parent.take()) {
+            Ok(surface) => self.asking.push(Asking {
+                surface,
+                handle: ask.handle,
+                wanted: ask.wanted,
+                reply: ask.reply,
+            }),
+            Err(e) => {
+                eprintln!("{PROGRAM}: cannot ask about shortcuts: {e:#}");
+                let _ = ask.reply.try_send(None);
+            }
+        }
+    }
+
     fn close(&mut self, host: &mut Host<'_>, handle: &str) {
+        if let Some(i) = self.asking.iter().position(|a| a.handle == handle) {
+            let a = self.asking.swap_remove(i);
+            host.close(a.surface);
+            let _ = a.reply.try_send(None);
+        }
         let Some(i) = self.pending.iter().position(|p| p.handle == handle) else {
             return;
         };
@@ -174,16 +207,18 @@ impl Chooser {
 }
 
 fn watch_bus(waker: Waker) {
+    let (shared, fired) = Shared::new();
     let spawned = std::thread::Builder::new()
         .name("rot-file-chooser-bus".into())
         .spawn(move || {
+            let own = shared.clone();
             async_io::block_on(rot_desktop::abus::supervise_bus(
                 PROGRAM,
                 portal::NAME,
                 false,
-                move |b| portal::setup(b, waker.clone()),
+                move |b| portal::setup(b, waker.clone(), own.clone()),
                 |_| true,
-                |_| std::future::pending::<Result<(), String>>(),
+                |conn| shortcuts::forward(conn, shared.clone(), fired.clone()),
             ));
         });
     if let Err(e) = spawned {
@@ -200,6 +235,11 @@ impl MultiApp for Chooser {
         let Event::DialogClosed(_, r) = e else {
             return;
         };
+        if let Some(i) = self.asking.iter().position(|a| a.surface == surface) {
+            let a = self.asking.swap_remove(i);
+            let _ = a.reply.try_send(crate::consent::answer(&a.wanted, &r));
+            return;
+        }
         let Some(i) = self.pending.iter().position(|p| p.surface == surface) else {
             return;
         };
@@ -213,6 +253,7 @@ impl MultiApp for Chooser {
         };
         match *m {
             Msg::Ask(a) => self.ask(host, *a),
+            Msg::Consent(c) => self.consent(host, *c),
             Msg::Close(handle) => self.close(host, &handle),
         }
     }

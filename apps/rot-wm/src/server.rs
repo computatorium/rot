@@ -11,6 +11,7 @@ use tracing::{debug, info, warn};
 use crate::action::Action;
 use crate::ipc::{self, Client, Request};
 use crate::state::Rot;
+use rot_desktop::wm::BindingInfo;
 
 pub fn start(rot: &mut Rot, path: &Path) -> Result<()> {
     let listener = ipc::bind(path).with_context(|| format!("IPC socket {}", path.display()))?;
@@ -51,6 +52,7 @@ fn accept(rot: &mut Rot, s: UnixStream) {
         }
     }
     let Ok(watch) = s.try_clone() else { return };
+    let portal = crate::protocols::is_portal_peer(&s);
     if s.set_nonblocking(true).is_err() {
         return;
     }
@@ -66,6 +68,7 @@ fn accept(rot: &mut Rot, s: UnixStream) {
     let Ok(token) = token else { return };
     let mut c = Client::new(s);
     c.token = Some(token);
+    c.portal = portal;
     rot.c.ipc.map.insert(id, c);
     debug!(client = id, "IPC client connected");
 }
@@ -122,6 +125,32 @@ fn handle(rot: &mut Rot, id: u64, line: &str) -> String {
         Request::Tags {} => ipc::reply_ok(rot.c.tags_json()),
         Request::Keyboard {} => ipc::reply_ok(rot.keyboard_json()),
         Request::Capturing {} => ipc::reply_ok(rot.capture_json()),
+        Request::Bindings {} => ipc::reply(
+            &rot.c
+                .config
+                .bindings
+                .iter()
+                .map(|b| BindingInfo {
+                    keys: b.combo.shown(),
+                    action: b.text.clone(),
+                    about: b.about(),
+                })
+                .collect::<Vec<_>>(),
+        ),
+        Request::Grab { .. } if !rot.c.ipc.map.get(&id).is_some_and(|c| c.portal) => {
+            ipc::reply_err("grab: only the Rot shortcuts portal may grab keys")
+        }
+        Request::Grab { app, shortcuts } => {
+            let bindings = &rot.c.config.bindings;
+            match rot.c.grabs.set(id, &app, shortcuts, bindings) {
+                Ok(v) => ipc::reply(&v),
+                Err(e) => ipc::reply_err(&e),
+            }
+        }
+        Request::Ungrab { app } => {
+            rot.c.grabs.ungrab(&app);
+            ipc::reply_ok(Value::Null)
+        }
         Request::Action { action } => match action.parse::<Action>() {
             Ok(a) => match rot.run(a) {
                 Ok(()) => ipc::reply_ok(Value::Null),

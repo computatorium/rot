@@ -130,6 +130,7 @@ pub struct Link {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     EditBindings,
+    AppShortcuts,
     ReloadUpdates,
     ShowNews,
     CopyAbout,

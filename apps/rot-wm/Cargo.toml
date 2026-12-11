@@ -35,6 +35,7 @@ compositor = [
     "dep:tracing",
     "dep:tracing-subscriber",
     "dep:xcursor",
+    "dep:x11rb",
     "dep:zbus",
 ]
 
@@ -58,6 +59,7 @@ serde_json = { workspace = true, optional = true }
 toml.workspace = true
 tracing = { version = "0.1", optional = true }
 tracing-subscriber = { version = "0.3", optional = true, default-features = false, features = ["env-filter", "fmt", "ansi", "std"] }
+x11rb = { workspace = true, optional = true }
 xcursor = { version = "0.3", optional = true }
 xkbcommon = "0.9"
 zbus = { workspace = true, optional = true }

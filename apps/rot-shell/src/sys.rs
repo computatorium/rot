@@ -2,10 +2,11 @@ use std::thread;
 
 pub use rot_desktop::audio::Vol;
 use rot_desktop::audio::{self, DEFAULT_SINK as SINK, Reader};
+use rot_desktop::backend::Reporter;
 pub use rot_desktop::brightness::Backlight;
 pub use rot_desktop::mpris::{Control, Track};
 pub use rot_desktop::upower::{Battery, BatteryState};
-use rot_desktop::{bluez, brightness, mpris, nm, upower};
+use rot_desktop::{abus, bluez, brightness, mpris, nm, power, upower};
 use rot_sys::cancel::CancelToken;
 use rot_sys::process::Cmd;
 use rot_ui::Waker;
@@ -59,24 +60,6 @@ impl From<Option<nm::Status>> for Net {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Bt {
-    pub adapter: String,
-    pub powered: bool,
-    pub connected: usize,
-}
-
-impl Bt {
-    fn of(s: bluez::BtState) -> Option<Bt> {
-        let a = s.adapter?;
-        Some(Bt {
-            adapter: a.path,
-            powered: a.powered,
-            connected: s.devices.iter().filter(|d| d.connected).count(),
-        })
-    }
-}
-
 pub const PROGRAM: &str = "rot-shell";
 
 pub async fn battery(conn: &Connection, tx: &Tx) -> Result<(), String> {
@@ -95,16 +78,62 @@ pub async fn network(conn: &Connection, tx: &Tx) -> Result<(), String> {
 
 pub async fn bluetooth(conn: &Connection, tx: &Tx) -> Result<(), String> {
     bluez::watch_state(conn, PROGRAM, "bluetooth module", |s| {
-        tx.send(Msg::Bluetooth(s.and_then(Bt::of)))
+        tx.send(Msg::Bluetooth(s.filter(|s| s.adapter.is_some())))
     })
     .await
 }
 
-pub fn set_bluetooth_power(conn: &Connection, adapter: String, on: bool) {
-    let own = conn.clone();
-    rot_desktop::abus::detach(conn, PROGRAM, "bluetooth power", async move {
-        bluez::set_power(&own, &adapter, on).await
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feed {
+    Network,
+    Power,
+}
+
+pub async fn feed(conn: &Connection, tx: &Tx, f: Feed) -> Result<(), String> {
+    match f {
+        Feed::Network => {
+            let mut rep = Reporter::new(PROGRAM, "network panel");
+            abus::watch(
+                conn,
+                &mut rep,
+                nm::NM,
+                vec![nm::rule(false)?],
+                async |c: &Connection| nm::read(c).await.map_err(|e| e.to_string()),
+                |n| tx.send(Msg::NetDetail(n)),
+            )
+            .await
+        }
+        Feed::Power => {
+            let mut rep = Reporter::new(PROGRAM, "power panel");
+            abus::watch(
+                conn,
+                &mut rep,
+                power::PPD,
+                vec![power::rule(power::PPD)?],
+                async |c: &Connection| power::read_profiles(c).await,
+                |p| tx.send(Msg::Profiles(p)),
+            )
+            .await
+        }
+    }
+}
+
+pub fn sound_reader(tx: Waker) -> Reader {
+    let reader = Reader::spawn("rot-shell sound", audio::read_state, move |st| {
+        tx.send(Msg::Audio(st.clone()))
     });
+    reader.refresh();
+    reader
+}
+
+pub async fn sound_events(reader: Reader) {
+    audio::subscribe(
+        PROGRAM,
+        "sound panel",
+        || reader.refresh(),
+        audio::mixer_event,
+    )
+    .await;
 }
 
 pub async fn media(conn: &Connection, tx: &Tx) -> Result<(), String> {

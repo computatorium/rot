@@ -256,6 +256,9 @@ pub struct Core {
     pub x_display: Option<u32>,
     pub xwayland_running: bool,
     pub x_client: Option<smithay::reexports::wayland_server::Client>,
+    pub x_scale: f64,
+    pub x_published: bool,
+    pub x_ready: Option<smithay::reexports::calloop::channel::Sender<()>>,
     pub xwm_retired: Vec<smithay::xwayland::X11Wm>,
 
     pub x_source: Option<smithay::reexports::calloop::RegistrationToken>,
@@ -297,6 +300,8 @@ pub struct Core {
     pub dnd_icon: Option<WlSurface>,
 
     pub suppressed: Vec<u32>,
+    pub super_tap: SuperTap,
+    pub grabs: crate::grabs::Grabs,
     pub access: crate::access::Access,
 
     pub ipc: ipc::Clients,
@@ -304,6 +309,14 @@ pub struct Core {
     pub child_env: Vec<(String, String)>,
     last_focus: Option<Option<WindowId>>,
     last_tags: Value,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SuperTap {
+    #[default]
+    Idle,
+    Armed,
+    Fire,
 }
 
 pub struct Rot {
@@ -537,7 +550,28 @@ impl Core {
         }
     }
 
+    pub fn shortcut(&mut self, hit: crate::grabs::Hit, pressed: bool) {
+        let data = rot_desktop::wm::Activation {
+            app: hit.app.to_string(),
+            id: hit.id.to_string(),
+            pressed,
+        };
+        let msg = ipc::event(
+            EventKind::Shortcut,
+            serde_json::to_value(data).unwrap_or_default(),
+        );
+        let failed = self
+            .ipc
+            .map
+            .get_mut(&hit.client)
+            .is_some_and(|c| c.send(&msg).is_err());
+        if failed {
+            self.drop_ipc_client(hit.client);
+        }
+    }
+
     pub fn drop_ipc_client(&mut self, id: u64) {
+        self.grabs.drop_client(id);
         if let Some(c) = self.ipc.map.remove(&id)
             && let Some(t) = c.token
         {
@@ -811,6 +845,9 @@ impl Rot {
                 x_display: None,
                 xwayland_running: false,
                 x_client: None,
+                x_scale: 0.0,
+                x_published: false,
+                x_ready: None,
                 xwm_retired: Vec::new(),
                 x_source: None,
                 xwayland_failed: 0,
@@ -839,6 +876,8 @@ impl Rot {
                 wallpaper,
                 dnd_icon: None,
                 suppressed: Vec::new(),
+                super_tap: SuperTap::default(),
+                grabs: crate::grabs::Grabs::default(),
                 access: crate::access::Access::default(),
                 ipc: ipc::Clients::default(),
                 ipc_path: None,
@@ -889,6 +928,7 @@ impl Rot {
 
     pub fn outputs_changed(&mut self) {
         self.lid_sync();
+        crate::xwayland::scale_changed(self);
         let v = self.c.outputs_json();
         self.c.broadcast(EventKind::Outputs, v);
         crate::outman::refresh(self);
@@ -1712,7 +1752,7 @@ impl Rot {
                 }
             }),
             Action::Spawn(argv) => {
-                crate::spawn::spawn(&argv, &self.c.child_env);
+                crate::spawn::spawn(&argv, &crate::xwayland::spawn_env(&self.c, &argv));
                 return Ok(());
             }
             Action::Close => {

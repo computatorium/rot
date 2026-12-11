@@ -6,11 +6,11 @@ use rot_core::dns;
 use rot_core::{fmt, usage};
 use rot_desktop::abus::block_on_bus;
 use rot_desktop::nm::{self, NetState, Security, VpnState};
-use rot_desktop::nm_eap::{Draft, Kind, Phase2, Validation};
 use rot_desktop::nm_conn;
+use rot_desktop::nm_eap::{Draft, Kind, Phase2, Validation};
 use rot_desktop::nm_vpn;
-use rot_sys::secret::Secret;
 use rot_desktop::store::{Layers, Scope, Target};
+use rot_sys::secret::Secret;
 use serde::Serialize;
 
 #[derive(Subcommand)]
@@ -48,10 +48,17 @@ pub enum NetworkCmd {
         #[arg(help = "Network name other devices will see")]
         ssid: String,
 
-        #[arg(long, value_name = "FD", help = "Read the password from this file descriptor")]
+        #[arg(
+            long,
+            value_name = "FD",
+            help = "Read the password from this file descriptor"
+        )]
         password_fd: Option<u32>,
 
-        #[arg(long, help = "Start even if this takes Wi-Fi away from this computer's only uplink")]
+        #[arg(
+            long,
+            help = "Start even if this takes Wi-Fi away from this computer's only uplink"
+        )]
         yes: bool,
     },
 
@@ -130,7 +137,10 @@ pub struct EapArgs {
     )]
     no_validate: bool,
 
-    #[arg(long, help = "Server name its certificate must carry, such as radius.example.edu")]
+    #[arg(
+        long,
+        help = "Server name its certificate must carry, such as radius.example.edu"
+    )]
     domain: Option<String>,
 
     #[arg(long, help = "Client certificate file (TLS)")]
@@ -175,7 +185,9 @@ impl EapArgs {
         } else if self.ca_cert.is_some() {
             Validation::CaFile
         } else {
-            usage!("say how to check the server: --ca-cert FILE, --system-ca --domain NAME, or --no-validate");
+            usage!(
+                "say how to check the server: --ca-cert FILE, --system-ca --domain NAME, or --no-validate"
+            );
         };
         let path = |p: &Option<std::path::PathBuf>| {
             p.as_ref()
@@ -226,7 +238,10 @@ pub enum ConnectionCmd {
         #[arg(long, help = "IPv4 method: auto, manual or disabled")]
         ipv4: Option<nm_conn::Method>,
 
-        #[arg(long, help = "Manual IPv4 address with prefix, such as 192.168.1.20/24")]
+        #[arg(
+            long,
+            help = "Manual IPv4 address with prefix, such as 192.168.1.20/24"
+        )]
         address: Option<String>,
 
         #[arg(long, help = "Manual IPv4 gateway")]
@@ -267,7 +282,10 @@ pub enum WiredCmd {
         #[arg(help = "A name for the connection")]
         name: String,
 
-        #[arg(long, help = "Network interface, such as enp3s0 (default: the first wired one)")]
+        #[arg(
+            long,
+            help = "Network interface, such as enp3s0 (default: the first wired one)"
+        )]
         interface: Option<String>,
 
         #[command(flatten)]
@@ -333,7 +351,10 @@ pub struct VpnAdd {
     #[arg(long, help = "Server port")]
     port: Option<String>,
 
-    #[arg(long, help = "WireGuard: tunnel address with prefix, such as 10.0.0.2/24 (comma separated)")]
+    #[arg(
+        long,
+        help = "WireGuard: tunnel address with prefix, such as 10.0.0.2/24 (comma separated)"
+    )]
     address: Option<String>,
 
     #[arg(long, help = "WireGuard: DNS servers, comma separated")]
@@ -342,7 +363,10 @@ pub struct VpnAdd {
     #[arg(long, help = "WireGuard: the server's public key")]
     peer_key: Option<String>,
 
-    #[arg(long, help = "WireGuard: networks sent through the tunnel (default: all)")]
+    #[arg(
+        long,
+        help = "WireGuard: networks sent through the tunnel (default: all)"
+    )]
     allowed_ips: Option<String>,
 
     #[arg(long, help = "WireGuard: MTU")]
@@ -351,16 +375,27 @@ pub struct VpnAdd {
     #[arg(long, help = "WireGuard: also ask for a preshared key")]
     preshared: bool,
 
-    #[arg(long, value_name = "FD", help = "WireGuard: read the private key text from this file descriptor")]
+    #[arg(
+        long,
+        value_name = "FD",
+        help = "WireGuard: read the private key text from this file descriptor"
+    )]
     wireguard_key_fd: Option<u32>,
 
-    #[arg(long, value_name = "FD", help = "WireGuard: read the preshared key from this file descriptor")]
+    #[arg(
+        long,
+        value_name = "FD",
+        help = "WireGuard: read the preshared key from this file descriptor"
+    )]
     preshared_key_fd: Option<u32>,
 
     #[arg(long, help = "OpenVPN: use TCP")]
     tcp: bool,
 
-    #[arg(long, help = "OpenVPN: password, certificate or both; IPsec: eap or key")]
+    #[arg(
+        long,
+        help = "OpenVPN: password, certificate or both; IPsec: eap or key"
+    )]
     auth: Option<String>,
 
     #[arg(long, help = "User name")]
@@ -435,7 +470,9 @@ impl NetworkCmd {
             NetworkCmd::Status => true,
             NetworkCmd::Wifi { cmd } => cmd.as_ref().is_none_or(|c| matches!(c, WifiCmd::List)),
             NetworkCmd::Wired { .. } | NetworkCmd::Hotspot { .. } => false,
-            NetworkCmd::Connection { cmd } => cmd.as_ref().is_none_or(|c| matches!(c, ConnectionCmd::List)),
+            NetworkCmd::Connection { cmd } => cmd
+                .as_ref()
+                .is_none_or(|c| matches!(c, ConnectionCmd::List)),
             NetworkCmd::Airplane { state } => state.is_none(),
             NetworkCmd::DnsOverTls { mode } => mode.is_none(),
             NetworkCmd::Vpn { cmd } => cmd.as_ref().is_none_or(|c| matches!(c, VpnCmd::List)),
@@ -538,9 +575,7 @@ fn dns_over_tls(json: bool, mode: Option<String>) -> Result<()> {
 }
 
 fn vpn_add(a: VpnAdd) -> Result<()> {
-    let ask = |label: &str, fd| {
-        rot_sys::term::prompt_secret(label, fd).map_err(|e| anyhow!("{e}"))
-    };
+    let ask = |label: &str, fd| rot_sys::term::prompt_secret(label, fd).map_err(|e| anyhow!("{e}"));
     let mut d = nm_vpn::Draft::new(a.kind);
     d.name = a.name;
     d.server = a.server;
@@ -562,7 +597,9 @@ fn vpn_add(a: VpnAdd) -> Result<()> {
     }
     d.username = a.username.unwrap_or_default();
     let path = |p: &Option<std::path::PathBuf>| {
-        p.as_ref().map(|p| p.display().to_string()).unwrap_or_default()
+        p.as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
     };
     d.ca = path(&a.ca_cert);
     d.cert = path(&a.cert_file);
@@ -727,25 +764,29 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
             })
         }
         NetworkCmd::Connection {
-            cmd: Some(ConnectionCmd::Set {
-                name,
-                autoconnect,
-                metered,
-                ipv4,
-                address,
-                gateway,
-                ipv6,
-                address6,
-                gateway6,
-                dns,
-                mac,
-                mtu,
-                pac,
-            }),
+            cmd:
+                Some(ConnectionCmd::Set {
+                    name,
+                    autoconnect,
+                    metered,
+                    ipv4,
+                    address,
+                    gateway,
+                    ipv6,
+                    address6,
+                    gateway6,
+                    dns,
+                    mac,
+                    mtu,
+                    pac,
+                }),
         } => {
             let Some(saved) = s.saved.iter().find(|c| c.name == name) else {
                 let names: Vec<&str> = s.saved.iter().map(|c| c.name.as_str()).collect();
-                usage!("no saved connection named {name:?}; known: {}", names.join(", "));
+                usage!(
+                    "no saved connection named {name:?}; known: {}",
+                    names.join(", ")
+                );
             };
             let mut d = nm_conn::Draft::of(&saved.props);
             if let Some(a) = autoconnect {
@@ -765,7 +806,9 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
             let props = d.build().map_err(|e| anyhow!("{e}"))?;
             let uuid = saved.uuid.clone();
             block_on_bus(true, async |c| {
-                nm_conn::apply(c, &uuid, &props).await.map_err(|e| e.to_string())
+                nm_conn::apply(c, &uuid, &props)
+                    .await
+                    .map_err(|e| e.to_string())
             })
             .map_err(|e| anyhow!(e))
         }
@@ -778,11 +821,16 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
                 usage!("this computer has no Wi-Fi adapter");
             };
             if nm_conn::drops_uplink(&s) && !yes {
-                usage!("Wi-Fi is this computer's only connection and the hotspot would take it offline; add --yes to go on");
+                usage!(
+                    "Wi-Fi is this computer's only connection and the hotspot would take it offline; add --yes to go on"
+                );
             }
             let device = dev.path.clone();
-            let typed = rot_sys::term::prompt_secret("Hotspot password (empty for a generated one): ", password_fd)
-                .map_err(|e| anyhow!("{e}"))?;
+            let typed = rot_sys::term::prompt_secret(
+                "Hotspot password (empty for a generated one): ",
+                password_fd,
+            )
+            .map_err(|e| anyhow!("{e}"))?;
             let (password, generated) = if typed.is_empty() {
                 let made = nm_conn::generate_password()
                     .ok_or_else(|| anyhow!("the system could not make a random password"))?;
@@ -810,8 +858,7 @@ pub fn run(json: bool, cmd: NetworkCmd) -> Result<()> {
                 },
         } => {
             let Some(dev) = s.devices.iter().find(|d| {
-                d.kind == nm::DevKind::Ethernet
-                    && interface.as_ref().is_none_or(|i| &d.iface == i)
+                d.kind == nm::DevKind::Ethernet && interface.as_ref().is_none_or(|i| &d.iface == i)
             }) else {
                 usage!("no wired interface found; see `rot network status`");
             };

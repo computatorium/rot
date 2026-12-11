@@ -3,14 +3,19 @@ use serde::Deserialize;
 
 pub const SCHEMA: &str = include_str!("../data/shell.schema.toml");
 
-pub const MIGRATIONS: Migrations<'static> = &[|t| {
-    if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
-        tray.remove("icon_theme");
-        if tray.is_empty() {
-            t.remove("tray");
+pub const MIGRATIONS: Migrations<'static> = &[
+    |t| {
+        if let Some(tray) = t.get_mut("tray").and_then(|v| v.as_table_mut()) {
+            tray.remove("icon_theme");
+            if tray.is_empty() {
+                t.remove("tray");
+            }
         }
-    }
-}];
+    },
+    |t| {
+        t.remove("power");
+    },
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,7 +48,6 @@ pub struct Config {
     pub volume: Volume,
     pub notifications: Notifications,
     pub launcher: Launcher,
-    pub power: Power,
     pub brightness: Brightness,
     pub osd: Osd,
     pub switcher: Switcher,
@@ -73,15 +77,6 @@ pub struct Switcher {
 #[serde(deny_unknown_fields, default)]
 pub struct Launcher {
     pub command: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct Power {
-    pub lock: String,
-    pub suspend: String,
-    pub reboot: String,
-    pub poweroff: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]

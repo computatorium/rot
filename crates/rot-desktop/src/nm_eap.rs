@@ -23,7 +23,9 @@ pub enum EapError {
     NoDomain,
     #[error("{0:?} is not a valid server name (letters, digits, dots and hyphens only)")]
     BadDomain(String),
-    #[error("a CA certificate file is needed to validate the server; choose one, or pick another validation")]
+    #[error(
+        "a CA certificate file is needed to validate the server; choose one, or pick another validation"
+    )]
     NoCa,
     #[error("a client certificate and a private key are both needed for TLS")]
     NoClientCertificate,
@@ -203,13 +205,8 @@ pub enum Method {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trust {
-    System {
-        domain: String,
-    },
-    File {
-        ca: PathBuf,
-        domain: String,
-    },
+    System { domain: String },
+    File { ca: PathBuf, domain: String },
     Unvalidated,
 }
 
@@ -259,10 +256,7 @@ impl Eap {
                 s.insert("client-cert", Value::from(file_url(client_cert)));
                 s.insert("private-key", Value::from(file_url(private_key)));
                 if let Some(p) = key_password {
-                    s.insert(
-                        "private-key-password",
-                        Value::from(p.expose().to_string()),
-                    );
+                    s.insert("private-key-password", Value::from(p.expose().to_string()));
                     s.insert(
                         "private-key-password-flags",
                         Value::from(secret_flags(agent_owned)),
