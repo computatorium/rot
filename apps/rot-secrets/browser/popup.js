@@ -1,6 +1,7 @@
 const status = document.getElementById("status");
 const list = document.getElementById("logins");
 const unlock = document.getElementById("unlock");
+const key = document.getElementById("key");
 
 function say(text) {
   status.textContent = text;
@@ -15,7 +16,7 @@ async function show() {
   }
   let reply;
   try {
-    reply = await ask({ type: "logins", origin });
+    reply = await request({ type: "logins", origin });
   } catch {
     say("Rot Secrets is not installed for this browser.");
     return;
@@ -58,6 +59,10 @@ async function show() {
 unlock.addEventListener("click", async () => {
   await ask({ type: "unlock" });
   window.close();
+});
+
+fingerprint().then((text) => {
+  key.textContent = `This browser's key: ${text}`;
 });
 
 show();

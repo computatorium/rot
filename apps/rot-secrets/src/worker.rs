@@ -393,7 +393,7 @@ fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub, agent: Agent, status:
         let changes = req.changes();
         let msg = match req {
             Req::Browser { call, reply } => {
-                let _ = reply.send_blocking(browser_answer(&state, call));
+                let _ = reply.send_blocking(browser_answer(&mut state, call));
                 None
             }
             Req::Fdo { root, call, reply } => {
@@ -422,12 +422,28 @@ fn run(rx: &mpsc::Receiver<Req>, waker: &Waker, hub: &Hub, agent: Agent, status:
     state.hold(None);
 }
 
-fn browser_answer(state: &State, call: browser::Call) -> browser::Answer {
-    let Some(s) = state.session.as_ref() else {
+fn browser_saved(s: &mut Session, changed: rot_vault::Result<()>) -> browser::Answer {
+    match changed.and_then(|()| s.save()) {
+        Ok(_) => browser::Answer::Done,
+        Err(e) => browser::Answer::Failed(explain(&e)),
+    }
+}
+
+fn browser_answer(state: &mut State, call: browser::Call) -> browser::Answer {
+    let Some(s) = state.session.as_mut() else {
         return browser::Answer::Locked;
     };
     match call {
         browser::Call::Status => browser::Answer::Open,
+        browser::Call::Association(id) => browser::Answer::Association(s.browser_association(&id)),
+        browser::Call::Associate(association) => {
+            let changed = s.browser_associate(&association);
+            browser_saved(s, changed)
+        }
+        browser::Call::Allow(id, site) => {
+            let changed = s.browser_allow(&id, &site);
+            browser_saved(s, changed)
+        }
         browser::Call::Logins(origin) => browser::Answer::Logins(s.browser_logins(&origin)),
         browser::Call::Fill(origin, id) => {
             browser::Answer::Credential(s.browser_credential(&origin, &id))

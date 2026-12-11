@@ -31,7 +31,7 @@ signature = "3"
 ssh-key = { version = "0.7", default-features = false, features = ["std", "ecdsa", "ed25519", "p256", "p384", "p521", "rsa", "encryption", "getrandom"] }
 thiserror.workspace = true
 toml.workspace = true
-zeroize = "1"
+zeroize = { version = "1", features = ["serde"] }
 zxcvbn = "3.1.2"
 
 [lints]

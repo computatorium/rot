@@ -299,7 +299,7 @@ impl Resident {
                     a.forget();
                 }
                 if let Some(b) = &self.browser {
-                    b.forget_sites();
+                    b.forget();
                 }
             }
             _ => {}

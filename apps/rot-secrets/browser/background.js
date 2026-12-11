@@ -11,7 +11,7 @@ api.commands.onCommand.addListener(async (command, tab) => {
   if (!origin) {
     return;
   }
-  const reply = await ask({ type: "logins", origin });
+  const reply = await request({ type: "logins", origin });
   if (reply.type === "locked") {
     await ask({ type: "unlock" });
     return;

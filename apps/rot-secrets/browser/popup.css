@@ -44,3 +44,10 @@ li small {
   margin: 0.25em 0.5em;
   opacity: 0.8;
 }
+
+#key {
+  margin: 0.5em;
+  font-size: smaller;
+  font-family: monospace;
+  opacity: 0.6;
+}

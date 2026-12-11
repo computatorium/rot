@@ -273,6 +273,11 @@ impl Session {
         &self.db
     }
 
+    pub(crate) fn meta_mut(&mut self) -> &mut rot_kdbx::Meta {
+        self.dirty = true;
+        &mut self.db.meta
+    }
+
     pub(crate) fn database_mut(&mut self) -> &mut Database {
         self.dirty = true;
         self.flags.clear();

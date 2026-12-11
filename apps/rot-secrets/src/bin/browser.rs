@@ -1,58 +1,54 @@
-use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 
-use zeroize::Zeroizing;
+use rot_sys::ipc::{self, Order};
+use serde_json::json;
 
 const SOCKET: &str = "rot-secrets/browser.sock";
 const MAX_MESSAGE: usize = 64 << 10;
 const NOT_RUNNING: &[u8] = br#"{"type":"error","error":"Secrets is not running."}"#;
+const CHROMIUM: &str = "chrome-extension://";
 
-fn read_frame(from: &mut impl Read) -> Option<Zeroizing<Vec<u8>>> {
-    let mut len = [0u8; 4];
-    from.read_exact(&mut len).ok()?;
-    let len = usize::try_from(u32::from_ne_bytes(len)).ok()?;
-    if len == 0 || len > MAX_MESSAGE {
-        return None;
-    }
-    let mut body = Zeroizing::new(vec![0u8; len]);
-    from.read_exact(&mut body).ok()?;
-    Some(body)
+fn caller() -> Option<String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    args.iter()
+        .find(|a| a.starts_with(CHROMIUM))
+        .or_else(|| args.get(1))
+        .cloned()
 }
 
-fn write_frame(to: &mut impl Write, body: &[u8]) -> bool {
-    let Ok(len) = u32::try_from(body.len()) else {
-        return false;
-    };
-    to.write_all(&len.to_ne_bytes()).is_ok() && to.write_all(body).is_ok() && to.flush().is_ok()
-}
-
-fn connect() -> Option<UnixStream> {
+fn connect(caller: &str) -> Option<UnixStream> {
     let dir = rot_sys::fsutil::xdg_runtime_dir()?;
-    UnixStream::connect(dir.join(SOCKET)).ok()
+    let mut stream = UnixStream::connect(dir.join(SOCKET)).ok()?;
+    let hello = serde_json::to_vec(&json!({ "type": "hello", "caller": caller })).ok()?;
+    ipc::write_frame(&mut stream, &hello, Order::Native).ok()?;
+    Some(stream)
 }
 
 fn main() -> ExitCode {
     rot_sys::secret::harden_process();
+    let Some(caller) = caller() else {
+        return ExitCode::FAILURE;
+    };
     let mut input = std::io::stdin().lock();
     let mut output = std::io::stdout().lock();
-    let mut vault = connect();
-    while let Some(request) = read_frame(&mut input) {
+    let mut vault = connect(&caller);
+    while let Ok(Some(request)) = ipc::read_frame(&mut input, MAX_MESSAGE, Order::Native) {
         if vault.is_none() {
-            vault = connect();
+            vault = connect(&caller);
         }
         let reply = vault.as_mut().and_then(|v| {
-            write_frame(v, &request).then_some(())?;
-            read_frame(v)
+            ipc::write_frame(v, &request, Order::Native).ok()?;
+            ipc::read_frame(v, MAX_MESSAGE, Order::Native).ok().flatten()
         });
         let sent = match &reply {
-            Some(body) => write_frame(&mut output, body),
+            Some(body) => ipc::write_frame(&mut output, body, Order::Native),
             None => {
                 vault = None;
-                write_frame(&mut output, NOT_RUNNING)
+                ipc::write_frame(&mut output, NOT_RUNNING, Order::Native)
             }
         };
-        if !sent {
+        if sent.is_err() {
             return ExitCode::FAILURE;
         }
     }

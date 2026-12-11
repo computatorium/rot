@@ -1,12 +1,13 @@
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use data_encoding::BASE64;
+use rot_sys::ipc::{self, Listener, Order};
 use rot_ui::Waker;
-use rot_vault::browser::{Credential, Login, MAX_MESSAGE, Origin};
+use rot_vault::browser::{Association, Credential, KEY_LEN, Login, MAX_MESSAGE, Origin};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use zeroize::Zeroizing;
@@ -20,26 +21,38 @@ pub const HOST: &str = "rot-secrets-browser";
 const MAX_CLIENTS: usize = 16;
 const IDLE: Duration = Duration::from_secs(600);
 const DENIED_FOR: Duration = Duration::from_secs(600);
-const MAX_SITES: usize = 512;
-const BROWSERS: [&str; 14] = [
-    "firefox",
-    "firefox-bin",
-    "firefox-esr",
-    "librewolf",
-    "floorp",
-    "chromium",
-    "chrome",
-    "google-chrome",
-    "brave",
-    "vivaldi-bin",
-    "msedge",
-    "opera",
-    "thorium",
-    "zen-bin",
+const FRESH: i64 = 120;
+const MAX_DENIED: usize = 512;
+const MAX_NONCES: usize = 4096;
+const MAX_NONCE: usize = 64;
+pub const CALLERS: [&str; 2] = [
+    "chrome-extension://nbbodbhncdcbenfadbhlefnmeomjcfej/",
+    "secrets@rot.desktop",
+];
+const BROWSERS: [&str; 16] = [
+    "/usr/lib/firefox/firefox",
+    "/usr/lib/firefox-developer-edition/firefox",
+    "/usr/lib/firefox-esr/firefox-esr",
+    "/usr/lib/librewolf/librewolf",
+    "/usr/lib/floorp/floorp",
+    "/opt/zen-browser-bin/zen-bin",
+    "/usr/lib/chromium/chromium",
+    "/opt/google/chrome/chrome",
+    "/opt/google/chrome-beta/chrome",
+    "/opt/brave-bin/brave",
+    "/opt/brave.com/brave/brave",
+    "/opt/vivaldi/vivaldi-bin",
+    "/opt/microsoft/msedge/msedge",
+    "/usr/lib/opera/opera",
+    "/opt/chromium.org/thorium/thorium",
+    "/usr/lib/ungoogled-chromium/chromium",
 ];
 
 pub enum Call {
     Status,
+    Association(String),
+    Associate(Association),
+    Allow(String, String),
     Logins(Origin),
     Fill(Origin, String),
 }
@@ -47,30 +60,57 @@ pub enum Call {
 pub enum Answer {
     Locked,
     Open,
+    Association(Option<Association>),
+    Done,
+    Failed(String),
     Logins(Vec<Login>),
     Credential(Option<Credential>),
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
-enum Message {
-    Status,
-    Unlock,
-    Logins { origin: String },
-    Fill { origin: String, id: String },
+enum Hello {
+    Hello { caller: String },
 }
 
-#[derive(Clone, Copy)]
-enum Verdict {
-    Allowed,
-    Denied(Instant),
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Outer {
+    Status,
+    Unlock,
+    Associate {
+        id: String,
+        key: Zeroizing<String>,
+    },
+    Request {
+        id: String,
+        nonce: String,
+        payload: String,
+        mac: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum Inner {
+    Logins { origin: String, at: i64 },
+    Fill { origin: String, id: String, at: i64 },
+}
+
+impl Inner {
+    fn at(&self) -> i64 {
+        match self {
+            Inner::Logins { at, .. } | Inner::Fill { at, .. } => *at,
+        }
+    }
 }
 
 struct Shared {
     worker: Worker,
     asker: Mutex<Waker>,
     approver: Approver,
-    sites: Mutex<HashMap<String, Verdict>>,
+    denied: Mutex<HashMap<(String, String), Instant>>,
+    nonces: Mutex<HashMap<String, i64>>,
     host: PathBuf,
 }
 
@@ -80,33 +120,27 @@ pub struct Handle {
 }
 
 impl Handle {
-    pub fn forget_sites(&self) {
+    pub fn forget(&self) {
         self.shared
-            .sites
+            .denied
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
     }
 }
 
-fn browser_of(exe: Option<&Path>) -> Option<String> {
-    let name = exe?.file_name()?.to_string_lossy().into_owned();
-    BROWSERS
-        .iter()
-        .any(|b| name == *b || name.starts_with(&format!("{b}-")))
-        .then_some(name)
+struct Client {
+    browser: PathBuf,
+    caller: String,
 }
 
-fn read_frame(stream: &mut UnixStream) -> Option<Zeroizing<Vec<u8>>> {
-    let mut len = [0u8; 4];
-    stream.read_exact(&mut len).ok()?;
-    let len = usize::try_from(u32::from_ne_bytes(len)).ok()?;
-    if len == 0 || len > MAX_MESSAGE {
-        return None;
+impl Client {
+    fn name(&self) -> String {
+        self.browser.file_name().map_or_else(
+            || self.browser.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        )
     }
-    let mut body = Zeroizing::new(vec![0u8; len]);
-    stream.read_exact(&mut body).ok()?;
-    Some(body)
 }
 
 #[derive(Serialize)]
@@ -122,15 +156,16 @@ fn encode(value: &impl Serialize) -> Zeroizing<Vec<u8>> {
     Zeroizing::new(serde_json::to_vec(value).unwrap_or_default())
 }
 
-fn write_frame(stream: &mut UnixStream, body: &[u8]) -> bool {
-    let Ok(len) = u32::try_from(body.len()) else {
-        return false;
-    };
-    stream.write_all(&len.to_ne_bytes()).is_ok() && stream.write_all(body).is_ok()
-}
-
 fn error(text: &str) -> Zeroizing<Vec<u8>> {
     encode(&json!({ "type": "error", "error": text }))
+}
+
+fn kind(name: &str) -> Zeroizing<Vec<u8>> {
+    encode(&json!({ "type": name }))
+}
+
+fn known_browser(exe: &Path) -> bool {
+    BROWSERS.iter().any(|b| exe == Path::new(b))
 }
 
 impl Shared {
@@ -142,109 +177,226 @@ impl Shared {
         answer.recv_blocking().unwrap_or(Answer::Locked)
     }
 
-    fn allowed(&self, origin: &Origin, browser: &str) -> bool {
-        let label = origin.label();
-        let known = self
-            .sites
+    fn fresh(&self, nonce: &str, at: i64) -> bool {
+        let now = rot_core::fmt::now();
+        if nonce.is_empty() || nonce.len() > MAX_NONCE || (now - at).abs() > FRESH {
+            return false;
+        }
+        let mut seen = self.nonces.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.retain(|_, when| (now - *when).abs() <= FRESH);
+        if seen.len() >= MAX_NONCES || seen.contains_key(nonce) {
+            return false;
+        }
+        seen.insert(nonce.to_string(), now);
+        true
+    }
+
+    fn associate(&self, client: &Client, id: &str, key: &str) -> Zeroizing<Vec<u8>> {
+        let Ok(raw) = BASE64.decode(key.as_bytes()).map(Zeroizing::new) else {
+            return error("The browser sent an unreadable key.");
+        };
+        if raw.len() != KEY_LEN {
+            return error("The browser sent a key of the wrong size.");
+        }
+        let existing = match self.call(Call::Association(id.to_string())) {
+            Answer::Association(found) => found,
+            Answer::Locked => return kind("locked"),
+            _ => return error("Secrets could not read its browser connections."),
+        };
+        if let Some(found) = existing {
+            return if found.same_key(&raw) {
+                kind("associated")
+            } else {
+                error("This connection id belongs to another key; reinstall the extension.")
+            };
+        }
+        let Some(association) = Association::new(
+            id,
+            &raw,
+            &client.browser.display().to_string(),
+            &client.caller,
+            rot_core::fmt::now(),
+        ) else {
+            return error("The browser sent an unreadable connection id.");
+        };
+        let allowed = self.approver.ask(
+            "Connect a browser to Secrets?",
+            "Connect",
+            vec![
+                ("Browser".to_string(), client.browser.display().to_string()),
+                ("Extension".to_string(), client.caller.clone()),
+                ("Key".to_string(), association.fingerprint()),
+                (
+                    "Check".to_string(),
+                    "The extension's menu shows the same key. Connect only if they match."
+                        .to_string(),
+                ),
+            ],
+        );
+        if !allowed {
+            return error("Connecting this browser was not allowed.");
+        }
+        match self.call(Call::Associate(association)) {
+            Answer::Done => kind("associated"),
+            Answer::Failed(e) => error(&e),
+            _ => kind("locked"),
+        }
+    }
+
+    fn site_allowed(&self, client: &Client, association: &Association, origin: &Origin) -> bool {
+        let site = origin.label();
+        if association.allows(&site) {
+            return true;
+        }
+        let key = (association.id.clone(), site.clone());
+        let recently = self
+            .denied
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&label)
-            .copied();
-        match known {
-            Some(Verdict::Allowed) => return true,
-            Some(Verdict::Denied(at)) if at.elapsed() < DENIED_FOR => return false,
-            _ => {}
+            .get(&key)
+            .is_some_and(|at| at.elapsed() < DENIED_FOR);
+        if recently {
+            return false;
         }
         let allowed = self.approver.ask(
             "Fill passwords in the browser?",
             "Allow",
             vec![
-                ("Browser".to_string(), browser.to_string()),
-                ("Site".to_string(), label.clone()),
+                ("Browser".to_string(), client.name()),
+                ("Site".to_string(), site.clone()),
+                ("Key".to_string(), association.fingerprint()),
             ],
         );
-        let mut sites = self.sites.lock().unwrap_or_else(PoisonError::into_inner);
-        if sites.len() >= MAX_SITES {
-            sites.retain(|_, v| matches!(v, Verdict::Allowed));
+        if allowed {
+            return matches!(
+                self.call(Call::Allow(association.id.clone(), site)),
+                Answer::Done
+            );
         }
-        if sites.len() < MAX_SITES {
-            let verdict = if allowed {
-                Verdict::Allowed
-            } else {
-                Verdict::Denied(Instant::now())
-            };
-            sites.insert(label, verdict);
+        let mut denied = self.denied.lock().unwrap_or_else(PoisonError::into_inner);
+        if denied.len() >= MAX_DENIED {
+            denied.clear();
         }
-        allowed
+        denied.insert(key, Instant::now());
+        false
     }
 
-    fn answer(&self, message: Message, browser: &str) -> Zeroizing<Vec<u8>> {
-        let origin_of = |text: &str| Origin::parse(text);
+    fn request(
+        &self,
+        client: &Client,
+        id: &str,
+        nonce: &str,
+        payload: &str,
+        mac: &str,
+    ) -> Zeroizing<Vec<u8>> {
+        let association = match self.call(Call::Association(id.to_string())) {
+            Answer::Association(Some(a)) => a,
+            Answer::Association(None) => return kind("unassociated"),
+            Answer::Locked => return kind("locked"),
+            _ => return error("Secrets could not read its browser connections."),
+        };
+        let signed = format!("{nonce}.{payload}");
+        let verified = BASE64
+            .decode(mac.as_bytes())
+            .is_ok_and(|m| association.verify(signed.as_bytes(), &m));
+        if !verified {
+            return kind("unassociated");
+        }
+        let Ok(inner) = serde_json::from_str::<Inner>(payload) else {
+            return error("Secrets did not understand the request.");
+        };
+        if !self.fresh(nonce, inner.at()) {
+            return error("The request was stale or repeated; check the computer's clock.");
+        }
+        let (origin, fill) = match &inner {
+            Inner::Logins { origin, .. } => (origin, None),
+            Inner::Fill { origin, id, .. } => (origin, Some(id.clone())),
+        };
+        let Some(origin) = Origin::parse(origin) else {
+            return error("This page has no web address that can be filled.");
+        };
+        if !self.site_allowed(client, &association, &origin) {
+            return error("Filling on this site was not allowed.");
+        }
+        match fill {
+            None => match self.call(Call::Logins(origin)) {
+                Answer::Logins(list) => encode(&json!({ "type": "logins", "logins": list })),
+                _ => kind("locked"),
+            },
+            Some(id) => match self.call(Call::Fill(origin, id)) {
+                Answer::Credential(Some(c)) => encode(&Filled {
+                    kind: "fill",
+                    username: &c.username,
+                    password: c.password.expose(),
+                    totp: c.totp.as_deref(),
+                }),
+                Answer::Credential(None) => error("That login does not belong to this site."),
+                _ => kind("locked"),
+            },
+        }
+    }
+
+    fn answer(&self, client: &Client, message: Outer) -> Zeroizing<Vec<u8>> {
         match message {
-            Message::Status => {
+            Outer::Status => {
                 let locked = matches!(self.call(Call::Status), Answer::Locked);
                 encode(&json!({ "type": "status", "locked": locked }))
             }
-            Message::Unlock => {
-                if let Ok(w) = self.asker.lock() {
-                    w.send(Ask::Unlock);
-                }
-                encode(&json!({ "type": "unlock" }))
+            Outer::Unlock => {
+                self.asker
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .send(Ask::Unlock);
+                kind("unlock")
             }
-            Message::Logins { origin } => {
-                let Some(origin) = origin_of(&origin) else {
-                    return error("This page has no web address that can be filled.");
-                };
-                if !self.allowed(&origin, browser) {
-                    return error("Filling on this site was not allowed.");
-                }
-                match self.call(Call::Logins(origin)) {
-                    Answer::Logins(list) => encode(&json!({ "type": "logins", "logins": list })),
-                    _ => encode(&json!({ "type": "locked" })),
-                }
-            }
-            Message::Fill { origin, id } => {
-                let Some(origin) = origin_of(&origin) else {
-                    return error("This page has no web address that can be filled.");
-                };
-                if !self.allowed(&origin, browser) {
-                    return error("Filling on this site was not allowed.");
-                }
-                match self.call(Call::Fill(origin, id)) {
-                    Answer::Credential(Some(c)) => encode(&Filled {
-                        kind: "fill",
-                        username: &c.username,
-                        password: c.password.expose(),
-                        totp: c.totp.as_deref(),
-                    }),
-                    Answer::Credential(None) => error("That login does not belong to this site."),
-                    _ => encode(&json!({ "type": "locked" })),
-                }
-            }
+            Outer::Associate { id, key } => self.associate(client, &id, &key),
+            Outer::Request {
+                id,
+                nonce,
+                payload,
+                mac,
+            } => self.request(client, &id, &nonce, &payload, &mac),
         }
     }
 
-    fn serve(&self, mut stream: UnixStream) {
-        let Ok(peer) = rot_sys::ipc::process(&stream) else {
-            return;
-        };
-        if peer.exe != self.host {
-            return;
+    fn client(&self, stream: &mut UnixStream) -> Result<Client, &'static str> {
+        let process = ipc::process(stream).map_err(|_| "Secrets could not identify the caller.")?;
+        if process.exe != self.host {
+            return Err("Secrets only answers its own browser helper.");
         }
-        let Some(browser) = browser_of(Some(&peer.parent_exe)) else {
-            let _ = write_frame(
-                &mut stream,
-                &error("Secrets only answers browsers it knows."),
-            );
-            return;
-        };
+        if !known_browser(&process.parent_exe) {
+            return Err("Secrets only answers browsers installed from the system packages.");
+        }
+        let hello = ipc::read_frame(stream, MAX_MESSAGE, Order::Native)
+            .ok()
+            .flatten()
+            .and_then(|f| serde_json::from_slice::<Hello>(&f).ok())
+            .ok_or("The browser helper did not introduce itself.")?;
+        let Hello::Hello { caller } = hello;
+        if !CALLERS.contains(&caller.as_str()) {
+            return Err("Secrets only answers the Rot Secrets extension.");
+        }
+        Ok(Client {
+            browser: process.parent_exe,
+            caller,
+        })
+    }
+
+    fn serve(&self, mut stream: UnixStream) {
         let _ = stream.set_read_timeout(Some(IDLE));
-        while let Some(frame) = read_frame(&mut stream) {
-            let reply = match serde_json::from_slice::<Message>(&frame) {
-                Ok(message) => self.answer(message, &browser),
+        let client = match self.client(&mut stream) {
+            Ok(client) => client,
+            Err(why) => {
+                let _ = ipc::write_frame(&mut stream, &error(why), Order::Native);
+                return;
+            }
+        };
+        while let Ok(Some(frame)) = ipc::read_frame(&mut stream, MAX_MESSAGE, Order::Native) {
+            let reply = match serde_json::from_slice::<Outer>(&frame) {
+                Ok(message) => self.answer(&client, message),
                 Err(_) => error("Secrets did not understand the request."),
             };
-            if !write_frame(&mut stream, &reply) {
+            if ipc::write_frame(&mut stream, &reply, Order::Native).is_err() {
                 return;
             }
         }
@@ -260,20 +412,22 @@ pub fn start(worker: Worker, asker: Waker, approver: Approver) -> Result<Handle,
         .map_err(ServiceError::Programs)?
         .with_file_name(HOST);
     let path = socket()?;
-    let listener =
-        rot_sys::ipc::Listener::bind(&path).map_err(|e| ServiceError::Socket(path.clone(), e))?;
+    let listener = Listener::bind(&path).map_err(|e| ServiceError::Socket(path.clone(), e))?;
     let shared = Arc::new(Shared {
         worker,
         asker: Mutex::new(asker),
         approver,
-        sites: Mutex::new(HashMap::new()),
+        denied: Mutex::new(HashMap::new()),
+        nonces: Mutex::new(HashMap::new()),
         host,
     });
     let handle = Handle {
         shared: shared.clone(),
     };
     listener
-        .serve("secrets-browser", MAX_CLIENTS, move |stream, _| shared.serve(stream))
+        .serve("secrets-browser", MAX_CLIENTS, move |stream, _| {
+            shared.serve(stream);
+        })
         .map_err(ServiceError::Thread)?;
     Ok(handle)
 }
